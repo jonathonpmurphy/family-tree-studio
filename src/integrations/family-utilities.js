@@ -271,6 +271,27 @@ export function auditContactsAgainstTree(tree, fileText, fileName = '') {
   };
 }
 
+/**
+ * Generates an enriched vCard (.vcf) containing all contacts that are missing birthdays,
+ * have mismatched birthdays, or are living relatives missing from the user's phone contacts,
+ * ready to re-import into Apple Contacts or Google Contacts in 1 tap.
+ */
+export function buildEnrichedVCardFromAudit(tree, audit, opts = {}) {
+  if (!tree || !audit) return '';
+  const ids = new Set();
+  for (const m of audit.missingBirthdaysInContacts || []) ids.add(m.personId);
+  for (const m of audit.birthdayMismatches || []) ids.add(m.personId);
+  if (opts.includeMissingRelatives) {
+    for (const m of audit.missingFromContacts || []) ids.add(m.personId);
+  }
+  const people = Array.from(ids).map(id => tree.individuals.get(id)).filter(Boolean);
+  if (people.length === 0) return '';
+  return exportVCard(tree, people, {
+    referenceRootId: opts.referenceRootId || tree.defaultRootId,
+    groupName: `${tree.meta?.treeName || 'Family'} (Enriched)`,
+  });
+}
+
 /* ---------- 4. Household Holiday Card Mailing List (.csv) ---------- */
 export function exportHouseholdMailingCsv(tree, opts = {}) {
   const livingOnly = opts.livingOnly !== false;

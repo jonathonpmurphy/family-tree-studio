@@ -263,8 +263,9 @@ export function renderTreeSwitcherModal({
     root.querySelector('#fed-join-btn')?.addEventListener('click', () => {
       const left = root.querySelector('#fed-left')?.value;
       const right = root.querySelector('#fed-right')?.value;
-      const ids = vaults.slice(0, 2).map(v => v.id);
-      const joined = registry.getFederatedView(ids, [{ left, right, type: 'same_person' }]);
+      const ids = vaults.map(v => v.id);
+      if (left && right) registry.addBridge({ left, right, type: 'same_person' });
+      const joined = registry.getFederatedView(ids);
       if (joined && onActivateFederatedTree) {
         closeModal();
         onActivateFederatedTree(joined);
@@ -410,7 +411,10 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
     const name = displayName(active.tree.individuals.get(pid), false);
     return `<li><strong>Portrait updated:</strong> ${esc(name)}</li>`;
   });
-  const all = [...storyItems, ...factItems, ...petItems, ...photoItems];
+  const tripItems = (active.draft.trips || []).map(tr =>
+    `<li><strong>Animated Trip 🗺️:</strong> ${esc(tr.title)} (${(tr.stops || []).length} stops)</li>`
+  );
+  const all = [...storyItems, ...factItems, ...petItems, ...photoItems, ...tripItems];
   const hasBridge = Boolean(bridgeClient?.isConfigured() && bridgeClient?.idToken);
 
   openModal(

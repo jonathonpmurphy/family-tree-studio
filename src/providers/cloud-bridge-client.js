@@ -73,6 +73,17 @@ export class CloudBridgeClient {
     return me;
   }
 
+  async getPrefs() {
+    return this._apiJson('/api/prefs');
+  }
+
+  async savePrefs(prefs) {
+    return this._apiJson('/api/prefs', {
+      method: 'PUT',
+      body: JSON.stringify({ prefs }),
+    });
+  }
+
   vaultFileBaseUrl(vaultId) {
     return `${this.config.bridgeUrl}/api/vaults/${encodeURIComponent(vaultId)}/file`;
   }

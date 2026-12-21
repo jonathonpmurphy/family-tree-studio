@@ -113,7 +113,7 @@ export function parseStudioShareUrl(urlOrSearch) {
   const vaults = vaultsRaw.split(',').map(s => s.trim()).filter(Boolean);
   const remoteUrl = p.get('vurl')?.trim() || null;
   const rootId = p.get('root')?.trim() || null;
-  const view = ['pedigree', 'fan', 'hourglass', 'descendants'].includes(p.get('view')) ? p.get('view') : null;
+  const view = ['pedigree', 'fan', 'hourglass', 'descendants', 'map'].includes(p.get('view')) ? p.get('view') : null;
   const genNum = p.has('gen') ? parseInt(p.get('gen'), 10) : null;
   const generations = Number.isFinite(genNum) && genNum >= 1 && genNum <= 8 ? genNum : null;
   const theme = p.get('theme')?.trim() || null;

@@ -9,7 +9,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.1" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
 <body data-theme="parchment">
   <div class="studio-shell">
@@ -142,7 +144,14 @@
             </button>
 
             <div class="popover-divider"></div>
-            <div class="popover-eyebrow">Family Tools, Events &amp; Sharing</div>
+            <div class="popover-eyebrow">Family Tools, Apps &amp; Sharing</div>
+            <button id="open-integrations-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">☁️</span>
+              <span class="popover-copy">
+                <strong>Account, Google Apps &amp; PRs</strong>
+                <span>Sign in, Docs/Sheets/Calendar, Drive Picker &amp; PR Queue</span>
+              </span>
+            </button>
             <button id="open-qr-share-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">📱</span>
               <span class="popover-copy">
@@ -160,7 +169,7 @@
             <button id="open-utilities-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧰</span>
               <span class="popover-copy">
-                <strong>Family Utilities &amp; EXIF</strong>
+                <strong>Contacts, Calendar &amp; EXIF</strong>
                 <span>vCards, Calendar .ics, Contacts Audit, Photo Book</span>
               </span>
             </button>
@@ -181,6 +190,12 @@
             </button>
           </div>
         </div>
+
+        <!-- Account & Google Apps Hub Button -->
+        <button id="open-account-btn" class="btn-pill btn-pill-ghost" type="button" title="Sign in with Google, connect Google Docs/Sheets/Calendar/Drive, or review family PRs">
+          <svg id="account-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span id="account-btn-label" class="hide-sm">Apps</span>
+        </button>
 
         <!-- Export Poster Menu -->
         <div class="menu-anchor" id="export-menu-wrap">
@@ -222,7 +237,7 @@
       </div>
     </header>
 
-    <!-- Subtle Floating Context Strip (Breadcrumbs + Dismissible Shire Demo Pill) -->
+    <!-- Subtle Floating Context Strip (Breadcrumbs + Multi-Tree Layer Pill + Dismissible Shire Demo Pill) -->
     <div class="hud-sub-strip">
       <div id="breadcrumb-pill" class="context-pill hidden" aria-label="Focus navigation history">
         <button id="history-back-btn" class="crumb-back" type="button" title="Return to previous focus person">
@@ -232,6 +247,8 @@
         <span class="crumb-sep" aria-hidden="true"></span>
         <span id="focus-chip-name" class="crumb-current">Frodo Baggins</span>
       </div>
+
+      <div id="vault-layers-pill" class="context-pill vault-layers-pill hidden" aria-label="Active family tree layers"></div>
 
       <div id="demo-banner" class="demo-pill">
         <span class="demo-dot" aria-hidden="true"></span>
@@ -260,6 +277,7 @@
         <button class="view-tab" data-view="fan" role="tab" aria-selected="false" type="button">Fan</button>
         <button class="view-tab" data-view="hourglass" role="tab" aria-selected="false" type="button">Hourglass</button>
         <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" type="button">Descendants</button>
+        <button class="view-tab" data-view="map" role="tab" aria-selected="false" type="button">Map</button>
       </div>
 
       <span class="dock-sep hide-md" aria-hidden="true"></span>
@@ -519,6 +537,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.0"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.1"></script>
 </body>
 </html>

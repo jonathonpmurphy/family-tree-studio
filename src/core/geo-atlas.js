@@ -1,0 +1,935 @@
+/**
+ * geo-atlas.js — Lightweight Zero-Dependency World & U.S. Geographic Engine +
+ * Automated Trip Generators (EXIF Photos, .ICS Calendars, Itinerary Prompts & Event Convergence).
+ *
+ * Uses a single equirectangular projection shared by both the stylized continent silhouettes
+ * and all geocoded city/event pins, so pins & arcs always align accurately whether zoomed
+ * into the U.S., North Atlantic (Europe <-> USA migrations), or the entire globe.
+ */
+
+import { inferTransportMode } from './analytics.js';
+import { displayName } from './gedcom-parser.js';
+
+/* ---------- Built-In Offline Coordinate Dictionaries ---------- */
+
+const US_STATE_COORDS = {
+  alabama: [32.8, -86.8, 'Alabama, USA'], al: [32.8, -86.8, 'Alabama, USA'],
+  alaska: [64.2, -149.5, 'Alaska, USA'], ak: [64.2, -149.5, 'Alaska, USA'],
+  arizona: [34.0, -111.5, 'Arizona, USA'], az: [34.0, -111.5, 'Arizona, USA'],
+  arkansas: [34.8, -92.4, 'Arkansas, USA'], ar: [34.8, -92.4, 'Arkansas, USA'],
+  california: [36.8, -119.4, 'California, USA'], ca: [36.8, -119.4, 'California, USA'],
+  colorado: [39.0, -105.5, 'Colorado, USA'], co: [39.0, -105.5, 'Colorado, USA'],
+  connecticut: [41.6, -72.7, 'Connecticut, USA'], ct: [41.6, -72.7, 'Connecticut, USA'],
+  delaware: [39.0, -75.5, 'Delaware, USA'], de: [39.0, -75.5, 'Delaware, USA'],
+  florida: [27.9, -81.7, 'Florida, USA'], fl: [27.9, -81.7, 'Florida, USA'],
+  georgia: [32.7, -83.4, 'Georgia, USA'], ga: [32.7, -83.4, 'Georgia, USA'],
+  hawaii: [20.8, -156.3, 'Hawaii, USA'], hi: [20.8, -156.3, 'Hawaii, USA'],
+  idaho: [44.2, -114.5, 'Idaho, USA'], id: [44.2, -114.5, 'Idaho, USA'],
+  illinois: [40.0, -89.2, 'Illinois, USA'], il: [40.0, -89.2, 'Illinois, USA'],
+  indiana: [39.9, -86.3, 'Indiana, USA'], in: [39.9, -86.3, 'Indiana, USA'],
+  iowa: [42.0, -93.5, 'Iowa, USA'], ia: [42.0, -93.5, 'Iowa, USA'],
+  kansas: [38.5, -98.4, 'Kansas, USA'], ks: [38.5, -98.4, 'Kansas, USA'],
+  kentucky: [37.8, -84.3, 'Kentucky, USA'], ky: [37.8, -84.3, 'Kentucky, USA'],
+  louisiana: [30.9, -91.9, 'Louisiana, USA'], la: [30.9, -91.9, 'Louisiana, USA'],
+  maine: [45.3, -69.2, 'Maine, USA'], me: [45.3, -69.2, 'Maine, USA'],
+  maryland: [39.0, -76.6, 'Maryland, USA'], md: [39.0, -76.6, 'Maryland, USA'],
+  massachusetts: [42.3, -71.8, 'Massachusetts, USA'], ma: [42.3, -71.8, 'Massachusetts, USA'],
+  michigan: [44.3, -85.6, 'Michigan, USA'], mi: [44.3, -85.6, 'Michigan, USA'],
+  minnesota: [46.4, -94.3, 'Minnesota, USA'], mn: [46.4, -94.3, 'Minnesota, USA'],
+  mississippi: [32.7, -89.7, 'Mississippi, USA'], ms: [32.7, -89.7, 'Mississippi, USA'],
+  missouri: [38.4, -92.5, 'Missouri, USA'], mo: [38.4, -92.5, 'Missouri, USA'],
+  montana: [46.9, -110.4, 'Montana, USA'], mt: [46.9, -110.4, 'Montana, USA'],
+  nebraska: [41.5, -99.8, 'Nebraska, USA'], ne: [41.5, -99.8, 'Nebraska, USA'],
+  nevada: [39.3, -116.6, 'Nevada, USA'], nv: [39.3, -116.6, 'Nevada, USA'],
+  'new hampshire': [43.7, -71.6, 'New Hampshire, USA'], nh: [43.7, -71.6, 'New Hampshire, USA'],
+  'new jersey': [40.2, -74.5, 'New Jersey, USA'], nj: [40.2, -74.5, 'New Jersey, USA'],
+  'new mexico': [34.4, -106.1, 'New Mexico, USA'], nm: [34.4, -106.1, 'New Mexico, USA'],
+  'new york': [42.9, -75.5, 'New York, USA'], ny: [42.9, -75.5, 'New York, USA'],
+  'north carolina': [35.6, -79.4, 'North Carolina, USA'], nc: [35.6, -79.4, 'North Carolina, USA'],
+  'north dakota': [47.5, -100.5, 'North Dakota, USA'], nd: [47.5, -100.5, 'North Dakota, USA'],
+  ohio: [40.4, -82.8, 'Ohio, USA'], oh: [40.4, -82.8, 'Ohio, USA'],
+  oklahoma: [35.6, -97.5, 'Oklahoma, USA'], ok: [35.6, -97.5, 'Oklahoma, USA'],
+  oregon: [43.9, -120.6, 'Oregon, USA'], or: [43.9, -120.6, 'Oregon, USA'],
+  pennsylvania: [40.9, -77.8, 'Pennsylvania, USA'], pa: [40.9, -77.8, 'Pennsylvania, USA'],
+  'rhode island': [41.7, -71.5, 'Rhode Island, USA'], ri: [41.7, -71.5, 'Rhode Island, USA'],
+  'south carolina': [33.9, -80.9, 'South Carolina, USA'], sc: [33.9, -80.9, 'South Carolina, USA'],
+  'south dakota': [44.4, -100.2, 'South Dakota, USA'], sd: [44.4, -100.2, 'South Dakota, USA'],
+  tennessee: [35.8, -86.4, 'Tennessee, USA'], tn: [35.8, -86.4, 'Tennessee, USA'],
+  texas: [31.5, -99.3, 'Texas, USA'], tx: [31.5, -99.3, 'Texas, USA'],
+  utah: [39.3, -111.7, 'Utah, USA'], ut: [39.3, -111.7, 'Utah, USA'],
+  vermont: [44.0, -72.7, 'Vermont, USA'], vt: [44.0, -72.7, 'Vermont, USA'],
+  virginia: [37.5, -78.8, 'Virginia, USA'], va: [37.5, -78.8, 'Virginia, USA'],
+  washington: [47.4, -120.5, 'Washington, USA'], wa: [47.4, -120.5, 'Washington, USA'],
+  'west virginia': [38.6, -80.6, 'West Virginia, USA'], wv: [38.6, -80.6, 'West Virginia, USA'],
+  wisconsin: [44.5, -89.8, 'Wisconsin, USA'], wi: [44.5, -89.8, 'Wisconsin, USA'],
+  wyoming: [43.0, -107.6, 'Wyoming, USA'], wy: [43.0, -107.6, 'Wyoming, USA'],
+  'district of columbia': [38.9, -77.04, 'Washington, DC'], dc: [38.9, -77.04, 'Washington, DC'],
+};
+
+const CITY_COORDS = [
+  // United States — Cities, Parks & Landmarks
+  ['denver', 39.739, -104.99, 'Denver, CO'],
+  ['boulder', 40.015, -105.27, 'Boulder, CO'],
+  ['colorado springs', 38.834, -104.821, 'Colorado Springs, CO'],
+  ['aspen', 39.191, -106.817, 'Aspen, CO'],
+  ['vail', 39.64, -106.374, 'Vail, CO'],
+  ['breckenridge', 39.482, -106.038, 'Breckenridge, CO'],
+  ['estes park', 40.377, -105.522, 'Estes Park, CO'],
+  ['moab', 38.573, -109.55, 'Moab, UT'],
+  ['arches', 38.733, -109.593, 'Arches National Park, UT'],
+  ['bryce canyon', 37.593, -112.187, 'Bryce Canyon, UT'],
+  ['zion', 37.298, -113.026, 'Zion National Park, UT'],
+  ['salt lake city', 40.761, -111.891, 'Salt Lake City, UT'],
+  ['park city', 40.646, -111.498, 'Park City, UT'],
+  ['grand canyon', 36.107, -112.113, 'Grand Canyon, AZ'],
+  ['phoenix', 33.448, -112.074, 'Phoenix, AZ'],
+  ['scottsdale', 33.494, -111.926, 'Scottsdale, AZ'],
+  ['sedona', 34.87, -111.761, 'Sedona, AZ'],
+  ['flagstaff', 35.198, -111.651, 'Flagstaff, AZ'],
+  ['tucson', 32.223, -110.975, 'Tucson, AZ'],
+  ['las vegas', 36.169, -115.14, 'Las Vegas, NV'],
+  ['reno', 39.53, -119.814, 'Reno, NV'],
+  ['lake tahoe', 39.097, -120.032, 'Lake Tahoe, CA/NV'],
+  ['yosemite', 37.865, -119.538, 'Yosemite, CA'],
+  ['san francisco', 37.775, -122.419, 'San Francisco, CA'],
+  ['oakland', 37.804, -122.271, 'Oakland, CA'],
+  ['san jose', 37.338, -121.886, 'San Jose, CA'],
+  ['sacramento', 38.582, -121.494, 'Sacramento, CA'],
+  ['foresthill', 39.02, -120.818, 'Foresthill, CA'],
+  ['auburn', 38.897, -121.077, 'Auburn, CA'],
+  ['napa', 38.298, -122.287, 'Napa Valley, CA'],
+  ['monterey', 36.6, -121.895, 'Monterey, CA'],
+  ['los angeles', 34.052, -118.244, 'Los Angeles, CA'],
+  ['san diego', 32.716, -117.161, 'San Diego, CA'],
+  ['santa barbara', 34.421, -119.698, 'Santa Barbara, CA'],
+  ['seattle', 47.606, -122.332, 'Seattle, WA'],
+  ['portland', 45.515, -122.678, 'Portland, OR'],
+  ['yellowstone', 44.428, -110.588, 'Yellowstone, WY'],
+  ['jackson hole', 43.48, -110.762, 'Jackson Hole, WY'],
+  ['bozeman', 45.677, -111.043, 'Bozeman, MT'],
+  ['glacier national park', 48.759, -113.787, 'Glacier National Park, MT'],
+  ['santa fe', 35.687, -105.938, 'Santa Fe, NM'],
+  ['albuquerque', 35.084, -106.65, 'Albuquerque, NM'],
+  ['chicago', 41.878, -87.63, 'Chicago, IL'],
+  ['evanston', 42.045, -87.688, 'Evanston, IL'],
+  ['naperville', 41.751, -88.153, 'Naperville, IL'],
+  ['peoria', 40.694, -89.589, 'Peoria, IL'],
+  ['elkhart', 41.682, -85.977, 'Elkhart, IN'],
+  ['south bend', 41.676, -86.252, 'South Bend, IN'],
+  ['indianapolis', 39.768, -86.158, 'Indianapolis, IN'],
+  ['fort wayne', 41.079, -85.139, 'Fort Wayne, IN'],
+  ['detroit', 42.331, -83.046, 'Detroit, MI'],
+  ['ann arbor', 42.281, -83.743, 'Ann Arbor, MI'],
+  ['grand rapids', 42.963, -85.668, 'Grand Rapids, MI'],
+  ['milwaukee', 43.039, -87.907, 'Milwaukee, WI'],
+  ['madison', 43.073, -89.401, 'Madison, WI'],
+  ['minneapolis', 44.978, -93.265, 'Minneapolis, MN'],
+  ['st paul', 44.954, -93.09, 'St. Paul, MN'],
+  ['des moines', 41.587, -93.625, 'Des Moines, IA'],
+  ['cedar rapids', 41.978, -91.666, 'Cedar Rapids, IA'],
+  ['omaha', 41.257, -95.935, 'Omaha, NE'],
+  ['kansas city', 39.099, -94.579, 'Kansas City, MO'],
+  ['st louis', 38.627, -90.199, 'St. Louis, MO'],
+  ['st. louis', 38.627, -90.199, 'St. Louis, MO'],
+  ['cleveland', 41.499, -81.694, 'Cleveland, OH'],
+  ['columbus', 39.961, -82.999, 'Columbus, OH'],
+  ['cincinnati', 39.103, -84.512, 'Cincinnati, OH'],
+  ['pittsburgh', 40.441, -79.996, 'Pittsburgh, PA'],
+  ['philadelphia', 39.953, -75.165, 'Philadelphia, PA'],
+  ['new york', 40.713, -74.006, 'New York, NY'],
+  ['manhattan', 40.783, -73.971, 'Manhattan, NY'],
+  ['brooklyn', 40.678, -73.944, 'Brooklyn, NY'],
+  ['long island', 40.789, -73.135, 'Long Island, NY'],
+  ['buffalo', 42.886, -78.878, 'Buffalo, NY'],
+  ['boston', 42.36, -71.059, 'Boston, MA'],
+  ['providence', 41.824, -71.413, 'Providence, RI'],
+  ['baltimore', 39.29, -76.612, 'Baltimore, MD'],
+  ['washington dc', 38.907, -77.037, 'Washington, DC'],
+  ['washington, dc', 38.907, -77.037, 'Washington, DC'],
+  ['richmond', 37.541, -77.436, 'Richmond, VA'],
+  ['charlotte', 35.227, -80.843, 'Charlotte, NC'],
+  ['raleigh', 35.78, -78.638, 'Raleigh, NC'],
+  ['charleston', 32.776, -79.931, 'Charleston, SC'],
+  ['savannah', 32.081, -81.091, 'Savannah, GA'],
+  ['atlanta', 33.749, -84.388, 'Atlanta, GA'],
+  ['nashville', 36.163, -86.782, 'Nashville, TN'],
+  ['memphis', 35.15, -90.049, 'Memphis, TN'],
+  ['new orleans', 29.951, -90.072, 'New Orleans, LA'],
+  ['orlando', 28.538, -81.379, 'Orlando, FL'],
+  ['tampa', 27.951, -82.457, 'Tampa, FL'],
+  ['miami', 25.762, -80.192, 'Miami, FL'],
+  ['key west', 24.555, -81.78, 'Key West, FL'],
+  ['austin', 30.267, -97.743, 'Austin, TX'],
+  ['dallas', 32.777, -96.797, 'Dallas, TX'],
+  ['houston', 29.76, -95.37, 'Houston, TX'],
+  ['san antonio', 29.424, -98.494, 'San Antonio, TX'],
+  ['honolulu', 21.307, -157.858, 'Honolulu, HI'],
+  ['maui', 20.798, -156.332, 'Maui, HI'],
+  ['anchorage', 61.218, -149.9, 'Anchorage, AK'],
+  // Canada & Mexico
+  ['toronto', 43.653, -79.383, 'Toronto, Canada'],
+  ['montreal', 45.502, -73.567, 'Montreal, Canada'],
+  ['vancouver', 49.283, -123.121, 'Vancouver, Canada'],
+  ['banff', 51.178, -115.571, 'Banff, Canada'],
+  ['calgary', 51.045, -114.072, 'Calgary, Canada'],
+  ['ottawa', 45.421, -75.697, 'Ottawa, Canada'],
+  ['quebec city', 46.814, -71.208, 'Quebec City, Canada'],
+  ['mexico city', 19.433, -99.133, 'Mexico City, Mexico'],
+  ['cancun', 21.162, -86.852, 'Cancun, Mexico'],
+  ['cabo san lucas', 22.891, -109.917, 'Cabo San Lucas, Mexico'],
+  // Europe & UK & Ireland
+  ['dublin', 53.35, -6.26, 'Dublin, Ireland'],
+  ['cork', 51.898, -8.476, 'Cork, Ireland'],
+  ['galway', 53.271, -9.057, 'Galway, Ireland'],
+  ['limerick', 52.664, -8.627, 'Limerick, Ireland'],
+  ['kerry', 52.154, -9.567, 'County Kerry, Ireland'],
+  ['mayo', 53.9, -9.3, 'County Mayo, Ireland'],
+  ['belfast', 54.597, -5.93, 'Belfast, Northern Ireland'],
+  ['london', 51.507, -0.128, 'London, England'],
+  ['liverpool', 53.408, -2.992, 'Liverpool, England'],
+  ['manchester', 53.481, -2.243, 'Manchester, England'],
+  ['birmingham', 52.486, -1.89, 'Birmingham, England'],
+  ['bristol', 51.455, -2.588, 'Bristol, England'],
+  ['york', 53.96, -1.08, 'York, England'],
+  ['edinburgh', 55.953, -3.188, 'Edinburgh, Scotland'],
+  ['glasgow', 55.864, -4.252, 'Glasgow, Scotland'],
+  ['cardiff', 51.482, -3.179, 'Cardiff, Wales'],
+  ['paris', 48.857, 2.352, 'Paris, France'],
+  ['lyon', 45.764, 4.836, 'Lyon, France'],
+  ['nice', 43.71, 7.262, 'Nice, France'],
+  ['rome', 41.903, 12.496, 'Rome, Italy'],
+  ['florence', 43.77, 11.256, 'Florence, Italy'],
+  ['venice', 45.441, 12.316, 'Venice, Italy'],
+  ['milan', 45.464, 9.19, 'Milan, Italy'],
+  ['naples', 40.852, 14.268, 'Naples, Italy'],
+  ['palermo', 38.116, 13.362, 'Palermo, Italy'],
+  ['berlin', 52.52, 13.405, 'Berlin, Germany'],
+  ['munich', 48.135, 11.582, 'Munich, Germany'],
+  ['frankfurt', 50.111, 8.682, 'Frankfurt, Germany'],
+  ['hamburg', 53.551, 9.994, 'Hamburg, Germany'],
+  ['cologne', 50.938, 6.96, 'Cologne, Germany'],
+  ['stuttgart', 48.776, 9.183, 'Stuttgart, Germany'],
+  ['vienna', 48.208, 16.374, 'Vienna, Austria'],
+  ['zurich', 47.377, 8.542, 'Zurich, Switzerland'],
+  ['geneva', 46.204, 6.143, 'Geneva, Switzerland'],
+  ['amsterdam', 52.368, 4.904, 'Amsterdam, Netherlands'],
+  ['brussels', 50.85, 4.352, 'Brussels, Belgium'],
+  ['madrid', 40.417, -3.704, 'Madrid, Spain'],
+  ['barcelona', 41.387, 2.169, 'Barcelona, Spain'],
+  ['lisbon', 38.722, -9.139, 'Lisbon, Portugal'],
+  ['prague', 50.076, 14.438, 'Prague, Czechia'],
+  ['warsaw', 52.23, 21.012, 'Warsaw, Poland'],
+  ['krakow', 50.065, 19.945, 'Krakow, Poland'],
+  ['stockholm', 59.329, 18.069, 'Stockholm, Sweden'],
+  ['oslo', 59.914, 10.752, 'Oslo, Norway'],
+  ['copenhagen', 55.676, 12.568, 'Copenhagen, Denmark'],
+  ['reykjavik', 64.147, -21.943, 'Reykjavik, Iceland'],
+  ['athens', 37.984, 23.728, 'Athens, Greece'],
+  ['istanbul', 41.008, 28.978, 'Istanbul, Turkey'],
+  // Africa, Asia, Oceania & South America
+  ['nairobi', -1.292, 36.822, 'Nairobi, Kenya'],
+  ['serengeti', -2.333, 34.833, 'Serengeti, Tanzania'],
+  ['arusha', -3.387, 36.683, 'Arusha, Tanzania'],
+  ['masai mara', -1.493, 35.144, 'Masai Mara, Kenya'],
+  ['cape town', -33.925, 18.424, 'Cape Town, South Africa'],
+  ['johannesburg', -26.204, 28.047, 'Johannesburg, South Africa'],
+  ['kruger', -23.988, 31.555, 'Kruger National Park, South Africa'],
+  ['cairo', 30.044, 31.236, 'Cairo, Egypt'],
+  ['marrakech', 31.63, -7.981, 'Marrakech, Morocco'],
+  ['tokyo', 35.676, 139.65, 'Tokyo, Japan'],
+  ['kyoto', 35.012, 135.768, 'Kyoto, Japan'],
+  ['osaka', 34.694, 135.502, 'Osaka, Japan'],
+  ['seoul', 37.567, 126.978, 'Seoul, South Korea'],
+  ['singapore', 1.352, 103.82, 'Singapore'],
+  ['bangkok', 13.756, 100.502, 'Bangkok, Thailand'],
+  ['hong kong', 22.319, 114.169, 'Hong Kong'],
+  ['beijing', 39.904, 116.407, 'Beijing, China'],
+  ['shanghai', 31.23, 121.474, 'Shanghai, China'],
+  ['sydney', -33.869, 151.209, 'Sydney, Australia'],
+  ['melbourne', -37.814, 144.963, 'Melbourne, Australia'],
+  ['auckland', -36.849, 174.763, 'Auckland, New Zealand'],
+  ['queenstown', -45.031, 168.663, 'Queenstown, New Zealand'],
+  ['buenos aires', -34.604, -58.382, 'Buenos Aires, Argentina'],
+  ['rio de janeiro', -22.907, -43.173, 'Rio de Janeiro, Brazil'],
+  ['lima', -12.046, -77.043, 'Lima, Peru'],
+  ['cusco', -13.532, -71.968, 'Cusco, Peru'],
+  ['machu picchu', -13.163, -72.545, 'Machu Picchu, Peru'],
+];
+
+const COUNTRY_COORDS = [
+  ['ireland', 53.4, -8.2, 'Ireland'],
+  ['eire', 53.4, -8.2, 'Ireland'],
+  ['germany', 51.1, 10.4, 'Germany'],
+  ['prussia', 52.5, 13.4, 'Prussia / Germany'],
+  ['bavaria', 48.8, 11.5, 'Bavaria, Germany'],
+  ['england', 52.4, -1.5, 'England'],
+  ['scotland', 56.5, -4.2, 'Scotland'],
+  ['wales', 52.1, -3.8, 'Wales'],
+  ['united kingdom', 54.0, -2.5, 'United Kingdom'],
+  ['great britain', 54.0, -2.5, 'Great Britain'],
+  ['france', 46.6, 2.2, 'France'],
+  ['italy', 42.8, 12.6, 'Italy'],
+  ['sicily', 37.6, 14.0, 'Sicily, Italy'],
+  ['poland', 52.0, 19.1, 'Poland'],
+  ['netherlands', 52.1, 5.3, 'Netherlands'],
+  ['holland', 52.2, 4.9, 'Netherlands'],
+  ['sweden', 60.1, 18.6, 'Sweden'],
+  ['norway', 60.5, 8.5, 'Norway'],
+  ['denmark', 56.2, 9.5, 'Denmark'],
+  ['switzerland', 46.8, 8.2, 'Switzerland'],
+  ['austria', 47.5, 14.5, 'Austria'],
+  ['spain', 40.4, -3.7, 'Spain'],
+  ['portugal', 39.4, -8.2, 'Portugal'],
+  ['greece', 39.1, 21.8, 'Greece'],
+  ['iceland', 64.9, -19.0, 'Iceland'],
+  ['canada', 56.1, -106.3, 'Canada'],
+  ['ontario', 44.5, -79.4, 'Ontario, Canada'],
+  ['quebec', 46.8, -71.2, 'Quebec, Canada'],
+  ['mexico', 23.6, -102.5, 'Mexico'],
+  ['kenya', -0.02, 37.9, 'Kenya'],
+  ['tanzania', -6.37, 34.89, 'Tanzania'],
+  ['south africa', -30.56, 22.94, 'South Africa'],
+  ['egypt', 26.82, 30.8, 'Egypt'],
+  ['japan', 36.2, 138.25, 'Japan'],
+  ['china', 35.86, 104.2, 'China'],
+  ['india', 20.59, 78.96, 'India'],
+  ['australia', -25.27, 133.78, 'Australia'],
+  ['new zealand', -40.9, 174.89, 'New Zealand'],
+  ['brazil', -14.24, -51.93, 'Brazil'],
+  ['peru', -9.19, -75.02, 'Peru'],
+  ['argentina', -38.42, -63.62, 'Argentina'],
+  ['united states', 39.8, -98.6, 'United States'],
+  ['usa', 39.8, -98.6, 'United States'],
+];
+
+// Middle-earth percentage coordinates (0-100) for canonical Shire Demo Atlas & Trips
+const MIDDLE_EARTH_PLACES = [
+  ['bag end', 15, 48, 'Bag End, Hobbiton'],
+  ['hobbiton', 16, 50, 'Hobbiton, Westfarthing'],
+  ['bywater', 19, 53, 'Bywater, The Shire'],
+  ['michel delving', 10, 52, 'Michel Delving, Westfarthing'],
+  ['tuckborough', 17, 60, 'Tuckborough, Great Smials'],
+  ['great smials', 17, 60, 'Great Smials, Tuckborough'],
+  ['undertowers', 7, 50, 'Undertowers, Westmarch'],
+  ['buckland', 25, 56, 'Buckland, Eastfarthing'],
+  ['brandy hall', 26, 57, 'Brandy Hall, Buckland'],
+  ['longbottom', 22, 68, 'Longbottom, Southfarthing'],
+  ['budgeford', 23, 47, 'Budgeford, Eastfarthing'],
+  ['scary', 21, 40, 'Scary, Northfarthing'],
+  ['bree', 34, 48, 'Bree'],
+  ['trollshaws', 43, 45, 'Trollshaws'],
+  ['rivendell', 47, 44, 'Rivendell'],
+  ['misty mountains', 51, 47, 'Misty Mountains'],
+  ['mirkwood', 69, 41, 'Mirkwood'],
+  ['esgaroth', 83, 38, 'Lake-town (Esgaroth)'],
+  ['lake-town', 83, 38, 'Lake-town (Esgaroth)'],
+  ['erebor', 87, 27, 'Erebor (Lonely Mountain)'],
+  ['rohan', 59, 69, 'Rohan'],
+  ['edoras', 59, 71, 'Edoras, Rohan'],
+  ['gondor', 73, 82, 'Minas Tirith, Gondor'],
+  ['minas tirith', 75, 81, 'Minas Tirith, Gondor'],
+  ['grey havens', 5, 48, 'Grey Havens'],
+  ['the shire', 17, 52, 'The Shire'],
+];
+
+/* ---------- Geocoding & Great-Circle Distance ---------- */
+
+export function haversineMiles(lat1, lng1, lat2, lng2) {
+  const R = 3958.8;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function geocodePlace(placeStr) {
+  const raw = String(placeStr || '').trim();
+  if (!raw) return null;
+
+  // 1. Explicit lat, lng string (e.g. "39.7392, -104.9903")
+  const coordMatch = raw.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+  if (coordMatch) {
+    const lat = parseFloat(coordMatch[1]);
+    const lng = parseFloat(coordMatch[2]);
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      const near = nearestKnownPlace(lat, lng);
+      return { lat, lng, label: near || `${lat.toFixed(3)}, ${lng.toFixed(3)}`, confidence: 'exact', fictional: false };
+    }
+  }
+
+  const lower = raw.toLowerCase().replace(/\s+/g, ' ');
+
+  // 2. Middle-earth places (so Shire Vault works cleanly on Migration Atlas & Trips!)
+  for (const [key, x, y, label] of MIDDLE_EARTH_PLACES) {
+    if (lower.includes(key)) {
+      return { lat: null, lng: null, x, y, label, confidence: 'shire', fictional: true };
+    }
+  }
+
+  // 3. Specific City / National Park match (word-boundary guarded)
+  for (const [key, lat, lng, label] of CITY_COORDS) {
+    const idx = lower.indexOf(key);
+    if (idx === -1) continue;
+    const before = idx === 0 ? ' ' : lower[idx - 1];
+    const after = idx + key.length >= lower.length ? ' ' : lower[idx + key.length];
+    if (/[a-z]/.test(before) || /[a-z]/.test(after)) continue;
+    return { lat, lng, label, confidence: 'city', fictional: false };
+  }
+
+  // 4. US State match (by full name or comma-delimited 2-letter abbreviation)
+  const parts = lower.split(',').map(p => p.replace(/\b(usa|u\.s\.a\.|united states of america|united states)\b/g, '').replace(/\d{5}(-\d{4})?/g, '').trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const tok = parts[i];
+    if (US_STATE_COORDS[tok]) {
+      const [lat, lng, label] = US_STATE_COORDS[tok];
+      return { lat, lng, label, confidence: 'state', fictional: false };
+    }
+    // Check full state names inside longer token like "cook county illinois"
+    for (const [k, coords] of Object.entries(US_STATE_COORDS)) {
+      if (k.length > 2 && new RegExp(`\\b${k}\\b`).test(tok)) {
+        return { lat: coords[0], lng: coords[1], label: coords[2], confidence: 'state', fictional: false };
+      }
+    }
+  }
+
+  // 5. Country match
+  for (const [key, lat, lng, label] of COUNTRY_COORDS) {
+    if (key === 'england' && lower.includes('new england')) continue;
+    const idx = lower.indexOf(key);
+    if (idx === -1) continue;
+    const before = idx === 0 ? ' ' : lower[idx - 1];
+    const after = idx + key.length >= lower.length ? ' ' : lower[idx + key.length];
+    if (/[a-z]/.test(before) || /[a-z]/.test(after)) continue;
+    return { lat, lng, label, confidence: 'country', fictional: false };
+  }
+
+  return null;
+}
+
+export function nearestKnownPlace(lat, lng, maxMiles = 120) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const [, clat, clng, label] of CITY_COORDS) {
+    const d = haversineMiles(lat, lng, clat, clng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = label;
+    }
+  }
+  if (best && bestDist <= maxMiles) {
+    return bestDist < 15 ? best : `Near ${best}`;
+  }
+  return null;
+}
+
+/* ---------- Stylized Cartographic World Continents (Real Lat/Lng Polygons) ---------- */
+
+const CONTINENT_POLYGONS = [
+  // North America
+  [[-166, 65], [-156, 71], [-135, 69], [-110, 68], [-94, 62], [-80, 63], [-64, 59], [-55, 52], [-66, 44], [-70, 42], [-75, 35], [-81, 25], [-83, 30], [-90, 29], [-97, 26], [-96, 19], [-87, 21], [-83, 10], [-78, 8], [-86, 13], [-105, 20], [-111, 24], [-117, 32], [-124, 41], [-125, 49], [-136, 58], [-151, 60], [-162, 56]],
+  // Greenland
+  [[-44, 60], [-22, 70], [-20, 81], [-55, 81], [-60, 74], [-52, 65]],
+  // South America
+  [[-78, 9], [-62, 10], [-50, 1], [-35, -6], [-39, -15], [-42, -23], [-53, -34], [-65, -43], [-68, -55], [-74, -52], [-71, -30], [-81, -5], [-78, 3]],
+  // Europe (Mainland)
+  [[-9, 37], [-9, 43], [-2, 44], [-4, 48], [2, 51], [8, 54], [10, 58], [5, 61], [15, 68], [28, 70], [32, 65], [28, 60], [21, 55], [14, 54], [24, 50], [38, 47], [40, 42], [29, 41], [23, 38], [16, 40], [13, 45], [8, 44], [3, 42], [-5, 36]],
+  // Great Britain
+  [[-5.5, 50.2], [1.5, 51.3], [1.7, 52.8], [-1.5, 55.5], [-2.0, 57.7], [-5.2, 58.4], [-5.5, 55.3], [-4.5, 51.7]],
+  // Ireland
+  [[-10.1, 51.6], [-6.2, 52.2], [-6.0, 54.6], [-8.2, 55.3], [-10.0, 53.8]],
+  // Iceland
+  [[-24, 64], [-14, 65], [-16, 66.5], [-23, 66]],
+  // Africa
+  [[-17, 15], [-6, 36], [10, 37], [25, 32], [33, 31], [43, 12], [51, 11], [41, -2], [40, -15], [33, -26], [28, -33], [18, -34], [14, -22], [12, -6], [9, 4], [-5, 5], [-16, 11]],
+  // Asia
+  [[36, 42], [48, 45], [60, 55], [68, 70], [105, 74], [140, 72], [170, 66], [160, 56], [140, 52], [135, 43], [129, 35], [121, 31], [114, 22], [108, 16], [103, 2], [98, 16], [89, 22], [80, 8], [72, 20], [66, 25], [56, 26], [50, 29], [44, 13], [35, 31]],
+  // Japan
+  [[130, 31], [136, 34], [141, 38], [144, 44], [140, 42], [137, 37], [131, 34]],
+  // Australia
+  [[114, -22], [130, -12], [142, -11], [153, -27], [149, -37], [138, -35], [125, -34], [115, -34], [113, -26]],
+  // New Zealand
+  [[167, -46], [174, -41], [178, -37], [173, -35], [173, -41], [169, -45]],
+];
+
+export function computeGeoBounds(points = []) {
+  const real = points.filter(p => typeof p?.lat === 'number' && typeof p?.lng === 'number');
+  if (real.length === 0) {
+    return { minLat: -52, maxLat: 72, minLng: -165, maxLng: 175, preset: 'world' };
+  }
+  let minLat = Math.min(...real.map(p => p.lat));
+  let maxLat = Math.max(...real.map(p => p.lat));
+  let minLng = Math.min(...real.map(p => p.lng));
+  let maxLng = Math.max(...real.map(p => p.lng));
+
+  // If all points are inside Continental US, frame Continental US cleanly!
+  if (minLat >= 23 && maxLat <= 51 && minLng >= -128 && maxLng <= -65) {
+    const padLat = Math.max(4.5, (maxLat - minLat) * 0.28);
+    const padLng = Math.max(7, (maxLng - minLng) * 0.22);
+    return {
+      minLat: Math.max(20, Math.min(minLat - padLat, 25)),
+      maxLat: Math.min(54, Math.max(maxLat + padLat, 49)),
+      minLng: Math.max(-130, Math.min(minLng - padLng, -124)),
+      maxLng: Math.min(-64, Math.max(maxLng + padLng, -68)),
+      preset: 'us',
+    };
+  }
+
+  // If all points are North America + Europe (classic ancestral migration atlas!)
+  if (minLat >= 20 && maxLat <= 68 && minLng >= -135 && maxLng <= 35) {
+    return {
+      minLat: Math.max(18, minLat - 8),
+      maxLat: Math.min(68, maxLat + 8),
+      minLng: Math.max(-135, minLng - 12),
+      maxLng: Math.min(35, maxLng + 12),
+      preset: 'atlantic',
+    };
+  }
+
+  // Full / custom world framing with generous padding
+  const spanLat = Math.max(24, maxLat - minLat);
+  const spanLng = Math.max(48, maxLng - minLng);
+  return {
+    minLat: Math.max(-58, minLat - spanLat * 0.22),
+    maxLat: Math.min(76, maxLat + spanLat * 0.22),
+    minLng: Math.max(-172, minLng - spanLng * 0.18),
+    maxLng: Math.min(178, maxLng + spanLng * 0.18),
+    preset: 'world',
+  };
+}
+
+export function projectLatLng(lat, lng, width, height, bounds, pad = 28) {
+  const innerW = Math.max(40, width - pad * 2);
+  const innerH = Math.max(40, height - pad * 2);
+  const dLng = Math.max(1, bounds.maxLng - bounds.minLng);
+  const dLat = Math.max(1, bounds.maxLat - bounds.minLat);
+
+  // Equirectangular cosine correction at mid-latitude for pleasing proportions
+  const midLatRad = (((bounds.minLat + bounds.maxLat) / 2) * Math.PI) / 180;
+  const cosScale = Math.max(0.45, Math.cos(midLatRad));
+  const aspectGeo = (dLng * cosScale) / dLat;
+  const aspectBox = innerW / innerH;
+
+  let drawW = innerW;
+  let drawH = innerH;
+  if (aspectGeo > aspectBox) {
+    drawH = innerW / aspectGeo;
+  } else {
+    drawW = innerH * aspectGeo;
+  }
+  const offX = pad + (innerW - drawW) / 2;
+  const offY = pad + (innerH - drawH) / 2;
+
+  const x = offX + ((lng - bounds.minLng) / dLng) * drawW;
+  const y = offY + ((bounds.maxLat - lat) / dLat) * drawH;
+  return { x, y };
+}
+
+export function renderWorldAtlasSvgLayer(width, height, bounds, opts = {}) {
+  const isDark = Boolean(opts.isDark);
+  const landFill = opts.landFill || (isDark ? '#1D332B' : '#E7DEC8');
+  const landStroke = opts.landStroke || (isDark ? 'rgba(212,178,99,0.34)' : '#B9AA8B');
+  const gridColor = opts.gridColor || (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(92,80,58,0.12)');
+  const pad = opts.pad ?? 28;
+
+  // Graticule lines every 20 deg (or 10 deg for US view)
+  const step = bounds.preset === 'us' ? 10 : 30;
+  let grid = `<g stroke="${gridColor}" stroke-width="0.9" stroke-dasharray="3 4" fill="none">`;
+  for (let lat = -60; lat <= 70; lat += step) {
+    if (lat < bounds.minLat || lat > bounds.maxLat) continue;
+    const a = projectLatLng(lat, bounds.minLng, width, height, bounds, pad);
+    const b = projectLatLng(lat, bounds.maxLng, width, height, bounds, pad);
+    grid += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`;
+  }
+  for (let lng = -150; lng <= 150; lng += step) {
+    if (lng < bounds.minLng || lng > bounds.maxLng) continue;
+    const a = projectLatLng(bounds.minLat, lng, width, height, bounds, pad);
+    const b = projectLatLng(bounds.maxLat, lng, width, height, bounds, pad);
+    grid += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`;
+  }
+  grid += '</g>';
+
+  let polys = `<g fill="${landFill}" stroke="${landStroke}" stroke-width="1.15" stroke-linejoin="round">`;
+  for (const ring of CONTINENT_POLYGONS) {
+    const pts = ring.map(([lng, lat]) => {
+      const p = projectLatLng(lat, lng, width, height, bounds, pad);
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    }).join(' ');
+    polys += `<polygon points="${pts}"/>`;
+  }
+  polys += '</g>';
+
+  // Subtle continental reference labels
+  const refLabels = [
+    ['NORTH AMERICA', 45, -100],
+    ['EUROPE', 50, 12],
+    ['AFRICA', 8, 22],
+    ['ASIA', 46, 88],
+    ['SOUTH AMERICA', -14, -58],
+    ['AUSTRALIA', -25, 134],
+  ];
+  let labels = `<g font-family="Newsreader, Georgia, serif" font-style="italic" font-size="11" fill="${landStroke}" opacity="0.85" pointer-events="none">`;
+  for (const [text, lat, lng] of refLabels) {
+    if (lat < bounds.minLat + 2 || lat > bounds.maxLat - 2 || lng < bounds.minLng + 4 || lng > bounds.maxLng - 4) continue;
+    const p = projectLatLng(lat, lng, width, height, bounds, pad);
+    labels += `<text x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" text-anchor="middle">${text}</text>`;
+  }
+  labels += '</g>';
+
+  return `${grid}${polys}${labels}`;
+}
+
+/* ---------- Helper: Convert Geo Stops to Percentage Coords + Real Modes ---------- */
+
+function finalizeGeoTripStops(rawStops) {
+  const geoPoints = rawStops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
+  const bounds = computeGeoBounds(geoPoints);
+
+  return rawStops.map((st, idx) => {
+    let miles = 0;
+    let mode = idx === 0
+      ? { id: 'home', label: 'Start', emoji: '🏡' }
+      : { id: 'drive', label: 'Road Trip', emoji: '🚗' };
+
+    if (idx > 0) {
+      const prev = rawStops[idx - 1];
+      if (typeof prev.lat === 'number' && typeof st.lat === 'number') {
+        miles = Math.round(haversineMiles(prev.lat, prev.lng, st.lat, st.lng));
+        let hours = null;
+        if (prev._tsMs && st._tsMs && st._tsMs > prev._tsMs) {
+          hours = (st._tsMs - prev._tsMs) / 3600000;
+        }
+        mode = inferTransportMode(miles, hours);
+      }
+    }
+
+    let x = 14 + (idx * 72) / Math.max(1, rawStops.length - 1);
+    let y = 50;
+    if (typeof st.lat === 'number' && typeof st.lng === 'number') {
+      const proj = projectLatLng(st.lat, st.lng, 100, 100, bounds, 9);
+      x = Math.max(7, Math.min(93, proj.x));
+      y = Math.max(12, Math.min(88, proj.y));
+    } else if (typeof st.x === 'number' && typeof st.y === 'number') {
+      x = st.x;
+      y = st.y;
+    }
+
+    const { _tsMs, ...clean } = st;
+    return {
+      ...clean,
+      id: clean.id || `stop_${idx + 1}`,
+      milesFromPrev: miles,
+      mode: clean.mode || mode,
+      x: Number(x.toFixed(2)),
+      y: Number(y.toFixed(2)),
+    };
+  });
+}
+
+/* ---------- Auto-Generator 1: EXIF GPS Photos -> Animated Trip ---------- */
+
+export function buildTripFromExifPhotos(photos = [], opts = {}) {
+  const clusterMiles = opts.clusterMiles ?? 15;
+  const title = opts.title?.trim() || 'Photo Journey Replay';
+
+  const normalized = (photos || [])
+    .map((ph, idx) => {
+      const dateStr = ph.exif?.rawDate || ph.exif?.dateTaken || '';
+      const isoMatch = String(dateStr).match(/(\d{4})[:-](\d{2})[:-](\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+      const tsMs = isoMatch
+        ? Date.UTC(
+            parseInt(isoMatch[1], 10),
+            parseInt(isoMatch[2], 10) - 1,
+            parseInt(isoMatch[3], 10),
+            parseInt(isoMatch[4] || '12', 10),
+            parseInt(isoMatch[5] || '0', 10)
+          )
+        : null;
+      const dateDisplay = isoMatch ? `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}` : (ph.exif?.dateTaken || `Stop ${idx + 1}`);
+      return {
+        fileName: ph.fileName || `photo-${idx + 1}.jpg`,
+        previewUrl: ph.previewUrl || null,
+        lat: typeof ph.exif?.lat === 'number' ? ph.exif.lat : null,
+        lng: typeof ph.exif?.lng === 'number' ? ph.exif.lng : null,
+        dateDisplay,
+        tsMs,
+      };
+    })
+    .filter(p => p.lat !== null && p.lng !== null);
+
+  if (normalized.length === 0) return null;
+  normalized.sort((a, b) => (a.tsMs ?? 0) - (b.tsMs ?? 0));
+
+  // Spatio-temporal clustering: merge consecutive photos within `clusterMiles` & <= 36h
+  const clusters = [];
+  for (const ph of normalized) {
+    const prev = clusters[clusters.length - 1];
+    const dist = prev ? haversineMiles(prev.lat, prev.lng, ph.lat, ph.lng) : Infinity;
+    const hoursDiff = prev && prev.lastTsMs && ph.tsMs ? Math.abs(ph.tsMs - prev.lastTsMs) / 3600000 : 0;
+    if (prev && dist <= clusterMiles && hoursDiff <= 36) {
+      prev.photos.push({ fileName: ph.fileName, previewUrl: ph.previewUrl, dateTaken: ph.dateDisplay });
+      prev.lastTsMs = ph.tsMs ?? prev.lastTsMs;
+      prev.endDate = ph.dateDisplay;
+    } else {
+      const placeLabel = nearestKnownPlace(ph.lat, ph.lng) || `${ph.lat.toFixed(3)}, ${ph.lng.toFixed(3)}`;
+      clusters.push({
+        lat: ph.lat,
+        lng: ph.lng,
+        title: placeLabel,
+        date: ph.dateDisplay,
+        endDate: ph.dateDisplay,
+        _tsMs: ph.tsMs,
+        lastTsMs: ph.tsMs,
+        photos: [{ fileName: ph.fileName, previewUrl: ph.previewUrl, dateTaken: ph.dateDisplay }],
+      });
+    }
+  }
+
+  const rawStops = clusters.map((c, idx) => {
+    const dateRange = c.endDate && c.endDate !== c.date ? `${c.date} – ${c.endDate}` : c.date;
+    return {
+      id: `exif_stop_${idx + 1}`,
+      title: c.title,
+      date: dateRange,
+      lat: c.lat,
+      lng: c.lng,
+      _tsMs: c._tsMs,
+      subtitle: `${c.photos.length} photo${c.photos.length === 1 ? '' : 's'} · ${c.lat.toFixed(2)}°, ${c.lng.toFixed(2)}°`,
+      story: `Auto-clustered ${c.photos.length} geotagged photo${c.photos.length === 1 ? '' : 's'} captured in ${c.title} on ${dateRange}.`,
+      highlight: `Coordinates: ${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`,
+      photos: c.photos,
+    };
+  });
+
+  const stops = finalizeGeoTripStops(rawStops);
+  const totalMiles = stops.reduce((sum, s) => sum + (s.milesFromPrev || 0), 0);
+  const bounds = computeGeoBounds(stops);
+
+  return {
+    id: `trip-exif-${Date.now()}`,
+    title,
+    subtitle: `${stops.length} geotagged stop${stops.length === 1 ? '' : 's'} · ~${totalMiles.toLocaleString()} miles · auto-generated from ${normalized.length} photos`,
+    mapTheme: 'atlas',
+    geoBounds: bounds,
+    totalMiles,
+    participants: opts.participantIds || [],
+    stops,
+    _generated: 'exif',
+  };
+}
+
+/* ---------- Auto-Generator 2: .ICS Calendar File -> Animated Trip ---------- */
+
+function parseIcsDate(raw) {
+  const m = String(raw || '').match(/(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
+  if (!m) return { display: '', tsMs: null };
+  const y = parseInt(m[1], 10), mo = parseInt(m[2], 10), d = parseInt(m[3], 10);
+  const hh = parseInt(m[4] || '12', 10), mm = parseInt(m[5] || '0', 10);
+  return {
+    display: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+    tsMs: Date.UTC(y, mo - 1, d, hh, mm),
+  };
+}
+
+export function buildTripFromIcsCalendar(icsText, opts = {}) {
+  const unfolded = String(icsText || '').replace(/\r?\n[ \t]/g, '');
+  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1);
+  const parsed = [];
+
+  for (const blk of blocks) {
+    const end = blk.split(/END:VEVENT/i)[0] || blk;
+    const summary = (end.match(/^SUMMARY[^:]*:(.*)$/im)?.[1] || '').replace(/\\([,;\\])/g, '$1').trim();
+    const location = (end.match(/^LOCATION[^:]*:(.*)$/im)?.[1] || '').replace(/\\([,;\\])/g, '$1').trim();
+    const desc = (end.match(/^DESCRIPTION[^:]*:(.*)$/im)?.[1] || '').replace(/\\n/g, ' ').replace(/\\([,;\\])/g, '$1').trim();
+    const dtRaw = (end.match(/^DTSTART[^:]*:(.*)$/im)?.[1] || '').trim();
+    const dt = parseIcsDate(dtRaw);
+
+    const geo = geocodePlace(location) || geocodePlace(summary);
+    if (!geo || geo.fictional) continue;
+
+    parsed.push({
+      title: location || geo.label,
+      eventTitle: summary || geo.label,
+      date: dt.display || 'Calendar Event',
+      _tsMs: dt.tsMs,
+      lat: geo.lat,
+      lng: geo.lng,
+      subtitle: summary,
+      story: desc || `${summary} in ${location || geo.label}.`,
+      highlight: summary !== (location || geo.label) ? summary : '',
+    });
+  }
+
+  if (parsed.length === 0) return null;
+  parsed.sort((a, b) => (a._tsMs ?? 0) - (b._tsMs ?? 0));
+
+  // Deduplicate consecutive identical locations
+  const deduped = [];
+  for (const item of parsed) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.title.toLowerCase() === item.title.toLowerCase()) {
+      if (item.subtitle && !prev.story.includes(item.subtitle)) {
+        prev.story += ` Also: ${item.subtitle}.`;
+      }
+    } else {
+      deduped.push(item);
+    }
+  }
+
+  const stops = finalizeGeoTripStops(deduped);
+  const totalMiles = stops.reduce((sum, s) => sum + (s.milesFromPrev || 0), 0);
+  return {
+    id: `trip-ics-${Date.now()}`,
+    title: opts.title?.trim() || 'Calendar Travel Replay',
+    subtitle: `${stops.length} stops · ~${totalMiles.toLocaleString()} miles · imported from Calendar`,
+    mapTheme: 'atlas',
+    geoBounds: computeGeoBounds(stops),
+    totalMiles,
+    participants: opts.participantIds || [],
+    stops,
+    _generated: 'calendar',
+  };
+}
+
+/* ---------- Auto-Generator 3: Simple Itinerary Prompt -> Animated Trip ---------- */
+
+export function buildTripFromItineraryText(text, opts = {}) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+
+  // Split by arrow (`->`, `→`), pipe (`|`), or newline
+  const segments = raw
+    .split(/\s*(?:->|→|\||\r?\n)+\s*/)
+    .map(s => s.replace(/^\d+[.)]\s*/, '').trim())
+    .filter(Boolean);
+
+  const rawStops = [];
+  for (const seg of segments) {
+    // Support: "Moab, UT (Jun 12): Arches hike" or "Denver, CO -> Moab, UT"
+    const [leftPart, ...noteParts] = seg.split(/:\s+/);
+    const note = noteParts.join(': ').trim();
+    const dateMatch = leftPart.match(/\(([^)]+)\)/);
+    const date = dateMatch ? dateMatch[1].trim() : `Stop ${rawStops.length + 1}`;
+    const placePart = leftPart.replace(/\([^)]*\)/g, '').trim();
+
+    const geo = geocodePlace(placePart);
+    if (!geo) continue;
+
+    rawStops.push({
+      id: `itin_${rawStops.length + 1}`,
+      title: placePart || geo.label,
+      date,
+      lat: geo.lat,
+      lng: geo.lng,
+      x: geo.x,
+      y: geo.y,
+      fictional: geo.fictional,
+      subtitle: geo.label !== placePart ? geo.label : '',
+      story: note || `Traveled to ${placePart || geo.label}${dateMatch ? ` (${date})` : ''}.`,
+      highlight: note || '',
+    });
+  }
+
+  if (rawStops.length === 0) return null;
+  const isFictional = rawStops.every(s => s.fictional);
+  const stops = isFictional
+    ? rawStops.map((s, idx) => ({
+        ...s,
+        mode: idx === 0 ? { id: 'home', label: 'Start', emoji: '🏡' } : { id: 'pony', label: 'Journey', emoji: '🐴' },
+      }))
+    : finalizeGeoTripStops(rawStops);
+
+  const totalMiles = stops.reduce((sum, s) => sum + (s.milesFromPrev || 0), 0);
+  const autoTitle = opts.title?.trim() || `${stops[0].title.split(',')[0]} → ${stops[stops.length - 1].title.split(',')[0]} Journey`;
+
+  return {
+    id: `trip-itin-${Date.now()}`,
+    title: autoTitle,
+    subtitle: isFictional
+      ? `${stops.length} stops across Middle-earth`
+      : `${stops.length} geocoded stops · ~${totalMiles.toLocaleString()} miles`,
+    mapTheme: isFictional ? 'middle-earth' : 'atlas',
+    geoBounds: isFictional ? null : computeGeoBounds(stops),
+    totalMiles,
+    participants: opts.participantIds || [],
+    stops,
+    _generated: 'itinerary',
+  };
+}
+
+/* ---------- Auto-Generator 4: Family Event Home-to-Event Convergence ---------- */
+
+export function buildConvergenceHomesFromEvent(tree, eventObj) {
+  if (!tree || !eventObj) return null;
+  const destGeo = geocodePlace(eventObj.location || '');
+  if (!destGeo) return null;
+
+  const homes = [];
+  const seenKey = new Set();
+  const guestIds = eventObj.guestIds || [];
+
+  for (const pid of guestIds) {
+    const p = tree.individuals.get(pid);
+    if (!p) continue;
+    const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
+    const place = resis.length ? resis[resis.length - 1].place : (p.birth?.place || '');
+    const g = geocodePlace(place);
+    if (!g || g.fictional !== destGeo.fictional) continue;
+    const key = g.fictional ? `${g.x},${g.y}` : `${g.lat.toFixed(1)},${g.lng.toFixed(1)}`;
+    if (seenKey.has(key)) continue;
+    seenKey.add(key);
+
+    const miles = (!g.fictional && !destGeo.fictional)
+      ? Math.round(haversineMiles(g.lat, g.lng, destGeo.lat, destGeo.lng))
+      : 0;
+    homes.push({
+      personId: p.id,
+      name: `${displayName(p, false)} (${g.label.split(',')[0]})`,
+      lat: g.lat,
+      lng: g.lng,
+      x: g.x,
+      y: g.y,
+      miles,
+      mode: inferTransportMode(miles),
+    });
+  }
+
+  const allPts = destGeo.fictional ? [] : [destGeo, ...homes];
+  const bounds = destGeo.fictional ? null : computeGeoBounds(allPts);
+
+  const projectStop = (g) => {
+    if (g.fictional) return { x: g.x, y: g.y };
+    const p = projectLatLng(g.lat, g.lng, 100, 100, bounds, 10);
+    return { x: Number(Math.max(8, Math.min(92, p.x)).toFixed(2)), y: Number(Math.max(12, Math.min(88, p.y)).toFixed(2)) };
+  };
+
+  const destXY = projectStop(destGeo);
+  const projectedHomes = homes.map(h => ({ ...h, ...projectStop(h) }));
+
+  return {
+    id: `event-conv-${eventObj.id || Date.now()}`,
+    title: `${eventObj.title} — Family Convergence`,
+    subtitle: `${projectedHomes.length} origin cities converging on ${eventObj.location || destGeo.label}`,
+    mapTheme: destGeo.fictional ? 'middle-earth' : 'atlas',
+    geoBounds: bounds,
+    convergenceHomes: projectedHomes,
+    participants: guestIds,
+    stops: [
+      {
+        id: 'event_dest',
+        title: eventObj.location || destGeo.label,
+        date: eventObj.date || 'Gathering',
+        lat: destGeo.lat,
+        lng: destGeo.lng,
+        x: destXY.x,
+        y: destXY.y,
+        mode: { id: 'home', label: 'Reunion', emoji: '🎉' },
+        story: eventObj.description || `Family members traveling from ${projectedHomes.length} hometowns to gather in ${eventObj.location || destGeo.label}.`,
+        highlight: `${guestIds.length} invited guests`,
+      },
+    ],
+    _generated: 'convergence',
+  };
+}

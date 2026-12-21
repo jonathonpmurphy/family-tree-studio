@@ -3027,11 +3027,181 @@ body[data-theme="emerald"] .view-tab.active {
   color: rgba(247, 242, 231, 0.56);
 }
 
+/* Google Sign-In / Workspace Official Branded Button & Alerts */
+.gsi-material-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid #dadce0;
+  background: #ffffff;
+  color: #1f1f1f;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.gsi-material-button:hover {
+  background: #f8f9fa;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+body[data-theme="emerald"] .gsi-material-button,
+body[data-theme="midnight"] .gsi-material-button {
+  background: #131314;
+  border-color: #8e918f;
+  color: #e3e3e3;
+}
+
+body[data-theme="emerald"] .gsi-material-button:hover,
+body[data-theme="midnight"] .gsi-material-button:hover {
+  background: #1f2022;
+}
+
+.ws-alert {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(185, 28, 28, 0.1);
+  border: 1px solid rgba(185, 28, 28, 0.32);
+  color: #991b1b;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+body[data-theme="emerald"] .ws-alert,
+body[data-theme="midnight"] .ws-alert {
+  color: #fca5a5;
+}
+
+.ws-success {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--forest-tint);
+  border: 1px solid rgba(30, 66, 55, 0.3);
+  color: var(--forest);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pr-diff-preview {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--glass-bg-solid);
+  border: 1px solid var(--glass-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 130px;
+  overflow-y: auto;
+  color: var(--ink-secondary);
+}
+
+/* Geotagged Trip Stop Photo Thumbnail Strip */
+.trip-photo-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 10px;
+  padding-bottom: 4px;
+}
+
+.trip-thumb {
+  margin: 0;
+  flex-shrink: 0;
+  width: 92px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-solid);
+}
+
+.trip-thumb img {
+  display: block;
+  width: 92px;
+  height: 64px;
+  object-fit: cover;
+}
+
+.trip-thumb figcaption {
+  padding: 3px 5px;
+  font-size: 10px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Persistent Floating Multi-Tree Layer Pill */
+.vault-layers-pill {
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+.vault-layer-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  padding-left: 4px;
+}
+
+.vault-layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-subtle);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.vault-layer-chip.active {
+  background: var(--forest);
+  border-color: var(--forest);
+  color: #f9f6ee;
+}
+
+.account-avatar-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 body.tm-open .toast {
   bottom: 132px;
 }
 
 @media (max-width: 768px) {
+  .view-tab {
+    padding: 0 7.5px;
+    font-size: 11.5px;
+  }
+  .dock-style-btn {
+    padding: 0 8px;
+  }
   .qr-layout {
     grid-template-columns: 1fr;
   }

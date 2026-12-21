@@ -95,6 +95,20 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     summaryRows.push(`| Portrait | \`${pid}\` | Updated portrait (\`${path}\`) |`);
   }
 
+  // 5. Saved Animated Trips (trips/*.json sidecars)
+  const trips = Array.isArray(draft.trips) ? draft.trips : [];
+  for (const trip of trips) {
+    const tSlug = slugify(trip.title || trip.id, 'trip');
+    const path = `trips/${tSlug}-${ts}.json`;
+    commits.push({
+      path,
+      kind: 'trips',
+      contentUtf8: JSON.stringify(trip, null, 2) + '\n',
+      message: `trip: add "${trip.title || 'Family Trip'}" (${(trip.stops || []).length} stops) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    summaryRows.push(`| Animated Trip 🗺️ | — | **${trip.title || 'Family Trip'}** (${(trip.stops || []).length} stops) |`);
+  }
+
   const prTitle = `Family contribution from ${contributor.name} (${commits.length} update${commits.length === 1 ? '' : 's'})`;
   const prBody = [
     `Submitted from **Family Tree Studio** by **${contributor.name}** (\`${contributor.email}\`).`,

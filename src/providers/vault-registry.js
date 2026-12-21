@@ -5,8 +5,8 @@
  *   (with automatic offline bundle fallback when opened from file://)
  * - Loading any local .ged file from disk
  * - Loading any public GitHub / static Vault URL through the exact same manifest loader
- * - Federated RAM-only joins across multiple loaded vaults
- * - Per-vault incremental Draft Basket (stories, facts, portraits, pets)
+ * - Federated RAM-only joins across multiple loaded vaults (with persistent personal bridges in localStorage)
+ * - Per-vault incremental Draft Basket (stories, facts, portraits, pets, trips)
  */
 
 import { parseGedcom } from '../core/gedcom-parser.js';
@@ -14,18 +14,54 @@ import { applyVaultSidecars, federateVaults } from '../core/vault-merger.js';
 import { loadVaultFromBaseUrl, loadVaultFromBundle } from './vault-loader.js';
 
 export const DEFAULT_DEMO_VAULT_URL = './vaults/shire-demo';
+const BRIDGES_STORAGE_KEY = 'fts_vault_bridges_v1';
 
 export class VaultRegistry {
   constructor() {
     this.vaults = new Map(); // vaultId -> { id, label, kind, sourceUrl, manifest, tree, draft, admins, modules }
     this.activeVaultId = null;
-    this.bridges = [];
+    this.bridges = this._loadBridges();
+  }
+
+  _loadBridges() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(BRIDGES_STORAGE_KEY) : null;
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _saveBridges() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(BRIDGES_STORAGE_KEY, JSON.stringify(this.bridges));
+      }
+    } catch {}
+  }
+
+  addBridge(bridge) {
+    if (!bridge?.left || !bridge?.right) return this.bridges;
+    const exists = this.bridges.some(b =>
+      (b.left === bridge.left && b.right === bridge.right) ||
+      (b.left === bridge.right && b.right === bridge.left)
+    );
+    if (!exists) {
+      this.bridges.push({ left: bridge.left, right: bridge.right, type: bridge.type || 'same_person' });
+      this._saveBridges();
+    }
+    return this.bridges;
+  }
+
+  getBridges() {
+    return this.bridges;
   }
 
   _registerLoadedVault(loaded, activate = true) {
     const entry = {
       ...loaded,
-      draft: { stories: {}, patches: {}, pets: [], portraits: {} },
+      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [] },
     };
     this.vaults.set(entry.id, entry);
     if (activate || !this.activeVaultId) {
@@ -35,12 +71,10 @@ export class VaultRegistry {
   }
 
   async loadDemoVault(baseUrl = DEFAULT_DEMO_VAULT_URL, options = {}) {
-    // 1. Primary path: load real file-backed vault (tree.manifest.json + tree.ged + sidecars + JPEGs!)
     try {
       const loaded = await loadVaultFromBaseUrl(baseUrl, options);
       return this._registerLoadedVault(loaded, true);
     } catch (err) {
-      // 2. Air-gapped file:// fallback generated directly from vaults/shire-demo/ by scripts/bundle-offline.py
       const offline = typeof globalThis !== 'undefined' ? globalThis.__OFFLINE_VAULTS__?.['shire-demo'] : null;
       if (offline) {
         const loaded = loadVaultFromBundle(offline, 'offline://shire-demo');
@@ -82,7 +116,7 @@ export class VaultRegistry {
         pets: true, works: true, heirlooms: true, dnaSummary: true,
         veteransRoll: true, trips: true, groupTimeline: true, timeMachine: true,
       },
-      draft: { stories: {}, patches: {}, pets: [], portraits: {} },
+      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [] },
     };
     this.vaults.set(vaultId, entry);
     this.activeVaultId = vaultId;
@@ -105,9 +139,10 @@ export class VaultRegistry {
     return null;
   }
 
-  getFederatedView(vaultIds, bridges = []) {
+  getFederatedView(vaultIds, extraBridges = []) {
     const trees = vaultIds.map(id => this.vaults.get(id)?.tree).filter(Boolean);
-    return federateVaults(trees, bridges);
+    const mergedBridges = [...this.bridges, ...(extraBridges || [])];
+    return federateVaults(trees, mergedBridges);
   }
 
   addDraftStory(personId, story) {
@@ -163,6 +198,24 @@ export class VaultRegistry {
     return this.getDraftCount();
   }
 
+  addDraftTrip(trip) {
+    const cur = this.getActive();
+    if (!cur || !trip) return 0;
+    cur.draft.trips = cur.draft.trips || [];
+    const cleaned = {
+      ...trip,
+      id: trip.id || `trip_${Date.now()}`,
+      stops: (trip.stops || []).map(({ photos, ...rest }) => ({
+        ...rest,
+        // Keep metadata; omit bulky data-URL blobs in JSON sidecar commits if oversized
+        photoCount: Array.isArray(photos) ? photos.length : undefined,
+      })),
+    };
+    cur.draft.trips = [...cur.draft.trips.filter(t => t.id !== cleaned.id), cleaned];
+    cur.tree.trips = [...(cur.tree.trips || []).filter(t => t.id !== cleaned.id), trip];
+    return this.getDraftCount();
+  }
+
   setDraftPortrait(personId, dataUrl) {
     const cur = this.getActive();
     if (!cur) return 0;
@@ -180,7 +233,8 @@ export class VaultRegistry {
     const ev = Object.values(cur.draft.patches).reduce((a, b) => a + (b.events?.length || 0), 0);
     const pt = cur.draft.pets.length;
     const ph = Object.keys(cur.draft.portraits).length;
-    return st + ev + pt + ph;
+    const tr = (cur.draft.trips || []).length;
+    return st + ev + pt + ph + tr;
   }
 
   exportDraftBundleJson() {

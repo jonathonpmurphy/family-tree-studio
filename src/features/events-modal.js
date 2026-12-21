@@ -5,6 +5,7 @@
 
 import { displayName } from '../core/gedcom-parser.js';
 import { exportHouseholdMailingCsv } from '../integrations/family-utilities.js';
+import { buildConvergenceHomesFromEvent } from '../core/geo-atlas.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -73,7 +74,7 @@ export function renderEventsModal({ tree, openModal, showToast, onOpenTrip }) {
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
           <button id="ev-guest-csv" class="btn-pill btn-pill-primary" type="button">Export Guest List CSV (Paperless Post / Evite)</button>
-          ${ev.convergenceTripId ? `<button id="ev-open-trip" class="btn-pill btn-pill-secondary" type="button">🗺️ Open Convergence Map</button>` : ''}
+          ${(ev.convergenceTripId || ev.location) ? `<button id="ev-open-trip" class="btn-pill btn-pill-secondary" type="button">🗺️ Open Convergence Map</button>` : ''}
         </div>
       </div>
 
@@ -123,7 +124,16 @@ export function renderEventsModal({ tree, openModal, showToast, onOpenTrip }) {
       showToast('Exported deduplicated Guest List CSV for Paperless Post / Evite!');
     });
     root.querySelector('#ev-open-trip')?.addEventListener('click', () => {
-      if (onOpenTrip) onOpenTrip();
+      if (ev.convergenceTripId) {
+        onOpenTrip?.(null);
+        return;
+      }
+      const generated = buildConvergenceHomesFromEvent(tree, ev);
+      if (generated) {
+        onOpenTrip?.(generated);
+      } else {
+        showToast('Could not map event location — try adding a city and state.');
+      }
     });
     root.querySelector('#ev-save-album')?.addEventListener('click', () => {
       const url = root.querySelector('#ev-album-url').value.trim();

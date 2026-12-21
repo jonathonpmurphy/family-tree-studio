@@ -1,8 +1,10 @@
 /**
  * utilities-modal.js — Clean Tabbed Family Utilities Studio:
  * 1) Contact Cards (.vcf), Family Birthdays/Anniversaries Calendar (.ics) & Household Mailing CSV
- * 2) Apple (.vcf) & Google (.csv) Contacts Auditor (100% browser-local!)
- * 3) EXIF Photo Scanner (extracts DateTimeOriginal & GPS coords locally to link photos to timelines!)
+ * 2) Apple (.vcf) & Google (.csv) Contacts Auditor (100% browser-local!) +
+ *    1-Click "Download Enriched Contacts (.vcf)" & "Stage Missing Facts to Tree Draft"!
+ * 3) EXIF Photo Scanner (extracts DateTimeOriginal & GPS coords locally to link photos to timelines
+ *    OR turn geotagged photos directly into an Animated Trip Replay!)
  * 4) Large-Print "Family Faces & Names" Cognitive / Keepsake Photo Book PDF
  */
 
@@ -10,10 +12,12 @@ import {
   exportVCard,
   exportCalendarIcs,
   auditContactsAgainstTree,
+  buildEnrichedVCardFromAudit,
   exportHouseholdMailingCsv,
   parseExifFromJpegBuffer,
   buildLargePrintPhotoBookHtml,
 } from '../integrations/family-utilities.js';
+import { buildTripFromExifPhotos } from '../core/geo-atlas.js';
 import { displayName } from '../core/gedcom-parser.js';
 
 function esc(s) {
@@ -32,8 +36,17 @@ function downloadBlob(text, filename, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAttachExifPhoto }) {
-  let activeTab = 'exports';
+export function renderUtilitiesModal({
+  tree,
+  rootId,
+  initialTab = 'exports',
+  openModal,
+  showToast,
+  onAttachExifPhoto,
+  onStageContactFacts,
+  onOpenGeneratedTrip,
+}) {
+  let activeTab = initialTab || 'exports';
   let lastAudit = null;
   let lastExifResults = [];
 
@@ -86,6 +99,11 @@ export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAtt
         </div>
       `;
     } else if (activeTab === 'audit') {
+      const canEnrichCount = lastAudit
+        ? (lastAudit.missingBirthdaysInContacts.length + lastAudit.birthdayMismatches.length)
+        : 0;
+      const missingInTreeCount = lastAudit ? (lastAudit.missingBirthdaysInTree?.length || 0) : 0;
+
       body = `
         <div class="util-card">
           <h3>🔍 Audit Apple or Google Contacts Locally</h3>
@@ -99,18 +117,26 @@ export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAtt
             <div class="stat-tile"><strong>${lastAudit.birthdayMismatches.length}</strong><span>Birthday Conflicts</span></div>
             <div class="stat-tile"><strong>${lastAudit.missingBirthdaysInContacts.length}</strong><span>Missing Birthdays</span></div>
           </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${canEnrichCount > 0 ? `<button id="u-audit-enrich-vcf" class="btn-pill btn-pill-primary" type="button">📇 Download Enriched Contacts (.vcf · ${canEnrichCount})</button>` : ''}
+            ${lastAudit.missingFromContacts.length > 0 ? `<button id="u-audit-full-vcf" class="btn-pill btn-pill-secondary" type="button">+ Include Missing Relatives (${lastAudit.missingFromContacts.length})</button>` : ''}
+            ${missingInTreeCount > 0 ? `<button id="u-audit-stage-tree" class="btn-pill btn-pill-secondary" type="button">📝 Stage ${missingInTreeCount} Contact Birthday(s) to Tree Draft</button>` : ''}
+          </div>
           ${lastAudit.birthdayMismatches.length ? `<div class="insp-section"><h3>Birthday Conflicts</h3><div class="audit-list">${lastAudit.birthdayMismatches.map(m => `<div class="audit-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">Tree: ${esc(m.treeBirthday)} vs Contacts: ${esc(m.contactBirthday)}</div></div><span class="sev-pill sev-error">Mismatch</span></div>`).join('')}</div></div>` : ''}
           ${lastAudit.missingBirthdaysInContacts.length ? `<div class="insp-section"><h3>Missing Birthdays in Your Phone (${lastAudit.missingBirthdaysInContacts.length})</h3><div class="audit-list">${lastAudit.missingBirthdaysInContacts.slice(0, 15).map(m => `<div class="audit-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">Tree Birthday: ${esc(m.treeBirthday)}</div></div><span class="sev-pill sev-info">Can Enrich</span></div>`).join('')}</div></div>` : ''}
+          ${missingInTreeCount ? `<div class="insp-section"><h3>Birthdays in Contacts Missing from Tree (${missingInTreeCount})</h3><div class="audit-list">${lastAudit.missingBirthdaysInTree.slice(0, 15).map(m => `<div class="audit-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">Contacts Birthday: ${esc(m.contactBirthday)}</div></div><span class="sev-pill sev-info">Can Stage</span></div>`).join('')}</div></div>` : ''}
           ${lastAudit.contactsNotInTree.length ? `<div class="insp-section"><h3>Contacts Sharing Family Surnames Not Yet in Tree (${lastAudit.contactsNotInTree.length})</h3><div class="audit-list">${lastAudit.contactsNotInTree.slice(0, 15).map(c => `<div class="audit-row"><div><strong>${esc(c.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">${esc(c.email || c.address || 'In your address book')}</div></div><span class="sev-pill sev-warning">Not in Tree</span></div>`).join('')}</div></div>` : ''}
         ` : ''}
       `;
     } else if (activeTab === 'exif') {
       const sortedPeople = tree.list.slice().sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)));
+      const geoPhotoCount = lastExifResults.filter(r => r.exif.lat !== null && r.exif.lng !== null).length;
       body = `
         <div class="util-card">
           <h3>📷 Smart Photo EXIF &amp; Geo-Context Scanner</h3>
-          <p>Select one or more JPEG photos from your device, Apple Photos picker, or folder. Reads capture date &amp; GPS coordinates 100% locally so you can tag people and auto-enrich timelines.</p>
+          <p>Select one or more JPEG photos from your device, Apple Photos picker, or folder. Reads capture date &amp; GPS coordinates 100% locally so you can tag portraits or auto-build an Animated Trip Replay!</p>
           <input id="u-exif-files" type="file" accept="image/jpeg,image/*" multiple class="studio-input" />
+          ${geoPhotoCount > 0 ? `<div style="margin-top:4px"><button id="u-exif-make-trip" class="btn-pill btn-pill-primary" type="button">🗺️ Generate Animated Trip from ${geoPhotoCount} Geotagged Photo(s)</button></div>` : ''}
         </div>
         ${lastExifResults.length ? `<div class="audit-list">${lastExifResults.map((r, idx) => `
           <div class="util-card" style="display:flex;gap:12px;align-items:center">
@@ -181,8 +207,25 @@ export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAtt
       draw();
       showToast(`Audited ${lastAudit.totalContactsParsed} contacts locally!`);
     });
+    root.querySelector('#u-audit-enrich-vcf')?.addEventListener('click', () => {
+      const vcf = buildEnrichedVCardFromAudit(tree, lastAudit, { referenceRootId: rootId, includeMissingRelatives: false });
+      if (!vcf) return;
+      downloadBlob(vcf, `${slug}-enriched-contacts.vcf`, 'text/vcard;charset=utf-8');
+      showToast('Downloaded Enriched Contacts (.vcf) — import to update birthdays!');
+    });
+    root.querySelector('#u-audit-full-vcf')?.addEventListener('click', () => {
+      const vcf = buildEnrichedVCardFromAudit(tree, lastAudit, { referenceRootId: rootId, includeMissingRelatives: true });
+      if (!vcf) return;
+      downloadBlob(vcf, `${slug}-enriched-plus-missing-contacts.vcf`, 'text/vcard;charset=utf-8');
+      showToast('Downloaded Enriched + Missing Relatives Contacts (.vcf)!');
+    });
+    root.querySelector('#u-audit-stage-tree')?.addEventListener('click', () => {
+      if (!lastAudit?.missingBirthdaysInTree?.length) return;
+      onStageContactFacts?.(lastAudit.missingBirthdaysInTree);
+      showToast(`Staged ${lastAudit.missingBirthdaysInTree.length} birthday fact(s) into your Draft Basket!`);
+    });
     root.querySelector('#u-exif-files')?.addEventListener('change', async e => {
-      const files = Array.from(e.target.files || []).slice(0, 12);
+      const files = Array.from(e.target.files || []).slice(0, 20);
       lastExifResults = [];
       for (const f of files) {
         const buf = await f.arrayBuffer();
@@ -196,6 +239,11 @@ export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAtt
       }
       draw();
       showToast(`Scanned EXIF metadata on ${lastExifResults.length} photo(s) locally!`);
+    });
+    root.querySelector('#u-exif-make-trip')?.addEventListener('click', () => {
+      const trip = buildTripFromExifPhotos(lastExifResults, { title: 'Geotagged Photo Journey' });
+      if (!trip) { showToast('Need at least one photo with GPS coordinates.'); return; }
+      onOpenGeneratedTrip?.(trip);
     });
     root.querySelectorAll('.exif-attach-btn').forEach(btn => {
       btn.addEventListener('click', () => {

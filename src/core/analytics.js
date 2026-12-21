@@ -785,36 +785,86 @@ export function inferTransportMode(miles, hours = null) {
 }
 
 /**
- * Deterministically builds a playable Trip Replay from any individual's chronological places.
+ * Deterministically builds a playable Trip Replay from any individual's chronological places,
+ * using real offline geographic coordinates & Haversine miles when places are real-world cities/states/countries.
  */
-export function buildTripFromPerson(tree, personId, maskLiving = false) {
+export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpers = null) {
   const person = tree.individuals.get(personId);
   if (!person) return null;
   const story = generateLifeStory(person, tree, maskLiving);
-  const stops = [];
+  const rawStops = [];
   let lastPlace = '';
 
   for (const ev of story.timeline) {
     const pl = (ev.place || '').trim();
     if (!pl || pl.toLowerCase() === lastPlace.toLowerCase()) continue;
     lastPlace = pl;
-    stops.push({
-      id: `stop_${stops.length + 1}`,
+    const geo = geoHelpers?.geocodePlace ? geoHelpers.geocodePlace(pl) : null;
+    rawStops.push({
+      id: `stop_${rawStops.length + 1}`,
       title: pl,
       date: ev.date || (ev.year ? String(ev.year) : ''),
       subtitle: ev.label,
       story: ev.detail || `${story.name} — ${ev.label} in ${pl}.`,
-      mode: stops.length === 0 ? { id: 'home', label: 'Origin', emoji: '🏡' } : { id: 'drive', label: 'Journey', emoji: '🧭' },
-      x: 12 + (stops.length * 14) % 76,
-      y: 28 + ((stops.length * 23) % 44),
+      lat: geo && !geo.fictional ? geo.lat : null,
+      lng: geo && !geo.fictional ? geo.lng : null,
+      fx: geo?.fictional ? geo.x : null,
+      fy: geo?.fictional ? geo.y : null,
     });
   }
+
+  const isShire = person.origin.countryCode === 'SHIRE' || rawStops.every(s => s.fx !== null);
+  const geoPts = rawStops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
+  const bounds = !isShire && geoPts.length > 0 && geoHelpers?.computeGeoBounds
+    ? geoHelpers.computeGeoBounds(geoPts)
+    : null;
+
+  let totalMiles = 0;
+  const stops = rawStops.map((st, idx) => {
+    let miles = 0;
+    let mode = idx === 0
+      ? { id: 'home', label: 'Origin', emoji: '🏡' }
+      : (isShire ? { id: 'pony', label: 'Journey', emoji: '🐴' } : { id: 'drive', label: 'Journey', emoji: '🧭' });
+
+    if (idx > 0 && typeof st.lat === 'number' && typeof rawStops[idx - 1].lat === 'number' && geoHelpers?.haversineMiles) {
+      miles = Math.round(geoHelpers.haversineMiles(rawStops[idx - 1].lat, rawStops[idx - 1].lng, st.lat, st.lng));
+      totalMiles += miles;
+      mode = inferTransportMode(miles);
+    }
+
+    let x = 14 + (idx * 72) / Math.max(1, rawStops.length - 1);
+    let y = 28 + ((idx * 23) % 44);
+    if (st.fx !== null && st.fy !== null) {
+      x = st.fx;
+      y = st.fy;
+    } else if (bounds && typeof st.lat === 'number' && geoHelpers?.projectLatLng) {
+      const p = geoHelpers.projectLatLng(st.lat, st.lng, 100, 100, bounds, 9);
+      x = Number(Math.max(7, Math.min(93, p.x)).toFixed(2));
+      y = Number(Math.max(12, Math.min(88, p.y)).toFixed(2));
+    }
+
+    return {
+      id: st.id,
+      title: st.title,
+      date: st.date,
+      subtitle: st.subtitle,
+      story: st.story,
+      lat: st.lat,
+      lng: st.lng,
+      milesFromPrev: miles,
+      mode,
+      x,
+      y,
+    };
+  });
 
   return {
     id: `life-journey-${person.id}`,
     title: `Life Journey of ${story.name}`,
-    subtitle: `${stops.length} documented places across ${formatLifespan(person, maskLiving) || 'recorded history'}`,
-    mapTheme: person.origin.countryCode === 'SHIRE' ? 'middle-earth' : 'atlas',
+    subtitle: `${stops.length} documented places${totalMiles > 0 ? ` · ~${totalMiles.toLocaleString()} miles` : ''} · ${formatLifespan(person, maskLiving) || 'recorded history'}`,
+    mapTheme: isShire ? 'middle-earth' : 'atlas',
+    geoBounds: bounds,
+    totalMiles,
     participants: [person.id],
     stops,
   };

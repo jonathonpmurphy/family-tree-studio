@@ -43,6 +43,13 @@ import { renderUtilitiesModal } from './utilities-modal.js';
 import { renderEventsModal } from './events-modal.js';
 import { renderQuestsAndOnThisDayModal, launchHeirloomTheater } from './magic-modes.js';
 import { renderQrShareModal, renderMultiTreePromptModal } from './qr-share-modal.js';
+import { renderIntegrationsModal } from './integrations-modal.js';
+import {
+  initFirebaseFromServer,
+  onFirebaseUserChange,
+  getFirebaseAuthState,
+} from '../integrations/google-workspace.js';
+import { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng } from '../core/geo-atlas.js';
 import {
   renderTreeSwitcherModal,
   renderDraftBasketModal,
@@ -58,12 +65,14 @@ import {
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
+const GEO_HELPERS = { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng };
 
 const VIEW_BOUNDS = {
   pedigree: { min: 2, max: 6 },
   fan: { min: 3, max: 8 },
   hourglass: { min: 2, max: 4 },
   descendants: { min: 1, max: 6 },
+  map: { min: 2, max: 6 },
 };
 
 const registry = new VaultRegistry();
@@ -76,8 +85,8 @@ const state = {
   history: [],
   view: 'pedigree',
   viewGens: IS_MOBILE_INIT
-    ? { pedigree: 2, fan: 3, hourglass: 2, descendants: 2 }
-    : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3 },
+    ? { pedigree: 2, fan: 3, hourglass: 2, descendants: 2, map: 3 }
+    : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3, map: 4 },
   fanAngle: 240,
   lineStyle: 'curved',
   theme: 'parchment',
@@ -93,6 +102,7 @@ const state = {
   posterFrame: false,
   maskLiving: false,
   customTitle: '',
+  hiddenVaultIds: [],
   timeMachineActive: false,
   timeMachineYear: 1401,
   timeMachineMin: 1140,
@@ -139,6 +149,9 @@ const els = {
   openOriginsBtn: document.getElementById('open-origins-btn'),
   openVeteransBtn: document.getElementById('open-veterans-btn'),
   openQuestsBtn: document.getElementById('open-quests-btn'),
+  openIntegrationsBtn: document.getElementById('open-integrations-btn'),
+  openAccountBtn: document.getElementById('open-account-btn'),
+  accountBtnLabel: document.getElementById('account-btn-label'),
   openQrShareBtn: document.getElementById('open-qr-share-btn'),
   openEventsBtn: document.getElementById('open-events-btn'),
   openUtilitiesBtn: document.getElementById('open-utilities-btn'),
@@ -152,6 +165,7 @@ const els = {
   exportPdfBtn: document.getElementById('export-pdf-btn'),
 
   breadcrumbPill: document.getElementById('breadcrumb-pill'),
+  vaultLayersPill: document.getElementById('vault-layers-pill'),
   historyBackBtn: document.getElementById('history-back-btn'),
   focusChipName: document.getElementById('focus-chip-name'),
 
@@ -462,6 +476,7 @@ function activateVaultEntry(entry, silent = false) {
   closeInspector(false);
   updateBreadcrumbs();
   syncDraftBadge();
+  renderVaultLayersPill();
 
   state.healthCache = auditTreeHealth(tree, state.rootId, state.maskLiving);
   els.healthScoreChip.textContent = state.healthCache.score;
@@ -524,7 +539,11 @@ function updateGenerationControls() {
   els.genSlider.max = String(b.max);
   els.genSlider.value = String(val);
 
-  const label = state.view === 'hourglass' ? `±${val} gen` : `${val + 1} gen`;
+  const label = state.view === 'hourglass'
+    ? `±${val} gen`
+    : state.view === 'map'
+      ? `${val} deg`
+      : `${val + 1} gen`;
   els.genValueLabel.textContent = label;
   els.dockGenLabel.textContent = label;
   els.genMinTick.textContent = state.view === 'hourglass' ? `±${b.min} gen` : `${b.min + 1} gen`;
@@ -533,7 +552,7 @@ function updateGenerationControls() {
   els.dockGenPlus.disabled = val >= b.max;
 
   els.fanAngleGroup.classList.toggle('hidden', state.view !== 'fan');
-  els.connectorStyleGroup.classList.toggle('hidden', state.view === 'fan');
+  els.connectorStyleGroup.classList.toggle('hidden', state.view === 'fan' || state.view === 'map');
   els.optHeadersRow.classList.toggle('hidden', state.view !== 'pedigree');
 }
 
@@ -928,7 +947,7 @@ function openInspector(personId) {
       }
     }
     const hasVaultTrip = (state.tree.trips || []).some(t => (t.participants || []).includes(personId));
-    const personTrip = buildTripFromPerson(state.tree, personId, state.maskLiving);
+    const personTrip = buildTripFromPerson(state.tree, personId, state.maskLiving, GEO_HELPERS);
     const canReplayTrip = hasVaultTrip || (personTrip && personTrip.stops.length >= 2);
     const journeyLink = uniqueRealPlaces.length >= 2
       ? `<a class="map-pin-link" href="https://www.google.com/maps/dir/${uniqueRealPlaces.slice(0, 8).map(p => encodeURIComponent(p)).join('/')}" target="_blank" rel="noopener noreferrer" title="Open chronological life journey route in Google Maps">Journey (${Math.min(8, uniqueRealPlaces.length)}) ↗</a>`
@@ -1062,19 +1081,163 @@ function closeModal() {
   els.modalBackdrop.classList.add('hidden');
 }
 
-function openTripReplay(forPersonId = null) {
+function openTripReplay(forPersonId = null, customTrip = null) {
   renderTripReplayModal({
     tree: state.tree,
     rootId: forPersonId || state.rootId,
     maskLiving: state.maskLiving,
+    initialTrip: customTrip,
+    registry,
     openModal,
     showToast,
     onCleanupRegister: (fn) => { modalCleanupFn = fn; },
+    onSavedDraft: syncDraftBadge,
+    onOpenGoogleCalendarImport: () => openIntegrationsHub('workspace'),
   });
 }
 
+function openUtilitiesHub(initialTab = 'exports') {
+  renderUtilitiesModal({
+    tree: state.tree,
+    rootId: state.rootId,
+    initialTab,
+    openModal,
+    showToast,
+    onAttachExifPhoto: (pid, item) => {
+      registry.setDraftPortrait(pid, item.previewUrl);
+      if (item.exif?.dateTaken) {
+        registry.addDraftFact(pid, {
+          tag: 'EVEN',
+          label: 'Photo Taken',
+          date: item.exif.dateTaken.slice(0, 10),
+          value: item.fileName,
+          place: item.exif.lat !== null ? `${item.exif.lat.toFixed(4)}, ${item.exif.lng.toFixed(4)}` : '',
+        });
+      }
+      syncDraftBadge();
+      renderDiagram(true);
+      const p = state.tree.individuals.get(pid);
+      showToast(`Attached photo to ${displayName(p, false)}!`);
+    },
+    onStageContactFacts: (items) => {
+      for (const item of items || []) {
+        registry.addDraftFact(item.personId, {
+          tag: 'BIRT',
+          label: 'Birth',
+          date: item.contactBirthday,
+          value: 'Imported from Contacts Audit',
+          place: '',
+        });
+      }
+      syncDraftBadge();
+      renderDiagram(true);
+    },
+    onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
+  });
+}
+
+function openIntegrationsHub(initialTab = 'account') {
+  renderIntegrationsModal({
+    tree: state.tree,
+    rootId: state.rootId,
+    registry,
+    bridgeClient,
+    initialTab,
+    openModal,
+    closeModal,
+    showToast,
+    onSignedInSync: async (res) => {
+      if (!bridgeClient.isConfigured() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
+        bridgeClient.setBridgeUrl(window.location.origin);
+      }
+      bridgeClient.setSession(res.idToken, res.user);
+      syncAccountBadge();
+      try {
+        const me = await bridgeClient.getMe();
+        if (me?.prefs && Object.keys(me.prefs).length > 0) {
+          applyResolvedPrefsToState({ ...loadUserPreferences(), ...me.prefs });
+          applyBodyTheme();
+          syncThemeSelectionUI();
+          renderDiagram(true);
+        }
+      } catch {}
+    },
+    onOpenUtilitiesTab: (tab) => openUtilitiesHub(tab),
+    onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
+    onHandlePickedFile: (file) => handleFileObject(file),
+    onOpenDrafts: () => renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }),
+  });
+}
+
+function syncAccountBadge() {
+  const fb = getFirebaseAuthState();
+  if (!els.openAccountBtn) return;
+  if (fb.user) {
+    const first = (fb.user.displayName || fb.user.email || 'Account').split(/\s+/)[0];
+    els.openAccountBtn.innerHTML = fb.user.photoURL
+      ? `<img class="account-avatar-dot" src="${escHtml(fb.user.photoURL)}" alt="" /><span class="hide-sm">${escHtml(first)}</span>`
+      : `<span class="score-dot" style="margin:0">${escHtml(first.slice(0, 2).toUpperCase())}</span><span class="hide-sm">${escHtml(first)}</span>`;
+    els.openAccountBtn.title = `Signed in as ${fb.user.email} — Account, Google Apps & PR Queue`;
+  } else {
+    els.openAccountBtn.innerHTML = `<svg id="account-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span id="account-btn-label" class="hide-sm">Apps</span>`;
+    els.openAccountBtn.title = 'Sign in with Google, connect Google Docs/Sheets/Calendar/Drive, or review family PRs';
+  }
+}
+
+function renderVaultLayersPill() {
+  if (!els.vaultLayersPill) return;
+  const vaults = registry.listVaults();
+  if (vaults.length < 2) {
+    els.vaultLayersPill.classList.add('hidden');
+    els.vaultLayersPill.innerHTML = '';
+    return;
+  }
+  const hiddenSet = new Set(state.hiddenVaultIds || []);
+  // Ensure at least one vault is visible
+  const visibleCount = vaults.filter(v => !hiddenSet.has(v.id)).length;
+  if (visibleCount === 0) hiddenSet.delete(vaults[0].id);
+
+  els.vaultLayersPill.classList.remove('hidden');
+  els.vaultLayersPill.innerHTML = `
+    <span class="vault-layer-eyebrow">Trees</span>
+    ${vaults.map(v => {
+      const isVis = !hiddenSet.has(v.id);
+      const shortLbl = v.label.length > 20 ? `${v.label.slice(0, 19)}…` : v.label;
+      return `<button class="vault-layer-chip ${isVis ? 'active' : ''}" type="button" data-layer-vault="${escHtml(v.id)}" aria-pressed="${isVis}" title="Toggle ${escHtml(v.label)} visibility">${isVis ? '✓ ' : ''}${escHtml(shortLbl)}</button>`;
+    }).join('')}
+  `;
+}
+
+function toggleVaultLayer(vaultId) {
+  const vaults = registry.listVaults();
+  if (vaults.length < 2) return;
+  const hidden = new Set(state.hiddenVaultIds || []);
+  if (hidden.has(vaultId)) {
+    hidden.delete(vaultId);
+  } else {
+    const remainingVisible = vaults.filter(v => v.id !== vaultId && !hidden.has(v.id));
+    if (remainingVisible.length === 0) {
+      showToast('Keep at least one family tree visible.');
+      return;
+    }
+    hidden.add(vaultId);
+  }
+  state.hiddenVaultIds = Array.from(hidden);
+  persistCurrentPrefs();
+  const visibleIds = vaults.map(v => v.id).filter(id => !hidden.has(id));
+  if (visibleIds.length > 1) {
+    activateFederatedTree(registry.getFederatedView(visibleIds));
+    showToast(`Showing ${visibleIds.length} joined family trees in RAM`);
+  } else if (visibleIds.length === 1) {
+    const entry = registry.setActive(visibleIds[0]);
+    if (entry) activateVaultEntry(entry, true);
+    showToast(`Showing ${entry?.label || 'active tree'}`);
+  }
+}
+
+let remotePrefTimer = null;
 function persistCurrentPrefs() {
-  saveUserPreferences({
+  const prefs = {
     theme: state.theme,
     crestPack: state.crestPack,
     lineStyle: state.lineStyle,
@@ -1086,7 +1249,15 @@ function persistCurrentPrefs() {
     showSources: state.showSources,
     maskLiving: state.maskLiving,
     hiddenVaultIds: state.hiddenVaultIds || [],
-  });
+  };
+  saveUserPreferences(prefs);
+  // Mirror to Firestore automatically when signed into Cloud Run
+  if (bridgeClient?.isConfigured() && bridgeClient?.idToken) {
+    clearTimeout(remotePrefTimer);
+    remotePrefTimer = setTimeout(() => {
+      bridgeClient.savePrefs(prefs).catch(() => {});
+    }, 600);
+  }
 }
 
 function activateFederatedTree(joinedTree) {
@@ -1556,6 +1727,12 @@ function bindEvents() {
       onJumpPerson: (pid) => jumpToPerson(pid, true),
     });
   });
+  els.openIntegrationsBtn?.addEventListener('click', () => openIntegrationsHub('account'));
+  els.openAccountBtn?.addEventListener('click', () => openIntegrationsHub('account'));
+  els.vaultLayersPill?.addEventListener('click', e => {
+    const chip = e.target.closest('[data-layer-vault]');
+    if (chip?.dataset.layerVault) toggleVaultLayer(chip.dataset.layerVault);
+  });
   els.openQrShareBtn?.addEventListener('click', () => {
     renderQrShareModal({
       registry,
@@ -1570,33 +1747,10 @@ function bindEvents() {
       tree: state.tree,
       openModal,
       showToast,
-      onOpenTrip: () => openTripReplay(),
+      onOpenTrip: (customTrip) => openTripReplay(null, customTrip || null),
     });
   });
-  els.openUtilitiesBtn?.addEventListener('click', () => {
-    renderUtilitiesModal({
-      tree: state.tree,
-      rootId: state.rootId,
-      openModal,
-      showToast,
-      onAttachExifPhoto: (pid, item) => {
-        registry.setDraftPortrait(pid, item.previewUrl);
-        if (item.exif?.dateTaken) {
-          registry.addDraftFact(pid, {
-            tag: 'EVEN',
-            label: 'Photo Taken',
-            date: item.exif.dateTaken.slice(0, 10),
-            value: item.fileName,
-            place: item.exif.lat !== null ? `${item.exif.lat.toFixed(4)}, ${item.exif.lng.toFixed(4)}` : '',
-          });
-        }
-        syncDraftBadge();
-        renderDiagram(true);
-        const p = state.tree.individuals.get(pid);
-        showToast(`Attached photo to ${displayName(p, false)}!`);
-      },
-    });
-  });
+  els.openUtilitiesBtn?.addEventListener('click', () => openUtilitiesHub('exports'));
   els.openDraftsBtn?.addEventListener('click', () => {
     renderDraftBasketModal({ registry, bridgeClient, openModal, showToast });
   });
@@ -1902,6 +2056,30 @@ async function boot() {
   applyBodyTheme();
   syncThemeSelectionUI();
   bindEvents();
+
+  // Auto-initialize Firebase Auth & Firestore preference sync when served from Cloud Run
+  const apiOrigin = bridgeClient.getBridgeUrl() || (typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? window.location.origin : '');
+  if (apiOrigin) {
+    onFirebaseUserChange(async (fb) => {
+      syncAccountBadge();
+      if (fb.user && fb.idToken) {
+        if (!bridgeClient.isConfigured()) bridgeClient.setBridgeUrl(apiOrigin);
+        bridgeClient.setSession(fb.idToken, fb.user);
+        try {
+          const me = await bridgeClient.getMe();
+          if (me?.prefs && Object.keys(me.prefs).length > 0 && !linkSpec.hasParams) {
+            applyResolvedPrefsToState({ ...loadUserPreferences(), ...me.prefs });
+            applyBodyTheme();
+            syncThemeSelectionUI();
+            if (state.tree) renderDiagram(true);
+          }
+        } catch {}
+      } else {
+        bridgeClient.setSession(null, null);
+      }
+    });
+    initFirebaseFromServer(apiOrigin).then(() => syncAccountBadge()).catch(() => {});
+  }
 
   if (linkSpec.view) {
     state.view = linkSpec.view;
