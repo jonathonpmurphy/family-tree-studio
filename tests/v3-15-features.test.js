@@ -136,19 +136,23 @@ test('Unified Person Editor: adds child, spouse, parent, sibling and edits ident
 
 test('CSV / Google Sheets Quick-Start Importer builds a valid multi-generation GEDCOM tree', () => {
   const rows = parseCsvRows(SAMPLE_FAMILY_CSV);
-  assert.ok(rows.length >= 6);
+  assert.ok(rows.length >= 11);
   const res = importSheetToGedcom(SAMPLE_FAMILY_CSV, 'Quick-Start Family');
   assert.ok(res.gedcom.includes('0 HEAD'));
   assert.ok(res.gedcom.includes('0 TRLR'));
-  assert.ok(res.stats.people >= 5);
-  assert.ok(res.stats.families >= 1);
+  assert.equal(res.stats.people, 11, 'Keeps Grandpa Arthur (P1) and Grandson Arthur (P11) distinct via Person ID');
+  assert.equal(res.stats.families, 4, 'Creates 4 families including Thomas Pendelton remarriage (2 spouses)');
+  assert.ok(res.gedcom.includes('1 BURI\n2 PLAC Mount Auburn Cemetery, Cambridge, Massachusetts, USA'), 'Emits Burial Place');
+  assert.ok(res.gedcom.includes('1 MARR\n2 DATE 18 Jun 1962'), 'Emits Marriage Date');
+  assert.ok(res.gedcom.includes('1 MARR\n2 DATE 20 Jun 2012'), 'Emits second remarriage date');
+  assert.ok(res.gedcom.includes('2 _PREF Tommy'), 'Emits Nickname / Preferred Name');
 
   const parsed = parseGedcom(res.gedcom, 'quick-start.ged');
-  assert.equal(parsed.individuals.size, res.stats.people);
-  assert.equal(parsed.families.size, res.stats.families);
+  assert.equal(parsed.individuals.size, 11);
+  assert.equal(parsed.families.size, 4);
 
-  // Also test tab-separated paste straight from Google Sheets
-  const tsv = 'Name\tSex\tBirth Date\tParent 1\tParent 2\tSpouse\nAlice Reed\tF\t1950\t\t\tBob Reed\nBob Reed\tM\t1948\t\t\tAlice Reed\nSam Reed\tM\t1978\tAlice Reed\tBob Reed\t';
+  // Also test tab-separated paste straight from Google Sheets + comment row skipping
+  const tsv = 'Name\tSex\tBirth Date\tParent 1\tParent 2\tSpouse\n# helper comment row\t\t\t\t\t\nAlice Reed\tF\t1950\t\t\tBob Reed\nBob Reed\tM\t1948\t\t\tAlice Reed\nSam Reed\tM\t1978\tAlice Reed\tBob Reed\t';
   const tsvRes = importSheetToGedcom(tsv, 'TSV Test');
   assert.equal(tsvRes.stats.people, 3);
   assert.equal(tsvRes.stats.families, 1);

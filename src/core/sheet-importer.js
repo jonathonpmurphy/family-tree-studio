@@ -1,16 +1,51 @@
 /**
  * sheet-importer.js — Spreadsheet (CSV / TSV / Google Sheets paste) Quick-Start Tree Importer.
  * Lets any family member start a rich family tree from a simple table without an Ancestry .ged!
+ *
+ * Relationship rules (simple & forgiving):
+ *  - 1 row = 1 person (any order works — oldest first or youngest first).
+ *  - Parents & siblings: fill Parent 1 and/or Parent 2 on a child's row. Children sharing parents
+ *    automatically become siblings (or half-siblings if they share one parent).
+ *  - Spouses / partners: fill Spouse on either partner's row (both is fine too). Separate multiple
+ *    spouses/remarriages with a semicolon (;). Optional Marriage Date maps 1:1 (or ; separated).
+ *  - Same-name relatives (e.g., Sr. & Jr.): put a short code in Person ID (P1, P2…) and reference
+ *    that ID in Parent 1 / Parent 2 / Spouse. Leave Person ID blank when names are unique!
  */
 
+export const SHEET_TEMPLATE_HEADERS = [
+  'Person ID',
+  'Full Name',
+  'Nickname',
+  'Sex',
+  'Birth Date',
+  'Birth Place',
+  'Death Date',
+  'Death Place',
+  'Burial Place',
+  'Parent 1',
+  'Parent 2',
+  'Spouse',
+  'Marriage Date',
+  'Current City',
+  'Occupation',
+  'Notes',
+];
+
+export const BLANK_FAMILY_CSV = SHEET_TEMPLATE_HEADERS.join(',') + '\n';
+
 export const SAMPLE_FAMILY_CSV = [
-  'Name,Sex,Birth Date,Birth Place,Death Date,Death Place,Parent 1,Parent 2,Spouse,Current City,Occupation,Notes',
-  'Arthur Pendelton,M,14 Mar 1938,"Boston, Massachusetts, USA",9 Nov 2015,"Boston, Massachusetts, USA",,,Margaret Ellis,,Naval Architect,"Loved sailing and woodworking"',
-  'Margaret Ellis,F,22 Jun 1940,"Portland, Maine, USA",,,, ,Arthur Pendelton,"Portland, Maine, USA",Botanical Illustrator,"Painted coastal wildflowers"',
-  'Claire Pendelton,F,5 Sep 1966,"Boston, Massachusetts, USA",,,Arthur Pendelton,Margaret Ellis,Daniel Alvarez,"Denver, Colorado, USA",Pediatrician,"Goes by Claire"',
-  'Daniel Alvarez,M,18 Jan 1965,"Santa Fe, New Mexico, USA",,,,,Claire Pendelton,"Denver, Colorado, USA",Civil Engineer,',
-  'Leo Alvarez,M,12 Apr 1998,"Denver, Colorado, USA",,,Daniel Alvarez,Claire Pendelton,,"Seattle, Washington, USA",Software Engineer,',
-  'Maya Alvarez,F,3 Oct 2001,"Denver, Colorado, USA",,,Daniel Alvarez,Claire Pendelton,,"Denver, Colorado, USA",Graphic Designer,',
+  SHEET_TEMPLATE_HEADERS.join(','),
+  'P1,Arthur Pendelton,Art,M,14 Mar 1938,"Boston, Massachusetts, USA",9 Nov 2015,"Boston, Massachusetts, USA","Mount Auburn Cemetery, Cambridge, Massachusetts, USA",,,Margaret Ellis,18 Jun 1962,,Naval Architect,"US Navy veteran; loved sailing and woodworking"',
+  'P2,Margaret Ellis,Mags,F,22 Jun 1940,"Portland, Maine, USA",,,,, ,Arthur Pendelton,18 Jun 1962,"Portland, Maine, USA",Botanical Illustrator,"Painted coastal Maine wildflowers"',
+  'P3,Claire Pendelton,,F,5 Sep 1966,"Boston, Massachusetts, USA",,,,P1,P2,Daniel Alvarez,12 Oct 1991,"Denver, Colorado, USA",Pediatrician,"Loves mountain hiking and baking"',
+  'P4,Daniel Alvarez,Dan,M,18 Jan 1965,"Santa Fe, New Mexico, USA",,,,,,Claire Pendelton,12 Oct 1991,"Denver, Colorado, USA",Civil Engineer,"Designed Colorado highway bridges"',
+  'P5,Thomas Pendelton,Tommy,M,11 Apr 1969,"Boston, Massachusetts, USA",,,,P1,P2,"Sarah Lin; Elena Morales","14 Aug 1995; 20 Jun 2012","Austin, Texas, USA",Jazz Musician,"Demonstrates remarriage with two partners separated by semicolon"',
+  'P6,Sarah Lin,,F,3 Feb 1970,"San Francisco, California, USA",,,,,,Thomas Pendelton,14 Aug 1995,"San Francisco, California, USA",Architect,',
+  'P7,Elena Morales,,F,19 Jul 1974,"San Antonio, Texas, USA",,,,,,Thomas Pendelton,20 Jun 2012,"Austin, Texas, USA",Teacher,',
+  'P8,Leo Alvarez,,M,12 Apr 1998,"Denver, Colorado, USA",,,,Claire Pendelton,Daniel Alvarez,,,"Seattle, Washington, USA",Software Engineer,"Sibling of Maya (auto-linked via shared parents)"',
+  'P9,Maya Alvarez,,F,3 Oct 2001,"Denver, Colorado, USA",,,,Claire Pendelton,Daniel Alvarez,,,"Denver, Colorado, USA",Graphic Designer,"Sibling of Leo"',
+  'P10,Nora Pendelton,,F,27 May 1999,"Austin, Texas, USA",,,,Thomas Pendelton,Sarah Lin,,,"Chicago, Illinois, USA",Veterinarian,"Cousin to Leo & Maya"',
+  'P11,Arthur Pendelton,Artie,M,8 Jan 2014,"Austin, Texas, USA",,,,Thomas Pendelton,Elena Morales,,,"Austin, Texas, USA",Student,"Named after Grandpa Arthur (P1); half-brother to Nora"',
 ].join('\n');
 
 export function parseCsvRows(text = '') {
@@ -86,12 +121,17 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
   const headers = rows[0].map(normKey);
   const col = (...candidates) => {
     for (const c of candidates) {
-      const idx = headers.findIndex(h => h === c || h.includes(c));
+      const exact = headers.findIndex(h => h === c);
+      if (exact >= 0) return exact;
+    }
+    for (const c of candidates) {
+      const idx = headers.findIndex(h => h.includes(c));
       if (idx >= 0) return idx;
     }
     return -1;
   };
 
+  const idxRefId = col('personid', 'refid', 'id');
   const idxName = col('fullname', 'name', 'person');
   const idxGiven = col('given', 'firstname', 'first');
   const idxSurname = col('surname', 'lastname', 'last');
@@ -101,29 +141,35 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
   const idxBirthPlace = col('birthplace', 'bornin');
   const idxDeathDate = col('deathdate', 'died');
   const idxDeathPlace = col('deathplace', 'diedin');
+  const idxBurial = col('burialplace', 'cemetery', 'buried', 'burial');
   const idxP1 = col('parent1', 'father', 'dad', 'mother1');
   const idxP2 = col('parent2', 'mother', 'mom');
-  const idxSpouse = col('spouse', 'partner', 'marriedto');
+  const idxSpouse = col('spouse', 'spouses', 'partner', 'partners', 'marriedto');
+  const idxMarrDate = col('marriagedate', 'marrieddate', 'weddingdate', 'married');
   const idxCity = col('currentcity', 'residence', 'city', 'location', 'address');
   const idxOcc = col('occupation', 'job', 'career');
   const idxNotes = col('notes', 'bio', 'story', 'memories');
 
   if (idxName < 0 && idxGiven < 0) {
-    throw new Error('Could not find a "Name" or "First Name" column in the first row.');
+    throw new Error('Could not find a "Full Name", "Name", or "First Name" column in the first row.');
   }
 
   const people = [];
+  const byRefId = new Map();
   const byName = new Map();
+  const duplicateNames = new Set();
   const warnings = [];
 
-  const getOrCreateStub = (rawName, sexHint = 'U') => {
-    const clean = String(rawName || '').trim();
+  const resolveOrCreate = (rawRef, sexHint = 'U') => {
+    const clean = String(rawRef || '').trim();
     if (!clean) return null;
     const key = clean.toLowerCase();
+    if (byRefId.has(key)) return byRefId.get(key);
     if (byName.has(key)) return byName.get(key);
     const { given, surname } = splitName(clean);
     const rec = {
       id: `@I${people.length + 1}@`,
+      refId: '',
       name: clean,
       given,
       surname,
@@ -133,9 +179,11 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
       birthPlace: '',
       deathDate: '',
       deathPlace: '',
+      burialPlace: '',
       parent1: '',
       parent2: '',
       spouse: '',
+      marriageDate: '',
       city: '',
       occupation: '',
       notes: '',
@@ -144,6 +192,7 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
     };
     people.push(rec);
     byName.set(key, rec);
+    warnings.push(`Auto-created placeholder profile for "${clean}" (referenced in Parent/Spouse without their own row yet).`);
     return rec;
   };
 
@@ -151,18 +200,30 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
   for (let r = 1; r < rows.length; r++) {
     const cells = rows[r];
     const get = (i) => (i >= 0 ? String(cells[i] || '').trim() : '');
+    const refId = get(idxRefId);
     let name = get(idxName);
     let given = get(idxGiven);
     let surname = get(idxSurname);
     if (!name && (given || surname)) name = `${given} ${surname}`.trim();
     if (!name) continue;
+    // Skip comment / helper rows starting with '#' or duplicated header lines
+    if (name.startsWith('#') || refId.startsWith('#') || normKey(name) === 'fullname') continue;
     if (!given && !surname) ({ given, surname } = splitName(name));
 
-    const key = name.toLowerCase();
-    let rec = byName.get(key);
+    const refKey = refId ? refId.toLowerCase() : '';
+    const nameKey = name.toLowerCase();
+    let rec = (refKey && byRefId.has(refKey)) ? byRefId.get(refKey) : null;
+
+    if (!rec && !refKey && byName.has(nameKey)) {
+      // Exact same name with no Person ID — warn once, reuse row to avoid accidental dupes
+      rec = byName.get(nameKey);
+    }
+
     if (!rec) {
+      if (byName.has(nameKey)) duplicateNames.add(name);
       rec = {
         id: `@I${people.length + 1}@`,
+        refId,
         name,
         given,
         surname,
@@ -170,7 +231,8 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
         fams: [],
       };
       people.push(rec);
-      byName.set(key, rec);
+      if (refKey) byRefId.set(refKey, rec);
+      if (!byName.has(nameKey)) byName.set(nameKey, rec);
     }
     rec.nickname = get(idxNick);
     rec.sex = normSex(get(idxSex));
@@ -178,23 +240,32 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
     rec.birthPlace = get(idxBirthPlace);
     rec.deathDate = get(idxDeathDate);
     rec.deathPlace = get(idxDeathPlace);
+    rec.burialPlace = get(idxBurial);
     rec.parent1 = get(idxP1);
     rec.parent2 = get(idxP2);
     rec.spouse = get(idxSpouse);
+    rec.marriageDate = get(idxMarrDate);
     rec.city = get(idxCity);
     rec.occupation = get(idxOcc);
     rec.notes = get(idxNotes);
+  }
+
+  for (const dup of duplicateNames) {
+    warnings.push(`Multiple rows named "${dup}" were kept separate via Person ID — reference their Person ID in Parent/Spouse columns for exact linking.`);
   }
 
   // Pass 2: link families (parents & spouses) deterministically
   const families = [];
   const famByCouple = new Map();
 
-  const getOrCreateFamily = (pA, pB) => {
+  const getOrCreateFamily = (pA, pB, marrDate = '') => {
     const ids = [pA?.id || '', pB?.id || ''].filter(Boolean).sort();
     const key = ids.join('|') || `single_${families.length}`;
-    if (ids.length === 2 && famByCouple.has(key)) return famByCouple.get(key);
-    if (ids.length === 1 && famByCouple.has(key)) return famByCouple.get(key);
+    if (famByCouple.has(key)) {
+      const existing = famByCouple.get(key);
+      if (marrDate && !existing.marriageDate) existing.marriageDate = marrDate;
+      return existing;
+    }
     let husb = null;
     let wife = null;
     if (pA && pB) {
@@ -205,7 +276,7 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
       if (pA.sex === 'F') wife = pA.id;
       else husb = pA.id;
     }
-    const fam = { id: `@F${families.length + 1}@`, husb, wife, children: [] };
+    const fam = { id: `@F${families.length + 1}@`, husb, wife, marriageDate: marrDate || '', children: [] };
     families.push(fam);
     famByCouple.set(key, fam);
     if (pA && !pA.fams.includes(fam.id)) pA.fams.push(fam.id);
@@ -215,8 +286,8 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
 
   for (const p of [...people]) {
     if (p.parent1 || p.parent2) {
-      const pa = p.parent1 ? getOrCreateStub(p.parent1, 'M') : null;
-      const pb = p.parent2 ? getOrCreateStub(p.parent2, 'F') : null;
+      const pa = p.parent1 ? resolveOrCreate(p.parent1, 'M') : null;
+      const pb = p.parent2 ? resolveOrCreate(p.parent2, 'F') : null;
       if (pa || pb) {
         const fam = getOrCreateFamily(pa, pb);
         if (!fam.children.includes(p.id)) fam.children.push(p.id);
@@ -224,8 +295,14 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
       }
     }
     if (p.spouse) {
-      const sp = getOrCreateStub(p.spouse, p.sex === 'M' ? 'F' : (p.sex === 'F' ? 'M' : 'U'));
-      if (sp && sp.id !== p.id) getOrCreateFamily(p, sp);
+      const spouseTokens = p.spouse.split(';').map(s => s.trim()).filter(Boolean);
+      const marrTokens = String(p.marriageDate || '').split(';').map(s => s.trim());
+      spouseTokens.forEach((spRaw, idx) => {
+        const sp = resolveOrCreate(spRaw, p.sex === 'M' ? 'F' : (p.sex === 'F' ? 'M' : 'U'));
+        if (sp && sp.id !== p.id) {
+          getOrCreateFamily(p, sp, marrTokens[idx] || (spouseTokens.length === 1 ? p.marriageDate : ''));
+        }
+      });
     }
   }
 
@@ -261,6 +338,10 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
       if (p.deathDate) out.push(`2 DATE ${p.deathDate}`);
       if (p.deathPlace) out.push(`2 PLAC ${p.deathPlace}`);
     }
+    if (p.burialPlace) {
+      out.push('1 BURI');
+      out.push(`2 PLAC ${p.burialPlace}`);
+    }
     if (p.city) {
       out.push('1 RESI Current Residence');
       out.push(`2 DATE ${curYr}`);
@@ -276,6 +357,10 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
     out.push(`0 ${f.id} FAM`);
     if (f.husb) out.push(`1 HUSB ${f.husb}`);
     if (f.wife) out.push(`1 WIFE ${f.wife}`);
+    if (f.marriageDate) {
+      out.push('1 MARR');
+      out.push(`2 DATE ${f.marriageDate}`);
+    }
     for (const cid of f.children) out.push(`1 CHIL ${cid}`);
   }
   out.push('0 TRLR');

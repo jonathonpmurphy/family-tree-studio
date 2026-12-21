@@ -4,7 +4,7 @@
  */
 
 import { createPersonInTree, editPersonInTree } from '../core/person-editor.js';
-import { importSheetToGedcom, SAMPLE_FAMILY_CSV } from '../core/sheet-importer.js';
+import { importSheetToGedcom, SAMPLE_FAMILY_CSV, BLANK_FAMILY_CSV } from '../core/sheet-importer.js';
 import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../core/gedcom-diff.js';
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
 import { resolveVaultRole, canContributeToVault, canAdministerVault } from './settings-modal.js';
@@ -285,15 +285,25 @@ export function openSheetImporterModal({ registry, openModal, closeModal, showTo
   const body = `
     <div class="panel-section">
       <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">
-        Start a brand-new family tree without an Ancestry <code>.ged</code>! Paste rows straight from <strong>Google Sheets / Excel</strong> (or upload a <code>.csv</code> file). Columns auto-detect: <code>Name, Sex, Birth Date, Birth Place, Parent 1, Parent 2, Spouse, Current City, Occupation, Notes</code>.
+        Start a brand-new family tree without an Ancestry <code>.ged</code>! Copy &amp; paste rows straight from <strong>Google Sheets or Excel</strong>, or upload a <code>.csv</code> file.
       </p>
+      <details class="util-card" style="padding:10px 12px;margin:0">
+        <summary style="font-size:12px;font-weight:700;cursor:pointer">📖 How Relationships &amp; Columns Work (4 Simple Rules)</summary>
+        <ul style="margin:8px 0 0;padding-left:18px;font-size:11.8px;line-height:1.5;color:var(--ink-secondary)">
+          <li><strong>1 row = 1 person</strong> (any order works). Only <code>Full Name</code> is required — leave unknown cells blank.</li>
+          <li><strong>Parents &amp; Siblings:</strong> On a child’s row, type their parents’ names in <code>Parent 1</code> and <code>Parent 2</code>. Kids with the same parents auto-link as siblings (or half-siblings if sharing 1 parent).</li>
+          <li><strong>Spouses &amp; Remarriages:</strong> Type a partner’s name in <code>Spouse</code> (filling one side is enough). Separate multiple spouses with a semicolon (<code>First; Second</code>) and optional <code>Marriage Date</code>.</li>
+          <li><strong>Same-name relatives (Sr./Jr.):</strong> Give each a short <code>Person ID</code> (<code>P1</code>, <code>P2</code>) and reference that ID in <code>Parent 1</code>/<code>Spouse</code>. Otherwise leave <code>Person ID</code> blank!</li>
+        </ul>
+      </details>
       <div class="kinship-grid">
         <input id="si-name" class="studio-input" type="text" placeholder="Tree Name (e.g. Mom’s Family Tree)" value="My Spreadsheet Family Tree" />
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <input id="si-file" type="file" accept=".csv,.tsv,.txt" class="sr-only" />
           <button id="si-upload-btn" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">📁 Upload .CSV</button>
-          <button id="si-sample-btn" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">📋 Load Sample</button>
-          <button id="si-dl-tpl" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">⬇ Template</button>
+          <button id="si-sample-btn" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">📋 Load 3-Gen Example</button>
+          <button id="si-dl-blank" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">⬇ Blank Template</button>
+          <button id="si-dl-tpl" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">⬇ Filled Example</button>
         </div>
       </div>
       <textarea id="si-text" class="studio-input" rows="8" placeholder="Paste spreadsheet rows here (including the header row)…"></textarea>
@@ -320,7 +330,10 @@ export function openSheetImporterModal({ registry, openModal, closeModal, showTo
     if (!raw) { prevEl.textContent = ''; return; }
     try {
       const res = importSheetToGedcom(raw, nameEl.value.trim() || 'Spreadsheet Family Tree');
-      prevEl.innerHTML = `<span style="color:var(--accent);font-weight:600">✅ Ready: ${res.stats.people} people &amp; ${res.stats.families} family links detected.</span>`;
+      const warnHtml = res.stats.warnings?.length
+        ? `<div style="margin-top:4px;font-size:11.5px;color:#b45309">ℹ️ ${res.stats.warnings.slice(0, 3).map(w => esc(w)).join(' · ')}</div>`
+        : '';
+      prevEl.innerHTML = `<span style="color:var(--accent);font-weight:600">✅ Ready: ${res.stats.people} people &amp; ${res.stats.families} family links detected.</span>${warnHtml}`;
     } catch (err) {
       prevEl.innerHTML = `<span style="color:var(--danger,#b91c1c)">${esc(err.message)}</span>`;
     }
@@ -341,9 +354,13 @@ export function openSheetImporterModal({ registry, openModal, closeModal, showTo
     txtEl.value = SAMPLE_FAMILY_CSV;
     updatePreview();
   });
+  host.querySelector('#si-dl-blank')?.addEventListener('click', () => {
+    downloadText(BLANK_FAMILY_CSV, 'family-tree-blank-template.csv', 'text/csv;charset=utf-8');
+    showToast('Downloaded blank starter CSV template!');
+  });
   host.querySelector('#si-dl-tpl')?.addEventListener('click', () => {
-    downloadText(SAMPLE_FAMILY_CSV + '\n', 'family-tree-template.csv', 'text/csv;charset=utf-8');
-    showToast('Downloaded sample CSV template!');
+    downloadText(SAMPLE_FAMILY_CSV + '\n', 'family-tree-worked-example.csv', 'text/csv;charset=utf-8');
+    showToast('Downloaded 3-generation worked example CSV!');
   });
   host.querySelector('#si-dl-ged-btn')?.addEventListener('click', () => {
     try {

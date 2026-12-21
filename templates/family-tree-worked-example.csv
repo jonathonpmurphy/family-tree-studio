@@ -1,0 +1,12 @@
+Person ID,Full Name,Nickname,Sex,Birth Date,Birth Place,Death Date,Death Place,Burial Place,Parent 1,Parent 2,Spouse,Marriage Date,Current City,Occupation,Notes
+P1,Arthur Pendelton,Art,M,14 Mar 1938,"Boston, Massachusetts, USA",9 Nov 2015,"Boston, Massachusetts, USA","Mount Auburn Cemetery, Cambridge, Massachusetts, USA",,,Margaret Ellis,18 Jun 1962,,Naval Architect,"US Navy veteran; loved sailing and woodworking"
+P2,Margaret Ellis,Mags,F,22 Jun 1940,"Portland, Maine, USA",,,,, ,Arthur Pendelton,18 Jun 1962,"Portland, Maine, USA",Botanical Illustrator,"Painted coastal Maine wildflowers"
+P3,Claire Pendelton,,F,5 Sep 1966,"Boston, Massachusetts, USA",,,,P1,P2,Daniel Alvarez,12 Oct 1991,"Denver, Colorado, USA",Pediatrician,"Loves mountain hiking and baking"
+P4,Daniel Alvarez,Dan,M,18 Jan 1965,"Santa Fe, New Mexico, USA",,,,,,Claire Pendelton,12 Oct 1991,"Denver, Colorado, USA",Civil Engineer,"Designed Colorado highway bridges"
+P5,Thomas Pendelton,Tommy,M,11 Apr 1969,"Boston, Massachusetts, USA",,,,P1,P2,"Sarah Lin; Elena Morales","14 Aug 1995; 20 Jun 2012","Austin, Texas, USA",Jazz Musician,"Demonstrates remarriage with two partners separated by semicolon"
+P6,Sarah Lin,,F,3 Feb 1970,"San Francisco, California, USA",,,,,,Thomas Pendelton,14 Aug 1995,"San Francisco, California, USA",Architect,
+P7,Elena Morales,,F,19 Jul 1974,"San Antonio, Texas, USA",,,,,,Thomas Pendelton,20 Jun 2012,"Austin, Texas, USA",Teacher,
+P8,Leo Alvarez,,M,12 Apr 1998,"Denver, Colorado, USA",,,,Claire Pendelton,Daniel Alvarez,,,"Seattle, Washington, USA",Software Engineer,"Sibling of Maya (auto-linked via shared parents)"
+P9,Maya Alvarez,,F,3 Oct 2001,"Denver, Colorado, USA",,,,Claire Pendelton,Daniel Alvarez,,,"Denver, Colorado, USA",Graphic Designer,"Sibling of Leo"
+P10,Nora Pendelton,,F,27 May 1999,"Austin, Texas, USA",,,,Thomas Pendelton,Sarah Lin,,,"Chicago, Illinois, USA",Veterinarian,"Cousin to Leo & Maya"
+P11,Arthur Pendelton,Artie,M,8 Jan 2014,"Austin, Texas, USA",,,,Thomas Pendelton,Elena Morales,,,"Austin, Texas, USA",Student,"Named after Grandpa Arthur (P1); half-brother to Nora"
