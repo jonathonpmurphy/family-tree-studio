@@ -34,7 +34,7 @@ import {
 } from '../core/media-matcher.js';
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
 import { ensureMapLibreLoaded, mountMigrationMapLibre } from '../renderers/live-map-engine.js';
-import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
+import { exportSvg, exportPng, exportPrintPdf, exportArchivalWallPoster } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
 import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks, getWorkLinks, isMediaCreditKind } from '../integrations/family-utilities.js';
@@ -52,6 +52,21 @@ import { renderQuestsAndOnThisDayModal, launchHeirloomTheater } from './magic-mo
 import { renderQrShareModal, renderMultiTreePromptModal } from './qr-share-modal.js';
 import { renderIntegrationsModal } from './integrations-modal.js';
 import { renderMedicalHistoryModal } from './medical-modal.js';
+import {
+  openPersonEditorModal,
+  openSheetImporterModal,
+  openAncestrySyncModal,
+} from './person-editor-modal.js';
+import {
+  openFamilyShowcaseModal,
+  openFamilyPulseModal,
+  getWorkYouTubeId,
+} from './showcase-modal.js';
+import { enhancePersonSelect } from './person-picker.js';
+import { computeKinshipPath } from '../core/kinship-path.js';
+import { buildFamilyPulse } from '../core/family-pulse.js';
+import { isFictionalShireTree, getHistoricalContextForSpan, getHistoricalContextForYear } from '../core/historical-context.js';
+import { buildHermeticVaultZip } from '../core/zip-exporter.js';
 import {
   initFirebaseFromServer,
   refreshFirebaseIdToken,
@@ -142,6 +157,10 @@ const state = {
   timeMachineMin: 1140,
   timeMachineMax: 1490,
   timeMachineSnap: null,
+  highlightPathIds: null,
+  highlightPathLabel: '',
+  showWorldHistory: false,
+  pulseDismissedVaults: new Set(),
   mapFilters: {
     locationMode: 'birth',
     scope: 'all',
@@ -190,6 +209,8 @@ const els = {
   healthScoreChip: document.getElementById('health-score-chip'),
   healthMenuScore: document.getElementById('health-menu-score'),
   draftCountPill: document.getElementById('draft-count-pill'),
+  openPulseBtn: document.getElementById('open-pulse-btn'),
+  openShowcaseBtn: document.getElementById('open-showcase-btn'),
   openTripsBtn: document.getElementById('open-trips-btn'),
   openGroupTimelineBtn: document.getElementById('open-group-timeline-btn'),
   toggleTimeMachineBtn: document.getElementById('toggle-time-machine-btn'),
@@ -200,6 +221,9 @@ const els = {
   openOriginsBtn: document.getElementById('open-origins-btn'),
   openVeteransBtn: document.getElementById('open-veterans-btn'),
   openQuestsBtn: document.getElementById('open-quests-btn'),
+  openSheetImportBtn: document.getElementById('open-sheet-import-btn'),
+  openAncestrySyncBtn: document.getElementById('open-ancestry-sync-btn'),
+  openOfflineZipBtn: document.getElementById('open-offline-zip-btn'),
   openIntegrationsBtn: document.getElementById('open-integrations-btn'),
   openAccountBtn: document.getElementById('open-account-btn'),
   openSettingsBtn: document.getElementById('open-settings-btn'),
@@ -213,11 +237,19 @@ const els = {
 
   exportBtn: document.getElementById('export-btn'),
   exportDropdown: document.getElementById('export-dropdown'),
+  exportPosterBtn: document.getElementById('export-poster-btn'),
+  exportZipBtn: document.getElementById('export-zip-btn'),
   exportSvgBtn: document.getElementById('export-svg-btn'),
   exportPngBtn: document.getElementById('export-png-btn'),
   exportPdfBtn: document.getElementById('export-pdf-btn'),
 
   breadcrumbPill: document.getElementById('breadcrumb-pill'),
+  kinshipPathPill: document.getElementById('kinship-path-pill'),
+  kinshipPathText: document.getElementById('kinship-path-text'),
+  kinshipPathClear: document.getElementById('kinship-path-clear'),
+  pulseBannerPill: document.getElementById('pulse-banner-pill'),
+  pulseBannerOpen: document.getElementById('pulse-banner-open'),
+  pulseBannerDismiss: document.getElementById('pulse-banner-dismiss'),
   vaultLayersPill: document.getElementById('vault-layers-pill'),
   historyBackBtn: document.getElementById('history-back-btn'),
   focusChipName: document.getElementById('focus-chip-name'),
@@ -226,6 +258,7 @@ const els = {
   tmPlayBtn: document.getElementById('tm-play-btn'),
   tmYearLabel: document.getElementById('tm-year-label'),
   tmAliveLabel: document.getElementById('tm-alive-label'),
+  tmHistoryLabel: document.getElementById('tm-history-label'),
   tmSlider: document.getElementById('tm-year-slider'),
   tmCloseBtn: document.getElementById('tm-close-btn'),
 
@@ -306,6 +339,8 @@ const els = {
   inspAkaLine: document.getElementById('insp-aka-line'),
   inspLifespan: document.getElementById('insp-lifespan'),
   inspMakeRootBtn: document.getElementById('insp-make-root-btn'),
+  inspAddPersonBtn: document.getElementById('insp-add-person-btn'),
+  inspEditPersonBtn: document.getElementById('insp-edit-person-btn'),
   inspAddContribBtn: document.getElementById('insp-add-contrib-btn'),
   inspBranchTreeBtn: document.getElementById('insp-branch-tree-btn'),
   inspMedicalBtn: document.getElementById('insp-medical-btn'),
@@ -322,12 +357,16 @@ const els = {
   lightboxTitle: document.getElementById('lightbox-title'),
   lightboxCounter: document.getElementById('lightbox-counter'),
   lightboxSubtitle: document.getElementById('lightbox-subtitle'),
+  lightboxTagBtn: document.getElementById('lightbox-tag-btn'),
+  lightboxTagBar: document.getElementById('lightbox-tag-bar'),
   lightboxStage: document.getElementById('lightbox-stage'),
   lightboxPrevBtn: document.getElementById('lightbox-prev-btn'),
   lightboxNextBtn: document.getElementById('lightbox-next-btn'),
   lightboxLoading: document.getElementById('lightbox-loading'),
   lightboxFallback: document.getElementById('lightbox-fallback'),
+  lightboxImgWrap: document.getElementById('lightbox-img-wrap'),
   lightboxImg: document.getElementById('lightbox-img'),
+  lightboxTagsLayer: document.getElementById('lightbox-tags-layer'),
   lightboxStrip: document.getElementById('lightbox-strip'),
   lightboxSetPortraitBtn: document.getElementById('lightbox-set-portrait-btn'),
   lightboxChangePhotoBtn: document.getElementById('lightbox-change-photo-btn'),
@@ -565,6 +604,54 @@ function updateTimeMachineUi() {
   els.tmSlider.value = String(state.timeMachineYear);
   els.tmYearLabel.textContent = isShire ? `S.R. ${state.timeMachineYear}` : String(state.timeMachineYear);
   els.tmAliveLabel.textContent = `${state.timeMachineSnap.aliveCount.toLocaleString()} alive`;
+  if (els.tmHistoryLabel) {
+    const hist = getHistoricalContextForYear(state.timeMachineYear, { isShire: isShire || isFictionalShireTree(state.tree) });
+    if (hist) {
+      els.tmHistoryLabel.textContent = `🌍 ${hist.displayYear || hist.year}: ${hist.title}`;
+      els.tmHistoryLabel.classList.remove('hidden');
+    } else {
+      els.tmHistoryLabel.textContent = '';
+      els.tmHistoryLabel.classList.add('hidden');
+    }
+  }
+}
+
+function setKinshipPathHighlight(pathIds = null, label = '') {
+  if (pathIds && pathIds.length > 0) {
+    state.highlightPathIds = new Set(pathIds);
+    state.highlightPathLabel = label || 'Connection traced';
+    if (els.kinshipPathText) els.kinshipPathText.innerHTML = `<strong>${escHtml(state.highlightPathLabel)}</strong>`;
+    els.kinshipPathPill?.classList.remove('hidden');
+  } else {
+    state.highlightPathIds = null;
+    state.highlightPathLabel = '';
+    els.kinshipPathPill?.classList.add('hidden');
+  }
+  renderDiagram(true);
+}
+
+function updateFamilyPulsePill() {
+  if (!els.pulseBannerPill || !state.tree) return;
+  const vid = registry.getActive()?.id || state.tree.meta?.vaultId || 'default';
+  if (state.pulseDismissedVaults.has(vid) || state.maskLiving) {
+    els.pulseBannerPill.classList.add('hidden');
+    return;
+  }
+  const pulse = buildFamilyPulse(state.tree, new Date(), 14);
+  if (pulse.totalHighlights === 0) {
+    els.pulseBannerPill.classList.add('hidden');
+    return;
+  }
+  const topB = pulse.upcomingBirthdays[0];
+  const topA = pulse.upcomingAnniversaries[0];
+  const topH = pulse.onThisDay[0];
+  let txt = `On This Day (${pulse.totalHighlights})`;
+  if (topB?.isToday) txt = `🎉 ${topB.name.split(' ')[0]}’s Birthday Today!`;
+  else if (topA?.isToday) txt = `🥂 Anniversary Today (${pulse.totalHighlights})`;
+  else if (topB) txt = `🎂 ${topB.name.split(' ')[0]}’s B-day in ${topB.daysAway}d`;
+  else if (topH) txt = `📜 On This Day (${pulse.onThisDay.length})`;
+  if (els.pulseBannerOpen) els.pulseBannerOpen.textContent = txt;
+  els.pulseBannerPill.classList.remove('hidden');
 }
 
 function setTimeMachineActive(active) {
@@ -601,6 +688,9 @@ function activateVaultEntry(entry, silent = false) {
   stopTimeMachinePlay();
   state.timeMachineActive = false;
   state.timeMachineSnap = null;
+  state.highlightPathIds = null;
+  state.highlightPathLabel = '';
+  els.kinshipPathPill?.classList.add('hidden');
   document.body.classList.remove('tm-open');
   els.tmBar?.classList.add('hidden');
 
@@ -624,6 +714,7 @@ function activateVaultEntry(entry, silent = false) {
   syncDraftBadge();
   renderVaultLayersPill();
   updateMediaMatchPill();
+  updateFamilyPulsePill();
 
   state.healthCache = auditTreeHealth(tree, state.rootId, state.maskLiving);
   els.healthScoreChip.textContent = state.healthCache.score;
@@ -886,6 +977,14 @@ function hydratePrivateMediaImages(container) {
       }
     });
   });
+  container.querySelectorAll('audio[data-auth-src]').forEach(audio => {
+    const rawUrl = audio.getAttribute('data-auth-src');
+    if (!rawUrl) return;
+    resolvePrivateMediaUrl(rawUrl).then(resolved => {
+      if (!audio.isConnected) return;
+      if (resolved) audio.src = resolved;
+    });
+  });
 }
 
 function renderLightboxFilmstrip(slides, activeIdx) {
@@ -925,7 +1024,7 @@ function preloadAdjacentLightboxSlides(slides, idx) {
 }
 
 function getActiveVaultRole() {
-  return resolveVaultRole({ activeVault: registry.getActive(), bridgeClient });
+  return resolveVaultRole(registry.getActive(), bridgeClient);
 }
 
 function getSelfPersonIdForActiveVault() {
@@ -1142,6 +1241,109 @@ async function showLightboxSlide(targetIdx) {
   }
 
   preloadAdjacentLightboxSlides(slides, idx);
+  renderLightboxFaceTags();
+}
+
+function getActiveLightboxMediaKey() {
+  if (!activeLightbox) return '';
+  const slide = activeLightbox.slides?.[activeLightbox.slideIdx];
+  if (!slide) return '';
+  const pid = activeLightbox.personId || 'photo';
+  const raw = slide.mediaKey || slide.file || slide.title || `slide_${activeLightbox.slideIdx}`;
+  return `${pid}::${String(raw).slice(0, 80)}`;
+}
+
+function renderLightboxFaceTags() {
+  if (!els.lightboxTagsLayer) return;
+  const key = getActiveLightboxMediaKey();
+  const tags = (key && state.tree?.photoTags?.[key]) ? state.tree.photoTags[key] : [];
+  if (els.lightboxTagBtn) {
+    els.lightboxTagBtn.classList.toggle('hidden', Boolean(activeLightbox?.isPet));
+    els.lightboxTagBtn.classList.toggle('active', Boolean(activeLightbox?.tagMode));
+    els.lightboxTagBtn.textContent = activeLightbox?.tagMode ? '✓ Done Tagging' : `🏷️ Tag Face${tags.length ? ` (${tags.length})` : ''}`;
+  }
+  els.lightboxImgWrap?.classList.toggle('tag-mode-active', Boolean(activeLightbox?.tagMode));
+  if (!tags.length) {
+    els.lightboxTagsLayer.innerHTML = '';
+    return;
+  }
+  els.lightboxTagsLayer.innerHTML = tags.map(t => {
+    const p = t.personId ? state.tree?.individuals?.get(t.personId) : null;
+    const label = p ? fmtPersonName(p, state.maskLiving) : (t.label || 'Tagged');
+    const x = Math.max(4, Math.min(96, Number(t.xPct) || 50));
+    const y = Math.max(4, Math.min(96, Number(t.yPct) || 50));
+    return `<button type="button" class="photo-face-pin" style="left:${x}%;top:${y}%" data-tag-person-id="${escHtml(t.personId || '')}" title="Jump to ${escHtml(label)}">
+      <span class="photo-face-dot"></span>
+      <span class="photo-face-label">${escHtml(label)}</span>
+    </button>`;
+  }).join('');
+}
+
+function setLightboxTagMode(enabled) {
+  if (!activeLightbox || activeLightbox.isPet) return;
+  activeLightbox.tagMode = Boolean(enabled);
+  if (els.lightboxTagBar) {
+    if (activeLightbox.tagMode) {
+      els.lightboxTagBar.innerHTML = `<span style="font-size:12px;color:var(--ink-secondary)">👆 Tap or click any face on the photo below to tag a family member.</span>`;
+      els.lightboxTagBar.classList.remove('hidden');
+    } else {
+      els.lightboxTagBar.innerHTML = '';
+      els.lightboxTagBar.classList.add('hidden');
+    }
+  }
+  renderLightboxFaceTags();
+}
+
+function openLightboxTagPicker(xPct, yPct) {
+  if (!els.lightboxTagBar || !state.tree) return;
+  const mediaKey = getActiveLightboxMediaKey();
+  if (!mediaKey) return;
+  const opts = state.tree.list.slice(0, 150).map(p => `<option value="${escHtml(p.id)}">${escHtml(fmtPersonName(p, state.maskLiving))}</option>`).join('');
+  els.lightboxTagBar.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%">
+      <span style="font-size:12px;font-weight:600;white-space:nowrap">🏷️ Who is at (${Math.round(xPct)}%, ${Math.round(yPct)}%)?</span>
+      <select id="lb-tag-person-sel" class="studio-input" style="flex:1;min-width:180px;height:30px;font-size:12px">
+        <option value="">Type relative’s name…</option>
+        ${opts}
+      </select>
+      <button id="lb-tag-save-btn" class="btn-pill btn-pill-primary" type="button" style="height:30px;font-size:12px">Save Tag</button>
+      <button id="lb-tag-cancel-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:12px">Cancel</button>
+    </div>`;
+  els.lightboxTagBar.classList.remove('hidden');
+  const sel = els.lightboxTagBar.querySelector('#lb-tag-person-sel');
+  if (sel) {
+    enhancePersonSelect(sel, state.tree.list, { placeholder: 'Type relative’s name to tag…', allowClear: true });
+  }
+  els.lightboxTagBar.querySelector('#lb-tag-cancel-btn')?.addEventListener('click', () => setLightboxTagMode(false));
+  els.lightboxTagBar.querySelector('#lb-tag-save-btn')?.addEventListener('click', async () => {
+    const pid = sel?.value;
+    const person = pid ? state.tree.individuals.get(pid) : null;
+    if (!person) { showToast('Pick a family member to tag.'); return; }
+    const tag = {
+      xPct: Math.round(xPct * 10) / 10,
+      yPct: Math.round(yPct * 10) / 10,
+      personId: person.id,
+      label: fmtPersonName(person, false),
+      createdAt: new Date().toISOString(),
+    };
+    const activeVault = registry.getActive();
+    const canShareLive = Boolean(activeVault?.kind === 'private' && bridgeClient?.isAuthenticated?.() && getActiveVaultRole() !== 'viewer');
+    if (canShareLive) {
+      try {
+        await bridgeClient.submitDraftPr(activeVault.id, { photoTags: { [mediaKey]: [tag] } });
+        registry.addDraftPhotoTag(mediaKey, tag, { stageInDraft: false });
+        showToast(`🏷️ Tagged ${tag.label} & shared with family archive!`);
+      } catch {
+        registry.addDraftPhotoTag(mediaKey, tag, { stageInDraft: true });
+        showToast(`🏷️ Tagged ${tag.label} (saved to Pending Shares).`);
+      }
+    } else {
+      registry.addDraftPhotoTag(mediaKey, tag, { stageInDraft: true });
+      showToast(`🏷️ Tagged ${tag.label} on photo!`);
+    }
+    syncDraftBadge();
+    setLightboxTagMode(false);
+  });
 }
 
 function stepLightboxSlide(delta) {
@@ -1280,6 +1482,12 @@ function closeMediaLightbox() {
   }
   els.lightboxLoading?.classList.add('hidden');
   els.lightboxFallback?.classList.add('hidden');
+  els.lightboxImgWrap?.classList.remove('tag-mode-active');
+  if (els.lightboxTagsLayer) els.lightboxTagsLayer.innerHTML = '';
+  if (els.lightboxTagBar) {
+    els.lightboxTagBar.innerHTML = '';
+    els.lightboxTagBar.classList.add('hidden');
+  }
   if (els.lightboxStrip) els.lightboxStrip.innerHTML = '';
 }
 
@@ -1589,6 +1797,7 @@ function buildRenderOptions(forExport = false) {
     maskLiving: state.maskLiving,
     customTitle: state.customTitle,
     selectedId: forExport ? null : state.selectedId,
+    highlightPathIds: forExport ? null : state.highlightPathIds,
     timeMachineSnap: forExport ? null : state.timeMachineSnap,
     mapFilters: state.mapFilters,
   };
@@ -1915,6 +2124,25 @@ function openInspector(personId) {
 
   let html = '';
 
+  // Always-On "How I'm Related" Kinship Badge + 1-Click Trace Connection on Tree!
+  const kinshipAnchorId = selfId || state.rootId;
+  if (!masked && kinshipAnchorId && kinshipAnchorId !== person.id) {
+    const kp = computeKinshipPath(state.tree, kinshipAnchorId, person.id);
+    if (kp?.found) {
+      const anchorP = state.tree.individuals.get(kinshipAnchorId);
+      const anchorPrefix = selfId
+        ? 'Your'
+        : `${(anchorP?.preferredName || anchorP?.given || 'Focus').split(' ')[0]}’s`;
+      html += `<div class="kinship-live-banner">
+        <div class="kinship-live-copy">
+          <span class="kinship-live-eyebrow">🌿 ${escHtml(anchorPrefix)} Relation · ${kp.hops} step${kp.hops === 1 ? '' : 's'}</span>
+          <strong>${escHtml(kp.shortBadge || kp.label)}</strong>
+        </div>
+        <button class="btn-pill btn-pill-secondary" type="button" data-trace-kinship="${escHtml(kinshipAnchorId)}::${escHtml(person.id)}" style="height:28px;font-size:11.5px;white-space:nowrap">✨ Trace on Tree</button>
+      </div>`;
+    }
+  }
+
   // Immediate Family + Typed Companions
   if (relChips.length > 0 || (!masked && person.relations?.length > 0)) {
     const customChips = !masked ? (person.relations || []).map(r => {
@@ -1980,6 +2208,19 @@ function openInspector(personId) {
     <p class="story-lead">${escHtml(story.summary)}</p>
   </div>`;
 
+  // 1-Question Low-Friction Memory Prompt for profiles with 0 stories yet!
+  const allStories = !masked ? (person.stories || []) : [];
+  if (!masked && allStories.length === 0) {
+    const firstNm = (person.preferredName || person.given || story.name).split(' ')[0];
+    html += `<div class="memory-prompt-card">
+      <div class="memory-prompt-q">💭 What do you remember most about <strong>${escHtml(firstNm)}</strong>?</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <button class="btn-pill btn-pill-secondary" type="button" data-quick-memory-prompt="${escHtml(person.id)}" style="height:28px;font-size:11.5px">💌 Write a Memory</button>
+        <button class="btn-pill btn-pill-secondary" type="button" data-quick-memory-prompt="${escHtml(person.id)}" style="height:28px;font-size:11.5px">🎙️ Record 60s Voice</button>
+      </div>
+    </div>`;
+  }
+
   // Family Pets (with clickable Pet Photos & Lightbox!)
   if (!masked && person.pets?.length > 0) {
     html += `<div class="insp-section">
@@ -2017,7 +2258,7 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Works, Film/TV Media Credits, Publications, Citations & Awards
+  // Works, Film/TV Media Credits, Publications, Citations & Awards (with inline YouTube preview!)
   if (!masked && person.works?.length > 0) {
     const mediaCount = person.works.filter(w => isMediaCreditKind(w.kind)).length;
     const worksHeading = mediaCount === person.works.length
@@ -2033,6 +2274,7 @@ function openInspector(personId) {
           const metaLine = [w.venue, w.year, w.role].filter(Boolean).join(' · ');
           const linkBadges = getWorkLinks(w);
           const docSrc = w.documentUrl || w.documentDataUrl || '';
+          const ytId = getWorkYouTubeId(w);
           return `<div class="rich-card">
             <div class="rich-card-head">
               <strong>${escHtml(w.title)}</strong>
@@ -2040,10 +2282,12 @@ function openInspector(personId) {
             </div>
             ${metaLine ? `<div class="rich-card-sub">${escHtml(metaLine)}</div>` : ''}
             ${w.detail ? `<p class="rich-card-body">${escHtml(w.detail)}</p>` : ''}
-            ${(linkBadges.length > 0 || docSrc) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            ${(linkBadges.length > 0 || docSrc || ytId) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${ytId ? `<button class="btn-pill btn-pill-primary" type="button" data-insp-play-yt="${escHtml(ytId)}" data-yt-slot="insp-yt-${idx}" style="height:24px;font-size:11px;padding:0 9px">▶ Play Clip</button>` : ''}
               ${linkBadges.map(b => `<a class="map-pin-link" href="${escHtml(b.href)}" target="_blank" rel="noopener noreferrer">${b.icon} ${escHtml(b.label)} ↗</a>`).join('')}
               ${docSrc ? `<button class="map-pin-link" type="button" data-open-work-doc="${idx}">📄 View Saved Copy ↗</button>` : ''}
             </div>` : ''}
+            ${ytId ? `<div id="insp-yt-${idx}" class="hidden" style="margin-top:8px"></div>` : ''}
           </div>`;
         }).join('')}
       </div>
@@ -2080,8 +2324,7 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Vault / Draft Stories + Family Lore + GEDCOM Notes
-  const allStories = !masked ? (person.stories || []) : [];
+  // Vault / Draft Stories + Family Lore + Private Voice Audio + GEDCOM Notes
   if (allStories.length > 0 || story.notes.length > 0) {
     const catBadge = (cat) => {
       if (cat === 'family_lore') return '<span class="story-cat-pill cat-lore">📜 Family Lore</span>';
@@ -2091,14 +2334,22 @@ function openInspector(personId) {
     };
     html += `<div class="insp-section">
       <h3>Stories, Lore &amp; Notes (${allStories.length + story.notes.length})</h3>
-      ${allStories.map(st => `<div class="note-box ${st.category === 'family_lore' ? 'note-box-lore' : ''}">
-        <div class="story-meta">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${catBadge(st.category)}<strong>${escHtml(st.title)}</strong></div>
-          <span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span>
-        </div>
-        <div class="story-body-text">${escHtml(st.body)}</div>
-        ${st.audioDataUrl ? `<audio controls src="${st.audioDataUrl}" style="width:100%;height:32px;margin-top:6px"></audio>` : ''}
-      </div>`).join('')}
+      ${allStories.map(st => {
+        const rawAudio = st.audioDataUrl || st.audioUrl || '';
+        const audioHtml = rawAudio
+          ? (isPrivateVaultFileUrl(rawAudio)
+            ? `<audio controls data-auth-src="${escHtml(rawAudio)}" style="width:100%;height:32px;margin-top:6px"></audio>`
+            : `<audio controls src="${escHtml(rawAudio)}" style="width:100%;height:32px;margin-top:6px"></audio>`)
+          : '';
+        return `<div class="note-box ${st.category === 'family_lore' ? 'note-box-lore' : ''}">
+          <div class="story-meta">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${catBadge(st.category)}<strong>${escHtml(st.title)}</strong></div>
+            <span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span>
+          </div>
+          <div class="story-body-text">${escHtml(st.body)}</div>
+          ${audioHtml}
+        </div>`;
+      }).join('')}
       ${story.notes.map(n => `<div class="note-box">${escHtml(n)}</div>`).join('')}
     </div>`;
   }
@@ -2129,7 +2380,7 @@ function openInspector(personId) {
           const imgAttrs = needsAuth
             ? `src="${initialSrc}" data-auth-src="${escHtml(m.previewUrl)}"${fallbackAttr}`
             : `src="${escHtml(m.previewUrl)}" loading="lazy"`;
-          return `<button class="media-thumb-card" type="button" data-lightbox-idx="${idx}" title="Click to inspect full-size or set as portrait">
+          return `<button class="media-thumb-card" type="button" data-lightbox-idx="${idx}" title="Click to inspect full-size, tag faces, or set as portrait">
             <div class="media-thumb-wrap">
               <img class="media-thumb-img" ${imgAttrs} alt="${escHtml(m.title || 'Attached Media')}" />
               <span class="media-thumb-badge">${badge}</span>
@@ -2151,6 +2402,15 @@ function openInspector(personId) {
   }
 
   const renderEventItem = (ev) => {
+    if (ev._isWorldHistory) {
+      return `<li class="timeline-item timeline-item-world">
+        <div class="tl-head">
+          <span class="tl-label">🌍 ${escHtml(ev.label)}</span>
+          <span class="tl-date">${escHtml(ev.date)}</span>
+        </div>
+        ${ev.detail ? `<div class="tl-meta">${escHtml(ev.detail)}</div>` : ''}
+      </li>`;
+    }
     const pl = (ev.place || '').trim();
     const mapQueryPlace = pl.replace(/\s*\(also recorded:[^)]*\)\s*$/i, '').trim();
     const mapLinks = buildPlaceMapLinks(mapQueryPlace);
@@ -2183,7 +2443,7 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Chronological Timeline (dated events + Birth/Death/Burial) + Maps + Street View + Trip Replay trigger
+  // Chronological Timeline (dated events + optional World History interleave!) + Maps + Street View + Trip Replay trigger
   if (story.timeline.length > 0) {
     const uniqueRealPlaces = [];
     for (const ev of story.timeline) {
@@ -2202,13 +2462,41 @@ function openInspector(personId) {
       ? `<button class="map-pin-link" type="button" data-replay-person="${escHtml(personId)}">▶ Life Chapters</button>`
       : '';
 
+    const parseYr = (d) => {
+      const m = String(d || '').match(/\b(\d{3,4})\b/);
+      return m ? parseInt(m[1], 10) : null;
+    };
+    const bYr = person.birth?.date?.year || parseYr(story.timeline[0]?.date);
+    const dYr = person.death?.date?.year || (person.isLiving ? new Date().getFullYear() : (bYr ? bYr + 75 : null));
+    const shireTree = isFictionalShireTree(state.tree);
+    const worldEvents = (state.showWorldHistory && bYr)
+      ? getHistoricalContextForSpan(bYr, dYr || bYr + 75, { isShire: shireTree }).slice(0, 12).map(h => ({
+          label: h.title,
+          date: h.displayYear || String(h.year),
+          detail: h.region || 'World Context',
+          _sortYr: h.year,
+          _isWorldHistory: true,
+        }))
+      : [];
+
+    const combinedTimeline = worldEvents.length > 0
+      ? [
+          ...story.timeline.map((ev, i) => ({ ...ev, _sortYr: parseYr(ev.date) ?? 9999, _ord: i })),
+          ...worldEvents.map((ev, i) => ({ ...ev, _ord: 1000 + i })),
+        ].sort((a, b) => (a._sortYr - b._sortYr) || (a._ord - b._ord))
+      : story.timeline;
+
+    const worldToggleBtn = bYr
+      ? `<button class="map-pin-link ${state.showWorldHistory ? 'active-chip' : ''}" type="button" data-toggle-world-history="1" title="Toggle historical world events during this lifetime">🌍 World History${state.showWorldHistory ? ' ✓' : ''}</button>`
+      : '';
+
     html += `<div class="insp-section">
       <div class="insp-section-head">
         <h3>Chronological Timeline (${story.timeline.length})</h3>
-        <div style="display:flex;gap:5px;flex-wrap:wrap">${replayBtn}${journeyLink}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap">${worldToggleBtn}${replayBtn}${journeyLink}</div>
       </div>
       <ul class="timeline-list">
-        ${story.timeline.map(renderEventItem).join('')}
+        ${combinedTimeline.map(renderEventItem).join('')}
       </ul>
     </div>`;
   }
@@ -2310,6 +2598,7 @@ function openModal(title, subtitle, bodyHtml) {
   els.modalSubtitle.textContent = subtitle;
   els.modalBody.innerHTML = bodyHtml;
   els.modalBackdrop.classList.remove('hidden');
+  return els.modalBody;
 }
 
 function closeModal() {
@@ -2361,11 +2650,11 @@ function openUtilitiesHub(initialTab = 'exports') {
     onStageContactFacts: (items) => {
       for (const item of items || []) {
         registry.addDraftFact(item.personId, {
-          tag: 'BIRT',
-          label: 'Birth',
-          date: item.contactBirthday,
-          value: 'Imported from Contacts Audit',
-          place: '',
+          tag: item.tag || 'BIRT',
+          label: item.label || (item.tag ? item.tag : 'Birth'),
+          date: item.date || item.contactBirthday || '',
+          value: item.value !== undefined ? item.value : 'Imported from Contacts Audit',
+          place: item.place || '',
         });
       }
       syncDraftBadge();
@@ -2824,6 +3113,125 @@ function openBranchWizard(anchorPersonId = null) {
   });
 }
 
+function openSheetImporter() {
+  openSheetImporterModal({
+    registry,
+    openModal,
+    closeModal,
+    showToast,
+    onImported: (entry) => {
+      if (entry) activateVaultEntry(entry, false);
+    },
+  });
+}
+
+function openAncestrySync() {
+  if (!state.tree) return;
+  openAncestrySyncModal({
+    tree: state.tree,
+    registry,
+    bridge: bridgeClient,
+    openModal,
+    closeModal,
+    showToast,
+    onReconciled: (reconciled) => {
+      state.tree = reconciled;
+      if (!reconciled.individuals.has(state.rootId)) state.rootId = reconciled.defaultRootId;
+      els.treeMetaSub.textContent = `${reconciled.meta.treeName} · ${reconciled.stats.people.toLocaleString()} people`;
+      updateFamilyPulsePill();
+      renderAndFocus(true);
+    },
+  });
+}
+
+function downloadOfflineHeirloomZip() {
+  if (!state.tree) return;
+  const active = registry.getActive();
+  showToast('Packaging complete hermetic offline .ZIP heirloom backup…');
+  try {
+    const { zipBytes, filename, fileCount } = buildHermeticVaultZip(
+      state.tree,
+      { title: active?.label || state.tree.meta?.treeName, vaultId: active?.id },
+      active?.draft || {}
+    );
+    const blob = new Blob([zipBytes], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`📦 Downloaded ${filename} (${fileCount} files incl. offline-viewer.html)!`);
+  } catch (err) {
+    showToast(`Offline backup failed: ${err?.message || 'unknown error'}`);
+  }
+}
+
+function openAddOrEditPerson(mode = 'add', personId = null) {
+  if (!state.tree) return;
+  const anchor = personId ? state.tree.individuals.get(personId) : (state.selectedId ? state.tree.individuals.get(state.selectedId) : null);
+  openPersonEditorModal({
+    mode,
+    tree: state.tree,
+    anchorPerson: anchor,
+    registry,
+    bridge: bridgeClient,
+    openModal,
+    closeModal,
+    showToast,
+    onSaved: (targetId) => {
+      syncDraftBadge();
+      els.treeMetaSub.textContent = `${state.tree.meta.treeName} · ${state.tree.stats.people.toLocaleString()} people`;
+      updateFamilyPulsePill();
+      renderDiagram(true);
+      if (targetId && state.tree.individuals.has(targetId)) openInspector(targetId);
+    },
+  });
+}
+
+function openFamilyShowcase() {
+  if (!state.tree) return;
+  openFamilyShowcaseModal({
+    tree: state.tree,
+    openModal,
+    closeModal,
+    onSelectPerson: (pid) => jumpToPerson(pid, true),
+    onAddWork: () => {
+      const target = state.tree.individuals.get(state.selectedId || state.rootId);
+      if (!target) return;
+      renderAddContributionModal({
+        person: target,
+        registry,
+        bridgeClient,
+        activeVault: registry.getActive(),
+        selfPersonId: getSelfPersonIdForActiveVault(),
+        initialTab: 'work',
+        openModal,
+        closeModal,
+        showToast,
+        onSaved: () => {
+          syncDraftBadge();
+          renderDiagram(true);
+          openInspector(target.id);
+        },
+      });
+    },
+  });
+}
+
+function openFamilyPulse() {
+  if (!state.tree) return;
+  openFamilyPulseModal({
+    tree: state.tree,
+    openModal,
+    closeModal,
+    showToast,
+    onSelectPerson: (pid) => jumpToPerson(pid, true),
+  });
+}
+
 function openTreeSwitcher(initialTab = 'vaults') {
   renderTreeSwitcherModal({
     registry,
@@ -2851,6 +3259,9 @@ function openTreeSwitcher(initialTab = 'vaults') {
       activateVaultEntry(entry, false);
     },
     onOpenBranchWizard: (pid) => openBranchWizard(pid || state.selectedId || state.rootId),
+    onOpenSheetImporter: () => openSheetImporter(),
+    onOpenAncestrySync: () => openAncestrySync(),
+    onDownloadOfflineZip: () => downloadOfflineHeirloomZip(),
     onBridgesChanged: () => {
       persistCurrentPrefs();
       renderVaultLayersPill();
@@ -3405,6 +3816,18 @@ function bindEvents() {
   });
 
   // Explore menu actions
+  els.openPulseBtn?.addEventListener('click', () => openFamilyPulse());
+  els.openShowcaseBtn?.addEventListener('click', () => openFamilyShowcase());
+  els.openSheetImportBtn?.addEventListener('click', () => openSheetImporter());
+  els.openAncestrySyncBtn?.addEventListener('click', () => openAncestrySync());
+  els.openOfflineZipBtn?.addEventListener('click', () => { closeDropdowns(); downloadOfflineHeirloomZip(); });
+  els.kinshipPathClear?.addEventListener('click', () => setKinshipPathHighlight(null, ''));
+  els.pulseBannerOpen?.addEventListener('click', () => openFamilyPulse());
+  els.pulseBannerDismiss?.addEventListener('click', () => {
+    const vid = registry.getActive()?.id || state.tree?.meta?.vaultId || 'default';
+    state.pulseDismissedVaults.add(vid);
+    els.pulseBannerPill?.classList.add('hidden');
+  });
   els.openTripsBtn?.addEventListener('click', () => openTripReplay());
   els.openGroupTimelineBtn?.addEventListener('click', () => {
     renderGroupTimelineModal({
@@ -3603,6 +4026,20 @@ function bindEvents() {
   };
   const renderFramedPoster = () => renderChart(state.tree, state.rootId, buildRenderOptions(true));
 
+  els.exportPosterBtn?.addEventListener('click', () => {
+    closeDropdowns();
+    const poster = renderFramedPoster();
+    const active = registry.getActive();
+    exportArchivalWallPoster(poster.svg, {
+      title: state.customTitle.trim() || active?.label || state.tree?.meta?.treeName || 'Family Tree Archive',
+      subtitle: `${state.tree?.stats?.people?.toLocaleString() || 0} people · ${state.tree?.stats?.families?.toLocaleString() || 0} families · Family Tree Studio`,
+      shareUrl: typeof window !== 'undefined' ? window.location.href : '',
+      theme: state.customTheme || THEMES[state.theme] || THEMES.parchment,
+      crestPack: state.crestPack || 'classic',
+      filename: exportBaseTitle() + '-24x36-wall-poster',
+    });
+    showToast('🖼️ Downloaded 24×36 Museum Archival Wall Poster (.SVG with scannable QR)!');
+  });
   els.exportSvgBtn.addEventListener('click', () => {
     closeDropdowns();
     const poster = renderFramedPoster();
@@ -3624,6 +4061,10 @@ function bindEvents() {
     closeDropdowns();
     const poster = renderFramedPoster();
     exportPrintPdf(poster.svg, exportBaseTitle());
+  });
+  els.exportZipBtn?.addEventListener('click', () => {
+    closeDropdowns();
+    downloadOfflineHeirloomZip();
   });
 
   // Inspector actions
@@ -3653,6 +4094,15 @@ function bindEvents() {
     centerTreeOn(id, true);
     openInspector(id);
     showToast(`Centered tree on ${displayName(state.tree.individuals.get(id), state.maskLiving)}`);
+  });
+
+  els.inspAddPersonBtn?.addEventListener('click', () => {
+    openAddOrEditPerson('add', state.selectedId || state.rootId);
+  });
+
+  els.inspEditPersonBtn?.addEventListener('click', () => {
+    if (!state.selectedId) return;
+    openAddOrEditPerson('edit', state.selectedId);
   });
 
   els.inspAddContribBtn?.addEventListener('click', () => {
@@ -3694,6 +4144,64 @@ function bindEvents() {
   });
 
   els.inspectorBody.addEventListener('click', async e => {
+    const traceBtn = e.target.closest('[data-trace-kinship]');
+    if (traceBtn && state.tree) {
+      const [fromId, toId] = String(traceBtn.dataset.traceKinship || '').split('::');
+      const kp = computeKinshipPath(state.tree, fromId, toId);
+      if (kp?.found) {
+        setKinshipPathHighlight(kp.pathIds, `${kp.shortBadge || kp.label} (${kp.hops} step${kp.hops === 1 ? '' : 's'})`);
+        showToast(`✨ Highlighted ${kp.label} connection path on the chart!`);
+      }
+      return;
+    }
+    const worldBtn = e.target.closest('[data-toggle-world-history]');
+    if (worldBtn && state.selectedId) {
+      state.showWorldHistory = !state.showWorldHistory;
+      openInspector(state.selectedId);
+      showToast(state.showWorldHistory ? '🌍 Historical world context shown on timeline.' : 'World history hidden.');
+      return;
+    }
+    const ytBtn = e.target.closest('[data-insp-play-yt]');
+    if (ytBtn) {
+      const slot = els.inspectorBody.querySelector(`#${ytBtn.dataset.ytSlot}`);
+      if (!slot) return;
+      if (!slot.classList.contains('hidden')) {
+        slot.innerHTML = '';
+        slot.classList.add('hidden');
+        ytBtn.textContent = '▶ Play Clip';
+      } else {
+        const vid = ytBtn.dataset.inspPlayYt;
+        slot.classList.remove('hidden');
+        slot.innerHTML = `<div style="position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:10px;background:#000">
+          <iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(vid)}?rel=0" title="Embedded media player" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+        </div>`;
+        ytBtn.textContent = '✕ Hide Player';
+      }
+      return;
+    }
+    const memPrompt = e.target.closest('[data-quick-memory-prompt]');
+    if (memPrompt) {
+      const person = state.tree?.individuals.get(memPrompt.dataset.quickMemoryPrompt);
+      if (person) {
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          selfPersonId: getSelfPersonIdForActiveVault(),
+          initialTab: 'story',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            openInspector(person.id);
+          },
+        });
+      }
+      return;
+    }
     const jump = e.target.closest('[data-jump-id]');
     if (jump) { openInspector(jump.dataset.jumpId); return; }
     const replayTrip = e.target.closest('[data-replay-trip-id]');
@@ -3777,10 +4285,30 @@ function bindEvents() {
     }
   });
 
-  // Media Lightbox controls (multi-photo gallery carousel, filmstrip & mobile swipe)
+  // Media Lightbox controls (multi-photo gallery carousel, face-tagging, filmstrip & mobile swipe)
   els.lightboxCloseBtn?.addEventListener('click', closeMediaLightbox);
   els.lightboxPrevBtn?.addEventListener('click', () => stepLightboxSlide(-1));
   els.lightboxNextBtn?.addEventListener('click', () => stepLightboxSlide(1));
+  els.lightboxTagBtn?.addEventListener('click', () => {
+    setLightboxTagMode(!activeLightbox?.tagMode);
+  });
+  els.lightboxImg?.addEventListener('click', e => {
+    if (!activeLightbox?.tagMode) return;
+    const rect = els.lightboxImg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const xPct = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(2, Math.min(98, ((e.clientY - rect.top) / rect.height) * 100));
+    openLightboxTagPicker(xPct, yPct);
+  });
+  els.lightboxTagsLayer?.addEventListener('click', e => {
+    const pin = e.target.closest('[data-tag-person-id]');
+    if (!pin) return;
+    const pid = pin.dataset.tagPersonId;
+    if (pid && state.tree?.individuals?.has(pid)) {
+      closeMediaLightbox();
+      jumpToPerson(pid, true);
+    }
+  });
   els.lightboxStrip?.addEventListener('click', e => {
     const thumbBtn = e.target.closest('[data-slide-idx]');
     if (!thumbBtn) return;

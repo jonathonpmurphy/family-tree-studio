@@ -405,7 +405,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
           manifest.files = manifest.files || { gedcom: 'tree.ged', patches: [], stories: [], pets: [], works: [], heirlooms: [], dna: [], relations: [], trips: [], events: [], portraits: {} };
           for (const c of plan.commits) {
-            if (c.kind === 'portraits' || c.kind === 'documents') continue;
+            if (c.kind === 'portraits' || c.kind === 'documents' || c.kind === 'gedcom') continue;
             manifest.files[c.kind] = manifest.files[c.kind] || [];
             if (!manifest.files[c.kind].includes(c.path)) manifest.files[c.kind].push(c.path);
           }
@@ -417,12 +417,21 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         } catch {}
 
         const pr = await github.openPullRequest(vault.repo, { title: plan.prTitle, body: plan.prBody, head: plan.branchName, base: baseBranch });
+        if (typeof store.appendAuditEvent === 'function') {
+          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_submitted', detail: `Opened PR #${pr.number} (${plan.commits.length} file(s))` });
+        }
         sendJson(res, 201, { ok: true, prNumber: pr.number, prUrl: pr.html_url, branch: plan.branchName, commitCount: plan.commits.length }, corsOrigin);
         return;
       }
 
       if (membership.role !== 'admin') {
         sendJson(res, 403, { error: 'Admin privileges required for this action.' }, corsOrigin);
+        return;
+      }
+
+      if (method === 'GET' && subPath === 'audit') {
+        const events = typeof store.listAuditEvents === 'function' ? await store.listAuditEvents(vaultId, 60) : [];
+        sendJson(res, 200, { ok: true, events }, corsOrigin);
         return;
       }
 
@@ -455,7 +464,6 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
           manifest.files = manifest.files || {};
           manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
-          // Also keep portraitBundle in sync if present so instant reload shows the new portrait immediately!
           if (manifest.files.portraitBundle) {
             try {
               const pbRaw = await github.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
@@ -473,6 +481,9 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           });
         } catch {}
 
+        if (typeof store.appendAuditEvent === 'function') {
+          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'portrait_updated', detail: `Updated profile portrait for ${personId}` });
+        }
         sendJson(res, 200, { ok: true, personId, path: relPath }, corsOrigin);
         return;
       }
@@ -488,9 +499,15 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         const body = await readJsonBody(req);
         if (body.action === 'merge') {
           const result = await github.mergePullRequest(vault.repo, prNumber, body.comment || '');
+          if (typeof store.appendAuditEvent === 'function') {
+            await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_merged', detail: `Approved & merged PR #${prNumber}` });
+          }
           sendJson(res, 200, { ok: true, merged: true, prNumber, result }, corsOrigin);
         } else if (body.action === 'close') {
           await github.closePullRequest(vault.repo, prNumber);
+          if (typeof store.appendAuditEvent === 'function') {
+            await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_closed', detail: `Declined/closed PR #${prNumber}` });
+          }
           sendJson(res, 200, { ok: true, closed: true, prNumber }, corsOrigin);
         } else {
           sendJson(res, 400, { error: 'action must be "merge" or "close"' }, corsOrigin);
@@ -511,6 +528,9 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           if (!item?.email) continue;
           added.push(await store.upsertMember(vaultId, { email: item.email, role: item.role || 'contributor', personId: item.personId || null, invitedBy: user.email, status: 'invited' }));
         }
+        if (typeof store.appendAuditEvent === 'function' && added.length > 0) {
+          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'member_invited', detail: `Invited ${added.map(a => `${a.email} (${a.role})`).join(', ')}` });
+        }
         sendJson(res, 201, { ok: true, invited: added }, corsOrigin);
         return;
       }
@@ -520,12 +540,18 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         const targetEmail = decodeURIComponent(memMatch[1]);
         const body = await readJsonBody(req);
         const updated = await store.upsertMember(vaultId, { email: targetEmail, role: body.role, personId: body.personId, invitedBy: user.email });
+        if (typeof store.appendAuditEvent === 'function') {
+          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'member_updated', detail: `Updated ${targetEmail} (role=${updated.role}${updated.personId ? `, node=${updated.personId}` : ''})` });
+        }
         sendJson(res, 200, { ok: true, member: updated }, corsOrigin);
         return;
       }
       if (memMatch && method === 'DELETE') {
         const targetEmail = decodeURIComponent(memMatch[1]);
         const removed = await store.removeMember(vaultId, targetEmail);
+        if (typeof store.appendAuditEvent === 'function' && removed) {
+          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'member_removed', detail: `Revoked access for ${targetEmail}` });
+        }
         sendJson(res, 200, { ok: true, removed }, corsOrigin);
         return;
       }

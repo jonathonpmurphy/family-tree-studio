@@ -564,3 +564,99 @@ export async function openGoogleDrivePicker({ onFileLoaded, onError }) {
     });
   });
 }
+
+/* ---------- Workspace Action 5: Official Google Photos Picker API (User-Selected Photos Only!) ---------- */
+
+export const PHOTOS_PICKER_SCOPE = 'https://www.googleapis.com/auth/photospicker.mediaitems.readonly';
+
+/**
+ * Requests a dedicated read-only Google Photos Picker access token (user chooses specific photos in Google's native UI).
+ */
+export async function requestPhotosPickerToken() {
+  const clientId = getSavedGoogleClientId();
+  if (!clientId) {
+    throw new Error('Google Workspace Client ID not configured yet. Enter your Web OAuth Client ID first.');
+  }
+  if (typeof window === 'undefined' || !window.google?.accounts?.oauth2) {
+    throw new Error('Google Identity Services script is still loading — please try again in a second.');
+  }
+  return new Promise((resolve, reject) => {
+    const tc = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: PHOTOS_PICKER_SCOPE,
+      callback: (resp) => {
+        if (resp?.error) {
+          reject(new Error(resp.error_description || resp.error || 'Photos Picker authorization declined.'));
+          return;
+        }
+        resolve(resp.access_token);
+      },
+    });
+    tc.requestAccessToken({ prompt: 'consent' });
+  });
+}
+
+/**
+ * Launches Google's official Photos Picker API session:
+ * 1. POST https://photospicker.googleapis.com/v1/sessions -> opens pickerUri in a new tab
+ * 2. Polls session until mediaItemsSet === true (or timeout/cancel)
+ * 3. Lists user-selected mediaItems with creation timestamps & image URLs
+ */
+export async function launchGooglePhotosPickerSession({ onStatus, maxPollMs = 180000 } = {}) {
+  const token = await requestPhotosPickerToken();
+  onStatus?.('Creating secure Google Photos Picker session…');
+
+  const createRes = await fetch('https://photospicker.googleapis.com/v1/sessions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  if (!createRes.ok) {
+    const txt = await createRes.text().catch(() => '');
+    throw new Error(`Google Photos Picker session failed (${createRes.status}). Ensure "Google Photos Picker API" is enabled in Cloud Console. ${txt.slice(0, 120)}`);
+  }
+  const session = await createRes.json();
+  const pickerUrl = session.pickerUri ? `${session.pickerUri}/autoclose` : '';
+  if (!session.id || !pickerUrl) {
+    throw new Error('Google Photos Picker returned an incomplete session.');
+  }
+
+  const popup = typeof window !== 'undefined' ? window.open(pickerUrl, '_blank', 'noopener') : null;
+  onStatus?.('Select your family photos in the Google Photos tab, then click Done…');
+
+  const start = Date.now();
+  let mediaReady = false;
+  while (Date.now() - start < maxPollMs) {
+    await new Promise(r => setTimeout(r, 2500));
+    const pollRes = await fetch(`https://photospicker.googleapis.com/v1/sessions/${encodeURIComponent(session.id)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!pollRes.ok) break;
+    const polled = await pollRes.json();
+    if (polled.mediaItemsSet) {
+      mediaReady = true;
+      break;
+    }
+    if (popup && popup.closed && Date.now() - start > 6000) break;
+  }
+
+  if (!mediaReady) {
+    return { items: [], cancelled: true, sessionId: session.id };
+  }
+
+  onStatus?.('Fetching your selected photos…');
+  const listRes = await fetch(`https://photospicker.googleapis.com/v1/mediaItems?sessionId=${encodeURIComponent(session.id)}&pageSize=25`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!listRes.ok) throw new Error(`Could not list picked photos (${listRes.status})`);
+  const data = await listRes.json();
+  const items = (data.mediaItems || []).map(it => ({
+    id: it.id,
+    filename: it.mediaFile?.filename || 'photo.jpg',
+    mimeType: it.mediaFile?.mimeType || 'image/jpeg',
+    createTime: it.createTime || '',
+    baseUrl: it.mediaFile?.baseUrl || '',
+    token,
+  }));
+  return { items, cancelled: false, sessionId: session.id };
+}

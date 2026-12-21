@@ -676,13 +676,18 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     ? (tmInfoOuter.status === 'alive' ? 1 : tmInfoOuter.status === 'unborn' ? 0.28 : 0.52)
     : 1;
 
+  const onKinshipPath = Boolean(opts.highlightPathIds && opts.highlightPathIds.has(person.id));
   const selHalo = isSelected
     ? `<rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="${rx + 2.5}" fill="none" stroke="${theme.selectedStroke}" stroke-opacity="0.32" stroke-width="4"/>`
-    : '';
+    : (onKinshipPath
+      ? `<rect x="${x - 4}" y="${y - 4}" width="${w + 8}" height="${h + 8}" rx="${rx + 3}" fill="none" stroke="${theme.accentGold}" stroke-opacity="0.62" stroke-width="4.2"/>`
+      : '');
+  const finalBorderCol = onKinshipPath && !isSelected ? theme.accentGold : borderCol;
+  const finalBorderW = onKinshipPath && !isSelected ? Math.max(borderW, 2.2) : borderW;
 
-  return `<g class="node-card" data-person-id="${esc(person.id)}" opacity="${cardOpacity}" filter="url(#${isSelected ? 'selectedShadow' : 'cardShadow'})">
+  return `<g class="node-card${onKinshipPath ? ' on-kinship-path' : ''}" data-person-id="${esc(person.id)}" opacity="${cardOpacity}" filter="url(#${(isSelected || onKinshipPath) ? 'selectedShadow' : 'cardShadow'})">
     ${selHalo}
-    <rect class="card-frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${cardFill}" stroke="${borderCol}" stroke-width="${borderW}"/>
+    <rect class="card-frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${cardFill}" stroke="${finalBorderCol}" stroke-width="${finalBorderW}"/>
     ${content}
   </g>`;
 }
@@ -734,8 +739,13 @@ function renderPedigree(tree, rootId, opts, theme) {
     }
   }
 
-  // Highlight path from selected node back to root AND its direct parents!
+  // Highlight path from selected node back to root AND its direct parents + any traced kinship path!
   const highlightedSlots = new Set();
+  if (opts.highlightPathIds && opts.highlightPathIds.size > 0) {
+    for (const [slot, p] of nodes.entries()) {
+      if (p && opts.highlightPathIds.has(p.id)) highlightedSlots.add(slot);
+    }
+  }
   if (opts.selectedId) {
     for (const [slot, p] of nodes.entries()) {
       if (p && p.id === opts.selectedId) {
@@ -915,6 +925,11 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
   }
 
   const highlightedSlots = new Set();
+  if (opts.highlightPathIds && opts.highlightPathIds.size > 0) {
+    for (const [slot, p] of nodes.entries()) {
+      if (p && opts.highlightPathIds.has(p.id)) highlightedSlots.add(slot);
+    }
+  }
   if (opts.selectedId) {
     for (const [slot, p] of nodes.entries()) {
       if (p && p.id === opts.selectedId) {
@@ -1913,6 +1928,22 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo, tree = null) {
     return [];
   }
 
+  if (locationMode === 'burial') {
+    if (person.isLiving) return [];
+    if (person.burial?.place) {
+      const b = geoEvent(person.burial, 'burial');
+      if (b) return [b];
+    }
+    const buri = findLatestFromTags(['BURI', 'CREM'], 'burial');
+    if (buri) return [buri];
+    if (person.death?.place) {
+      const d = geoEvent(person.death, 'death-memorial');
+      if (d) return [d];
+    }
+    const deat = findLatestFromTags(['DEAT'], 'death-memorial');
+    return deat ? [deat] : [];
+  }
+
   if (locationMode === 'latest') {
     if (person.isLiving) {
       const resi = findLatestFromTags(['RESI', 'ADDR'], 'current');
@@ -2080,7 +2111,7 @@ function collectScopedPeopleHops(tree, anchorId, scope, generations) {
  */
 export function collectMigrationAtlasData(tree, rootId, opts = {}) {
   const rawF = opts.mapFilters || {};
-  const locationMode = ['birth', 'current', 'latest', 'all'].includes(rawF.locationMode) ? rawF.locationMode : 'birth';
+  const locationMode = ['birth', 'current', 'burial', 'latest', 'all'].includes(rawF.locationMode) ? rawF.locationMode : 'birth';
   const scope = ['all', 'living', 'ancestors', 'descendants', 'close'].includes(rawF.scope) ? rawF.scope : 'all';
   const groupBy = ['cities', 'regions', 'countries', 'heatmap', 'people'].includes(rawF.groupBy) ? rawF.groupBy : 'cities';
   const era = ['all', 'pre1900', '1900-1950', '1950-2000', '2000+'].includes(rawF.era) ? rawF.era : 'all';
@@ -2460,7 +2491,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
   pinsSvg += '</g>';
   hubsSvg += '</g>';
 
-  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', latest: 'Latest Known Places', all: 'All Life Places' };
+  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', burial: 'Cemeteries & Burials', latest: 'Latest Known Places', all: 'All Life Places' };
   const unitLabels = { cities: 'cities', regions: 'states/regions', countries: 'countries', heatmap: 'cities', people: 'cities' };
   const legendText = `${modeLabels[filters.locationMode]} · ${meta.totalPeople} people · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows ? ` · ${arcs.length} paths` : ''}`;
   const legendW = Math.min(540, Math.max(330, legendText.length * 6.5 + 44));

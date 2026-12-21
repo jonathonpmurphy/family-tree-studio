@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.14" />
+  <link rel="stylesheet" href="./styles.css?v=3.15" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -71,13 +71,27 @@
 
         <!-- Organized Explore Menu (Story & Time, Research & Insights, Family Tools & Vaults) -->
         <div class="menu-anchor" id="insights-menu-wrap">
-          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Trips, Timelines, Time Machine, Insights & Family Utilities">
+          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Trips, Timelines, Time Machine, Showcase, Pulse & Family Utilities">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span class="hide-sm">Explore</span>
             <span id="health-score-chip" class="score-dot">9.4</span>
           </button>
           <div id="insights-dropdown" class="glass-popover popover-right popover-explore hidden" role="menu">
             <div class="popover-eyebrow">Story &amp; Time</div>
+            <button id="open-pulse-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🎂</span>
+              <span class="popover-copy">
+                <strong>Family Pulse &amp; On This Day</strong>
+                <span>Today's history, upcoming birthdays &amp; anniversaries</span>
+              </span>
+            </button>
+            <button id="open-showcase-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🎬</span>
+              <span class="popover-copy">
+                <strong>Family Showcase</strong>
+                <span>Films, TV credits, music, publications &amp; playable clips</span>
+              </span>
+            </button>
             <button id="open-trips-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🗺️</span>
               <span class="popover-copy">
@@ -96,11 +110,11 @@
               <span class="popover-icon">🧭</span>
               <span class="popover-copy">
                 <strong>Time Machine Scrubber</strong>
-                <span>Slide any year to see who was alive &amp; their age</span>
+                <span>Slide any year to see who was alive &amp; world history</span>
               </span>
             </button>
             <button id="open-theater-btn" class="popover-item" type="button" role="menuitem">
-              <span class="popover-icon">🎬</span>
+              <span class="popover-icon">🎞️</span>
               <span class="popover-copy">
                 <strong>Heirloom Theater (TV Mode)</strong>
                 <span>Ambient full-screen portrait &amp; story slideshow</span>
@@ -148,18 +162,39 @@
             <button id="open-quests-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧩</span>
               <span class="popover-copy">
-                <strong>Family Quests &amp; On This Day</strong>
-                <span>Kids' scavenger hunt &amp; monthly birthdays</span>
+                <strong>Family Quests &amp; Trivia</strong>
+                <span>Kids' scavenger hunt &amp; interactive family games</span>
               </span>
             </button>
 
             <div class="popover-divider"></div>
-            <div class="popover-eyebrow">Family Tools, Apps &amp; Sharing</div>
+            <div class="popover-eyebrow">Import, Sync, Apps &amp; Vaults</div>
+            <button id="open-sheet-import-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">📊</span>
+              <span class="popover-copy">
+                <strong>Import from Spreadsheet</strong>
+                <span>Start a new tree from CSV or Google Sheets rows</span>
+              </span>
+            </button>
+            <button id="open-ancestry-sync-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🔄</span>
+              <span class="popover-copy">
+                <strong>Safe Ancestry .GED Re-Sync</strong>
+                <span>Diff a fresh export while keeping 100% of sidecars</span>
+              </span>
+            </button>
+            <button id="open-offline-zip-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">📦</span>
+              <span class="popover-copy">
+                <strong>Complete Offline .ZIP Backup</strong>
+                <span>Hermetic heirloom bundle + offline viewer HTML</span>
+              </span>
+            </button>
             <button id="open-integrations-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">☁️</span>
               <span class="popover-copy">
                 <strong>Account, Google Apps &amp; Review</strong>
-                <span>Sign in, Docs/Sheets/Calendar, Drive &amp; Admin Review</span>
+                <span>Sign in, Photos Picker, Docs/Sheets/Drive &amp; Review</span>
               </span>
             </button>
             <button id="open-qr-share-btn" class="popover-item" type="button" role="menuitem">
@@ -179,8 +214,8 @@
             <button id="open-utilities-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧰</span>
               <span class="popover-copy">
-                <strong>Contacts, Calendar &amp; EXIF</strong>
-                <span>vCards, Calendar .ics, Contacts Audit, Photo Book</span>
+                <strong>Contacts, vCard, LinkedIn &amp; EXIF</strong>
+                <span>Export/import .vcf, LinkedIn PDF, Calendar &amp; Audit</span>
               </span>
             </button>
             <button id="open-drafts-btn" class="popover-item" type="button" role="menuitem">
@@ -195,7 +230,7 @@
               <span class="popover-icon">🔐</span>
               <span class="popover-copy">
                 <strong>Trees, Federation &amp; Invites</strong>
-                <span>Switch/join trees, Family Group &amp; private vaults</span>
+                <span>Switch/join trees, anchors, conflicts &amp; audit log</span>
               </span>
             </button>
             <button id="open-tour-btn" class="popover-item" type="button" role="menuitem">
@@ -229,13 +264,20 @@
           </button>
           <div id="export-dropdown" class="glass-popover popover-right hidden" role="menu">
             <div class="popover-eyebrow">Export Framed Poster (100% Local)</div>
+            <button id="export-poster-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🖼️</span>
+              <span class="popover-copy">
+                <strong>24×36 Archival Wall Poster (.SVG)</strong>
+                <span>Museum frame, family crest, stats &amp; scannable QR</span>
+              </span>
+            </button>
             <button id="export-svg-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
               </span>
               <span class="popover-copy">
-                <strong>Vector Poster (.SVG)</strong>
-                <span>Infinite resolution for print shops (24×36"+)</span>
+                <strong>Vector Diagram (.SVG)</strong>
+                <span>Infinite resolution for print shops</span>
               </span>
             </button>
             <button id="export-png-btn" class="popover-item" type="button" role="menuitem">
@@ -256,6 +298,14 @@
                 <span>Clean full-page framed print sheet</span>
               </span>
             </button>
+            <div class="popover-divider"></div>
+            <button id="export-zip-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🗜️</span>
+              <span class="popover-copy">
+                <strong>Complete Offline Archive (.zip)</strong>
+                <span>Self-contained GEDCOM, stories, sidecars &amp; offline HTML viewer</span>
+              </span>
+            </button>
           </div>
         </div>
 
@@ -266,7 +316,7 @@
       </div>
     </header>
 
-    <!-- Subtle Floating Context Strip (Breadcrumbs + Multi-Tree Layer Pill + Dismissible Shire Demo Pill) -->
+    <!-- Subtle Floating Context Strip (Breadcrumbs + Multi-Tree Layer Pill + Kinship Path + Family Pulse + Shire Demo Pill) -->
     <div class="hud-sub-strip">
       <div id="breadcrumb-pill" class="context-pill hidden" aria-label="Focus navigation history">
         <button id="history-back-btn" class="crumb-back" type="button" title="Return to previous focus person">
@@ -275,6 +325,18 @@
         </button>
         <span class="crumb-sep" aria-hidden="true"></span>
         <span id="focus-chip-name" class="crumb-current">Frodo Baggins</span>
+      </div>
+
+      <div id="kinship-path-pill" class="demo-pill hidden" aria-label="Active kinship connection path">
+        <span aria-hidden="true">✨</span>
+        <span id="kinship-path-text" class="demo-text"><strong>Connection traced</strong></span>
+        <button id="kinship-path-clear" class="demo-close" type="button" aria-label="Clear kinship path highlight">✕</button>
+      </div>
+
+      <div id="pulse-banner-pill" class="demo-pill hidden" aria-label="Family Pulse upcoming milestone">
+        <span aria-hidden="true">🎂</span>
+        <button id="pulse-banner-open" class="demo-action demo-action-subtle" type="button">On This Day</button>
+        <button id="pulse-banner-dismiss" class="demo-close" type="button" aria-label="Dismiss Family Pulse notice">✕</button>
       </div>
 
       <div id="vault-layers-pill" class="context-pill vault-layers-pill hidden" aria-label="Active family tree layers"></div>
@@ -301,6 +363,7 @@
       <div class="tm-meta">
         <strong id="tm-year-label">S.R. 1401</strong>
         <span id="tm-alive-label">14 alive</span>
+        <span id="tm-history-label" class="tm-history-label hidden"></span>
       </div>
       <input id="tm-year-slider" class="studio-range tm-slider" type="range" min="1160" max="1485" value="1401" aria-label="Scrub historical year" />
       <button id="tm-close-btn" class="tm-close-btn" type="button" aria-label="Close Time Machine">✕</button>
@@ -581,7 +644,9 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
           <span>Center Tree Here</span>
         </button>
-        <button id="insp-add-contrib-btn" class="btn-pill btn-pill-secondary" type="button" title="Share a memory, family lore, photo, or health note">💌 Share</button>
+        <button id="insp-add-person-btn" class="btn-pill btn-pill-secondary" type="button" title="Add a child, spouse, parent, or sibling to this person">➕ Add</button>
+        <button id="insp-edit-person-btn" class="btn-pill btn-pill-secondary" type="button" title="Edit this person's vitals, nickname, city, or occupation">✏️</button>
+        <button id="insp-add-contrib-btn" class="btn-pill btn-pill-secondary" type="button" title="Share a memory, voice story, photo, or health note">💌</button>
         <button id="insp-branch-tree-btn" class="btn-pill btn-pill-secondary" type="button" title="Start & pre-fill a new independent family tree from this person">🌱</button>
         <button id="insp-medical-btn" class="btn-pill btn-pill-secondary" type="button" title="Generate printable Family Medical History Card centered on this person">❤️</button>
         <button id="insp-copy-story-btn" class="btn-pill btn-pill-secondary" type="button">Copy</button>
@@ -616,7 +681,7 @@
     </div>
   </div>
 
-  <!-- Full-Screen Multi-Photo Media Lightbox Viewer (Portraits, Gallery Photos & Archival Scans) -->
+  <!-- Full-Screen Multi-Photo Media Lightbox Viewer (Portraits, Gallery Photos, Face-Tagging & Archival Scans) -->
   <div id="media-lightbox" class="media-lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
     <div class="media-lightbox-card">
       <div class="media-lightbox-header">
@@ -628,16 +693,21 @@
           <p id="lightbox-subtitle"></p>
         </div>
         <div class="media-lightbox-actions">
+          <button id="lightbox-tag-btn" class="btn-pill btn-pill-secondary" type="button" title="Click anywhere on the photo to tag a family member">🏷️ Tag Face</button>
           <button id="lightbox-set-portrait-btn" class="btn-pill btn-pill-primary" type="button">Set as Portrait</button>
           <button id="lightbox-change-photo-btn" class="btn-pill btn-pill-secondary hidden" type="button">📷 Change Photo</button>
           <button id="lightbox-close-btn" class="icon-close" type="button" aria-label="Close media viewer">✕</button>
         </div>
       </div>
+      <div id="lightbox-tag-bar" class="lightbox-tag-bar hidden"></div>
       <div id="lightbox-stage" class="media-lightbox-stage">
         <button id="lightbox-prev-btn" class="media-lightbox-nav media-lightbox-prev hidden" type="button" aria-label="Previous photo" title="Previous photo (←)">‹</button>
         <div id="lightbox-loading" class="media-lightbox-loading hidden" role="status">Loading photo…</div>
         <div id="lightbox-fallback" class="media-lightbox-fallback hidden"></div>
-        <img id="lightbox-img" class="media-lightbox-img" src="" alt="" />
+        <div id="lightbox-img-wrap" class="lightbox-img-wrap">
+          <img id="lightbox-img" class="media-lightbox-img" src="" alt="" />
+          <div id="lightbox-tags-layer" class="lightbox-tags-layer"></div>
+        </div>
         <button id="lightbox-next-btn" class="media-lightbox-nav media-lightbox-next hidden" type="button" aria-label="Next photo" title="Next photo (→)">›</button>
       </div>
       <div id="lightbox-strip" class="media-lightbox-strip hidden" role="tablist" aria-label="Additional photos"></div>
@@ -700,6 +770,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.14.2"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.15"></script>
 </body>
 </html>

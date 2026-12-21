@@ -16,6 +16,11 @@ import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canAdministerVault } from './settings-modal.js';
 import { resolvePortraitPermission } from '../core/portrait-policy.js';
 import { buildImdbSearchUrl } from '../integrations/family-utilities.js';
+import {
+  BRIDGE_CONFLICT_POLICIES,
+  suggestBridgeAnchors,
+  detectBridgeConflicts,
+} from '../core/vault-merger.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -101,6 +106,9 @@ export function renderTreeSwitcherModal({
   onUnlockPrivateVault,
   onLoadedRemoteVault,
   onOpenBranchWizard,
+  onOpenSheetImporter,
+  onOpenAncestrySync,
+  onDownloadOfflineZip,
   onBridgesChanged,
   initialTab = 'vaults',
   showToast,
@@ -108,10 +116,21 @@ export function renderTreeSwitcherModal({
   let activeTab = initialTab;
   let liveMembers = null;
   let loadingMembers = false;
+  let liveAudit = null;
+  let loadingAudit = false;
+
+  // Multi-tree anchor & conflict resolution state
+  let fedVaultAIdx = 0;
+  let fedVaultBIdx = 1;
+  let fedLeftVal = '';
+  let fedRightVal = '';
+  let fedRelType = 'same_person';
+  let fedPolicy = 'prefer_more_complete';
+  let fedOverrides = {};
 
   openModal(
     'Family Trees, Federation & Private Vaults',
-    'Switch trees, branch a new pre-filled private tree from any person, join subtrees in local RAM, or manage Family Group access.',
+    'Switch trees, branch or import new trees, set multi-tree anchor nodes & conflict rules, or manage Family Group access.',
     '<div id="vault-hub-root"></div>'
   );
 
@@ -130,6 +149,38 @@ export function renderTreeSwitcherModal({
     } finally {
       loadingMembers = false;
     }
+  }
+
+  async function ensureLiveAudit(active) {
+    if (liveAudit !== null || loadingAudit || !active || !bridgeClient?.isConfigured() || !bridgeClient.idToken) return;
+    if (active.kind !== 'private') return;
+    loadingAudit = true;
+    try {
+      const res = await bridgeClient.listAuditEvents(active.id, 30);
+      liveAudit = Array.isArray(res?.events) ? res.events : [];
+      draw();
+    } catch {
+      liveAudit = [];
+    } finally {
+      loadingAudit = false;
+    }
+  }
+
+  const REL_LABELS = {
+    same_person: 'Same Person (Merge)',
+    spouse: 'Spouse / Partner',
+    parent_of_right: 'Parent of B',
+    child_of_right: 'Child of B',
+  };
+
+  function resolveBridgeEndpoint(val, vaults) {
+    if (!val || !val.includes(':')) return { vault: null, person: null };
+    const idx = val.indexOf(':');
+    const vid = val.slice(0, idx);
+    const pid = val.slice(idx + 1);
+    const vault = vaults.find(v => v.id === vid) || null;
+    const person = vault?.tree?.individuals?.get(pid) || null;
+    return { vault, person };
   }
 
   function draw() {
@@ -181,11 +232,14 @@ export function renderTreeSwitcherModal({
           <div class="audit-list">${rows}</div>
         </div>
         <div class="util-card" style="border-color:var(--glass-border-strong)">
-          <h3>🌱 Branch / Start a New Family Tree from Any Person</h3>
-          <p>Create an independent private archive pre-filled from any node (for example, your mom’s own ancestors &amp; descendants without your dad’s extended tree, or a partner’s family starter tree) and auto-link it in your workspace!</p>
+          <h3>🌱 Create, Import, Sync &amp; Back Up Family Trees</h3>
+          <p>Branch a new tree from any person, import straight from a spreadsheet, safely re-sync a fresh Ancestry <code>.ged</code> without losing sidecars, or save a self-contained offline heirloom backup.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
             <button id="ts-branch-vault" class="btn-pill btn-pill-primary" type="button">🌱 Branch / Start New Tree</button>
-            <button id="ts-open-ged" class="btn-pill btn-pill-secondary" type="button">+ Open Local .GED File</button>
+            <button id="ts-open-ged" class="btn-pill btn-pill-secondary" type="button">+ Open Local .GED</button>
+            <button id="ts-sheet-import" class="btn-pill btn-pill-secondary" type="button">📊 Import from Spreadsheet</button>
+            <button id="ts-ancestry-sync" class="btn-pill btn-pill-secondary" type="button">🔄 Sync Ancestry .GED</button>
+            <button id="ts-offline-zip" class="btn-pill btn-pill-secondary" type="button">📦 Offline .ZIP Backup</button>
             <button id="ts-load-media" class="btn-pill btn-pill-secondary" type="button">📷 Load Photos Folder</button>
             <button id="ts-new-vault" class="btn-pill btn-pill-secondary" type="button">Manifest Setup Wizard</button>
           </div>
@@ -205,7 +259,7 @@ export function renderTreeSwitcherModal({
         paneHtml = `
           <div class="util-card">
             <h3>🧬 Join Private Subtrees or Friend Trees (RAM-Only)</h3>
-            <p>Branch a new family tree or load a second <code>.ged</code> file (for example, your mom's side or a partner's family) to stitch two vaults together strictly inside your browser's local memory — with <strong>zero cross-repo data leakage</strong>.</p>
+            <p>Branch a new family tree, import a spreadsheet, or load a second <code>.ged</code> file (for example, your mom's side or a partner's family) to stitch two vaults together strictly inside your browser's local memory — with <strong>smart anchor suggestions</strong>, <strong>conflict resolution</strong>, and <strong>zero cross-repo data leakage</strong>.</p>
             <div class="util-actions">
               <button id="fed-branch-new" class="btn-pill btn-pill-primary" type="button">🌱 Branch New Tree from Current</button>
               <button id="fed-add-ged" class="btn-pill btn-pill-secondary" type="button">+ Load 2nd .GED to Join</button>
@@ -214,28 +268,164 @@ export function renderTreeSwitcherModal({
           </div>
         `;
       } else {
-        const vA = vaults[0];
-        const vB = vaults[1];
-        const optsFor = (v) => v.tree.list.slice(0, 150).map(p => `<option value="${esc(v.id)}:${esc(p.id)}">${esc(displayName(p, false))}</option>`).join('');
+        if (fedVaultAIdx >= vaults.length) fedVaultAIdx = 0;
+        if (fedVaultBIdx >= vaults.length || fedVaultBIdx === fedVaultAIdx) {
+          fedVaultBIdx = fedVaultAIdx === 0 ? 1 : 0;
+        }
+        const vA = vaults[fedVaultAIdx];
+        const vB = vaults[fedVaultBIdx];
+        const suggestions = suggestBridgeAnchors(vA.tree, vB.tree, 5);
+
+        // Pre-fill default endpoints from top suggestion if empty or pointing to another vault pair
+        if (!fedLeftVal || !fedLeftVal.startsWith(`${vA.id}:`)) {
+          fedLeftVal = suggestions[0]
+            ? `${vA.id}:${suggestions[0].leftId}`
+            : (vA.tree.list[0] ? `${vA.id}:${vA.tree.list[0].id}` : '');
+        }
+        if (!fedRightVal || !fedRightVal.startsWith(`${vB.id}:`)) {
+          fedRightVal = suggestions[0]
+            ? `${vB.id}:${suggestions[0].rightId}`
+            : (vB.tree.list[0] ? `${vB.id}:${vB.tree.list[0].id}` : '');
+        }
+
+        const { person: leftPerson } = resolveBridgeEndpoint(fedLeftVal, vaults);
+        const { person: rightPerson } = resolveBridgeEndpoint(fedRightVal, vaults);
+        const conflicts = (fedRelType === 'same_person' && leftPerson && rightPerson)
+          ? detectBridgeConflicts(leftPerson, rightPerson, vA.label, vB.label)
+          : [];
+
+        const optsFor = (v, selectedVal) => {
+          const slice = v.tree.list.slice(0, 150);
+          const selPid = selectedVal && selectedVal.startsWith(`${v.id}:`) ? selectedVal.slice(v.id.length + 1) : '';
+          const hasSel = selPid && slice.some(p => p.id === selPid);
+          const selP = (!hasSel && selPid) ? v.tree.individuals.get(selPid) : null;
+          const items = selP ? [selP, ...slice] : slice;
+          return items.map(p => {
+            const val = `${v.id}:${p.id}`;
+            return `<option value="${esc(val)}" ${val === selectedVal ? 'selected' : ''}>${esc(displayName(p, false))}</option>`;
+          }).join('');
+        };
+
+        const vaultSelectRow = vaults.length > 2 ? `
+          <div class="kinship-grid" style="margin-bottom:8px">
+            <div>
+              <label class="section-label" for="fed-vault-a">Primary Tree (A)</label>
+              <select id="fed-vault-a" class="studio-input" style="margin-top:4px">
+                ${vaults.map((v, i) => `<option value="${i}" ${i === fedVaultAIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="section-label" for="fed-vault-b">Secondary Tree (B)</label>
+              <select id="fed-vault-b" class="studio-input" style="margin-top:4px">
+                ${vaults.map((v, i) => `<option value="${i}" ${i === fedVaultBIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        ` : '';
+
+        const suggestionsHtml = suggestions.length > 0 ? `
+          <div style="margin:8px 0 10px;padding:8px 10px;border-radius:10px;background:rgba(30,63,53,0.07);border:1px solid var(--glass-border)">
+            <div style="font-size:11.5px;font-weight:700;color:var(--accent);margin-bottom:6px">✨ Suggested Anchor Matches (${suggestions.length} found automatically)</div>
+            <div style="display:flex;flex-direction:column;gap:5px">
+              ${suggestions.map((s, idx) => `
+                <button type="button" class="audit-row" data-apply-suggestion="${idx}" style="padding:6px 9px;text-align:left">
+                  <div>
+                    <strong style="font-size:12.5px">${esc(s.leftName)} ↔ ${esc(s.rightName)}</strong>
+                    <div style="font-size:11px;color:var(--ink-secondary)">${esc(s.reasons.join(' · '))}</div>
+                  </div>
+                  <span class="sev-pill sev-info">${s.confidence}% match</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : `
+          <div style="margin:6px 0 10px;font-size:11.5px;color:var(--ink-muted)">
+            No identical person names detected automatically — choose any two anchor people below and pick how they relate (e.g. Spouse, Parent, or Child).
+          </div>
+        `;
+
+        const conflictSectionHtml = fedRelType !== 'same_person'
+          ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(30,63,53,0.06);font-size:12px;color:var(--ink-secondary)">
+               🔗 Relational bridge (<strong>${esc(REL_LABELS[fedRelType] || fedRelType)}</strong>): Both people stay distinct nodes connected by a unified family link — no fields are overwritten.
+             </div>`
+          : `
+            <div style="margin-top:10px;padding:10px;border-radius:10px;border:1px solid var(--glass-border);background:var(--surface-elevated,rgba(255,255,255,0.45))">
+              <label class="section-label" for="fed-policy">⚖️ Conflicting Info Resolution Method</label>
+              <select id="fed-policy" class="studio-input" style="margin-top:4px">
+                ${BRIDGE_CONFLICT_POLICIES.map(pol => `<option value="${esc(pol.id)}" ${pol.id === fedPolicy ? 'selected' : ''}>${esc(pol.label)}</option>`).join('')}
+              </select>
+              <div style="font-size:11px;color:var(--ink-muted);margin-top:4px">${esc(BRIDGE_CONFLICT_POLICIES.find(p => p.id === fedPolicy)?.desc || '')}</div>
+              ${conflicts.length === 0 ? `
+                <div style="margin-top:8px;font-size:12px;color:var(--accent);font-weight:600">✅ No conflicting vitals found between these two anchor records!</div>
+              ` : `
+                <div style="margin-top:8px">
+                  <div style="font-size:11.5px;font-weight:700;color:#b45309;margin-bottom:6px">⚠️ ${conflicts.length} Field Disagreement${conflicts.length === 1 ? '' : 's'} — Override Individually or Use Policy:</div>
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    ${conflicts.map(c => {
+                      const ov = fedOverrides[c.field] || '';
+                      return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:rgba(180,83,9,0.06);font-size:11.5px">
+                          <div style="flex:1;min-width:170px">
+                            <strong>${esc(c.label)}</strong><br/>
+                            <span style="color:var(--ink-secondary)">A: <code>${esc(c.leftValue)}</code></span><br/>
+                            <span style="color:var(--ink-secondary)">B: <code>${esc(c.rightValue)}</code></span>
+                          </div>
+                          <select class="studio-input" data-conflict-field="${esc(c.field)}" style="width:175px;height:30px;font-size:11.5px">
+                            <option value="" ${!ov ? 'selected' : ''}>Use Policy Default</option>
+                            <option value="left" ${ov === 'left' ? 'selected' : ''}>Keep ${esc(vA.label.slice(0, 18))}</option>
+                            <option value="right" ${ov === 'right' ? 'selected' : ''}>Keep ${esc(vB.label.slice(0, 18))}</option>
+                            <option value="both" ${ov === 'both' ? 'selected' : ''}>Keep Both (Annotate)</option>
+                          </select>
+                        </div>`;
+                    }).join('')}
+                  </div>
+                </div>
+              `}
+            </div>
+          `;
+
         paneHtml = `
           <div class="util-card">
-            <h3>🧬 Stitch Vaults in Local Memory (Zero Cross-Repo Leakage)</h3>
-            <p>Declare a <strong>same_person</strong> bridge linking a person across two vaults. Edits always route strictly back to each node's owning vault, while your workspace displays both joined cleanly!</p>
+            <h3>🧬 Stitch Vaults in Local Memory (Anchor &amp; Conflict Controls)</h3>
+            <p>Pick an anchor node pairing between two trees and choose how they connect and resolve conflicting info. Edits always route strictly back to each node's owning vault.</p>
             ${existingBridges.length > 0 ? `<div class="rel-chips" style="margin-bottom:8px">
-              ${existingBridges.map(b => `<span class="rel-chip rel-chip-accent"><small>LINKED</small><span>${esc(b.left)} ↔ ${esc(b.right)}</span></span>`).join('')}
+              ${existingBridges.map((b, i) => {
+                const lRes = resolveBridgeEndpoint(b.left, vaults);
+                const rRes = resolveBridgeEndpoint(b.right, vaults);
+                const lTxt = lRes.person ? displayName(lRes.person, false) : b.left;
+                const rTxt = rRes.person ? displayName(rRes.person, false) : b.right;
+                const typeTag = REL_LABELS[b.type || 'same_person'] || b.type;
+                return `<span class="rel-chip rel-chip-accent" style="gap:6px">
+                  <small>${esc(typeTag)}</small>
+                  <span>${esc(lTxt)} ↔ ${esc(rTxt)}</span>
+                  <button type="button" data-remove-bridge="${i}" title="Remove bridge" style="border:0;background:none;color:inherit;cursor:pointer;font-weight:700;padding:0 2px">×</button>
+                </span>`;
+              }).join('')}
             </div>` : ''}
+            ${vaultSelectRow}
+            ${suggestionsHtml}
             <div class="kinship-grid">
               <div>
-                <label class="section-label" for="fed-left">Person in ${esc(vA.label)}</label>
-                <select id="fed-left" class="studio-input" style="margin-top:5px">${optsFor(vA)}</select>
+                <label class="section-label" for="fed-left">Anchor in ${esc(vA.label)}</label>
+                <select id="fed-left" class="studio-input" style="margin-top:5px">${optsFor(vA, fedLeftVal)}</select>
               </div>
               <div>
-                <label class="section-label" for="fed-right">Same Person in ${esc(vB.label)}</label>
-                <select id="fed-right" class="studio-input" style="margin-top:5px">${optsFor(vB)}</select>
+                <label class="section-label" for="fed-right">Anchor in ${esc(vB.label)}</label>
+                <select id="fed-right" class="studio-input" style="margin-top:5px">${optsFor(vB, fedRightVal)}</select>
               </div>
             </div>
-            <div class="util-actions" style="margin-top:6px">
-              <button id="fed-join-btn" class="btn-pill btn-pill-primary" type="button">View Unified Joined Tree</button>
+            <div style="margin-top:8px">
+              <label class="section-label" for="fed-rel-type">How Do These Anchor Nodes Relate?</label>
+              <select id="fed-rel-type" class="studio-input" style="margin-top:4px">
+                <option value="same_person" ${fedRelType === 'same_person' ? 'selected' : ''}>🔗 Same Person — Merge into one unified node</option>
+                <option value="spouse" ${fedRelType === 'spouse' ? 'selected' : ''}>💍 Spouse / Partner — Connect as a couple across trees</option>
+                <option value="parent_of_right" ${fedRelType === 'parent_of_right' ? 'selected' : ''}>🌿 Anchor A is the Parent of Anchor B</option>
+                <option value="child_of_right" ${fedRelType === 'child_of_right' ? 'selected' : ''}>👶 Anchor A is the Child of Anchor B</option>
+              </select>
+            </div>
+            ${conflictSectionHtml}
+            <div class="util-actions" style="margin-top:10px">
+              <button id="fed-join-btn" class="btn-pill btn-pill-primary" type="button">✨ View Unified Joined Tree</button>
               <button id="fed-branch-new" class="btn-pill btn-pill-secondary" type="button">🌱 Branch Another Tree</button>
               <button id="fed-add-ged" class="btn-pill btn-pill-secondary" type="button">+ Load Another .GED</button>
             </div>
@@ -244,6 +434,7 @@ export function renderTreeSwitcherModal({
       }
     } else if (activeTab === 'members') {
       ensureLiveMembers(active);
+      ensureLiveAudit(active);
       const admins = active?.admins || active?.manifest?.access?.admins || [];
       const localInvites = active?._localInvites || [];
       const bridgeUrl = bridgeClient?.getBridgeUrl() || '';
@@ -277,6 +468,30 @@ export function renderTreeSwitcherModal({
             ${localInvites.map(i => `<span class="rel-chip"><small>${esc(i.role.toUpperCase())}</small><span>${esc(i.email)}</span></span>`).join('')}
           </div>`;
 
+      const auditSectionHtml = active?.kind === 'private' && bridgeClient?.idToken ? `
+        <div class="util-card" style="margin-top:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+            <h3 style="margin:0">🛡️ Security &amp; Activity Audit Log</h3>
+            <button id="audit-refresh-btn" class="btn-pill btn-pill-secondary" type="button" style="height:26px;font-size:11.5px">Refresh</button>
+          </div>
+          ${loadingAudit
+            ? '<div style="font-size:12px;color:var(--ink-muted)">Loading recent vault activity…</div>'
+            : (liveAudit && liveAudit.length > 0
+              ? `<div style="max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:5px">
+                  ${liveAudit.map(ev => `
+                    <div style="padding:6px 8px;border-radius:8px;background:rgba(0,0,0,0.03);font-size:11.5px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+                      <div>
+                        <strong>${esc(ev.action || 'event')}</strong> · <span>${esc(ev.actor || ev.actorEmail || 'system')}</span>
+                        ${ev.detail ? `<div style="color:var(--ink-secondary);margin-top:2px">${esc(ev.detail)}</div>` : ''}
+                      </div>
+                      <span style="font-size:10.5px;color:var(--ink-muted);white-space:nowrap">${esc(String(ev.at || ev.createdAt || '').slice(0, 16).replace('T', ' '))}</span>
+                    </div>
+                  `).join('')}
+                </div>`
+              : '<div style="font-size:12px;color:var(--ink-muted)">No recorded activity events yet.</div>')}
+        </div>
+      ` : '';
+
       paneHtml = `
         <div class="util-card">
           <h3>👥 Family Group &amp; Invites (${esc(active?.label || 'Active Vault')})</h3>
@@ -300,7 +515,7 @@ export function renderTreeSwitcherModal({
             <button id="inv-copy-btn" class="btn-pill btn-pill-secondary" type="button">Copy Invite Message</button>
           </div>
         </div>
-
+        ${auditSectionHtml}
         <div class="util-card" style="margin-top:8px">
           <h3>☁️ Connect Hermetic Cloud Run Auth &amp; PR Bridge</h3>
           <p>Optional: point to your deployed private Cloud Run bridge (<code>backend/server.mjs</code>) for live invite-only sign-in &amp; 1-click GitHub PR approval.</p>
@@ -363,20 +578,88 @@ export function renderTreeSwitcherModal({
     });
 
     if (activeTab === 'federate' && vaults.length >= 2) {
+      const vA = vaults[fedVaultAIdx];
+      const vB = vaults[fedVaultBIdx];
+      const suggestions = suggestBridgeAnchors(vA.tree, vB.tree, 5);
+
+      root.querySelector('#fed-vault-a')?.addEventListener('change', (e) => {
+        fedVaultAIdx = Number(e.target.value) || 0;
+        fedLeftVal = '';
+        fedOverrides = {};
+        draw();
+      });
+      root.querySelector('#fed-vault-b')?.addEventListener('change', (e) => {
+        fedVaultBIdx = Number(e.target.value) || 1;
+        fedRightVal = '';
+        fedOverrides = {};
+        draw();
+      });
+
+      root.querySelectorAll('[data-apply-suggestion]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const s = suggestions[Number(btn.dataset.applySuggestion)];
+          if (!s) return;
+          fedLeftVal = `${vA.id}:${s.leftId}`;
+          fedRightVal = `${vB.id}:${s.rightId}`;
+          fedRelType = 'same_person';
+          fedOverrides = {};
+          draw();
+          showToast(`Selected suggested anchor: ${s.leftName} ↔ ${s.rightName} (${s.confidence}% match)`);
+        });
+      });
+
+      root.querySelectorAll('[data-remove-bridge]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const br = registry.getBridges()[Number(btn.dataset.removeBridge)];
+          if (br) {
+            registry.removeBridge(br.left, br.right);
+            onBridgesChanged?.();
+            draw();
+            showToast('Removed tree bridge.');
+          }
+        });
+      });
+
+      root.querySelector('#fed-rel-type')?.addEventListener('change', (e) => {
+        fedRelType = e.target.value || 'same_person';
+        draw();
+      });
+      root.querySelector('#fed-policy')?.addEventListener('change', (e) => {
+        fedPolicy = e.target.value || 'prefer_more_complete';
+        draw();
+      });
+      root.querySelectorAll('[data-conflict-field]').forEach(sel => {
+        sel.addEventListener('change', () => {
+          const field = sel.dataset.conflictField;
+          if (!sel.value) delete fedOverrides[field];
+          else fedOverrides[field] = sel.value;
+        });
+      });
+
       const fedLeft = root.querySelector('#fed-left');
       const fedRight = root.querySelector('#fed-right');
-      if (fedLeft && vaults[0]?.tree?.list?.length) {
-        enhancePersonSelect(fedLeft, vaults[0].tree.list, {
-          valueFn: (p) => `${vaults[0].id}:${p.id}`,
-          placeholder: `Type name in ${vaults[0].label}…`,
+      if (fedLeft && vA?.tree?.list?.length) {
+        enhancePersonSelect(fedLeft, vA.tree.list, {
+          valueFn: (p) => `${vA.id}:${p.id}`,
+          placeholder: `Type name in ${vA.label}…`,
           allowClear: false,
+          onSelect: (val) => {
+            fedLeftVal = val;
+            fedOverrides = {};
+            draw();
+          },
         });
       }
-      if (fedRight && vaults[1]?.tree?.list?.length) {
-        enhancePersonSelect(fedRight, vaults[1].tree.list, {
-          valueFn: (p) => `${vaults[1].id}:${p.id}`,
-          placeholder: `Type name in ${vaults[1].label}…`,
+      if (fedRight && vB?.tree?.list?.length) {
+        enhancePersonSelect(fedRight, vB.tree.list, {
+          valueFn: (p) => `${vB.id}:${p.id}`,
+          placeholder: `Type name in ${vB.label}…`,
           allowClear: false,
+          onSelect: (val) => {
+            fedRightVal = val;
+            fedOverrides = {};
+            draw();
+          },
         });
       }
     }
@@ -399,6 +682,9 @@ export function renderTreeSwitcherModal({
       if (onOpenBranchWizard) onOpenBranchWizard(null);
     });
     root.querySelector('#ts-open-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
+    root.querySelector('#ts-sheet-import')?.addEventListener('click', () => { closeModal(); onOpenSheetImporter?.(); });
+    root.querySelector('#ts-ancestry-sync')?.addEventListener('click', () => { closeModal(); onOpenAncestrySync?.(); });
+    root.querySelector('#ts-offline-zip')?.addEventListener('click', () => { closeModal(); onDownloadOfflineZip?.(); });
     root.querySelector('#ts-load-media')?.addEventListener('click', () => { closeModal(); onTriggerMediaFolder?.(); });
     root.querySelector('#fed-add-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
     root.querySelector('#ts-remote-load')?.addEventListener('click', async () => {
@@ -417,7 +703,7 @@ export function renderTreeSwitcherModal({
       renderNewVaultWizard({ registry, openModal, showToast });
     });
 
-    // Sample Friend / Extended Subtree for testing RAM-only Federation immediately!
+    // Sample Friend / Extended Subtree for testing RAM-only Federation + Conflict Resolution immediately!
     root.querySelector('#fed-load-sample')?.addEventListener('click', () => {
       const sampleExt = `0 HEAD
 1 SOUR Rivendell & Fellowship Chronicle
@@ -433,6 +719,8 @@ export function renderTreeSwitcherModal({
 1 BIRT
 2 DATE 22 Sep 1368
 2 PLAC Brandy Hall, Buckland, The Shire
+1 RESI
+2 PLAC Rivendell, Eriador
 1 EVEN Joined the Fellowship of the Ring at Elrond's Council
 2 DATE 25 Oct 1418
 2 PLAC Rivendell, Gondor
@@ -444,16 +732,25 @@ export function renderTreeSwitcherModal({
 1 FAMS @F_E1@
 0 TRLR`;
       registry.addLocalGedcom(sampleExt, 'rivendell-friends.ged', 'Rivendell Friends (Private Subtree)');
+      fedLeftVal = '';
+      fedRightVal = '';
+      fedOverrides = {};
       draw();
-      showToast('Loaded private sample subtree! Pick bridge people below to join in RAM.');
+      showToast('Loaded sample subtree! Suggested anchor & conflict preview ready below.');
     });
 
     root.querySelector('#fed-join-btn')?.addEventListener('click', () => {
-      const left = root.querySelector('#fed-left')?.value;
-      const right = root.querySelector('#fed-right')?.value;
+      const left = root.querySelector('#fed-left')?.value || fedLeftVal;
+      const right = root.querySelector('#fed-right')?.value || fedRightVal;
       const ids = vaults.map(v => v.id);
       if (left && right) {
-        registry.addBridge({ left, right, type: 'same_person' });
+        registry.addBridge({
+          left,
+          right,
+          type: fedRelType || 'same_person',
+          conflictPolicy: fedPolicy || 'prefer_more_complete',
+          fieldOverrides: { ...fedOverrides },
+        });
         onBridgesChanged?.();
       }
       const joined = registry.getFederatedView(ids);
@@ -462,6 +759,11 @@ export function renderTreeSwitcherModal({
         onActivateFederatedTree(joined);
         showToast(`Joined ${ids.length} vaults in local RAM (${joined.stats.people} unified people)!`);
       }
+    });
+
+    root.querySelector('#audit-refresh-btn')?.addEventListener('click', () => {
+      liveAudit = null;
+      ensureLiveAudit(active);
     });
 
     root.querySelector('#inv-add-btn')?.addEventListener('click', async () => {
@@ -473,6 +775,7 @@ export function renderTreeSwitcherModal({
         try {
           await bridgeClient.inviteMembers(active.id, [{ email, role, personId }]);
           liveMembers = null;
+          liveAudit = null;
         } catch (err) {
           showToast(`Bridge invite error: ${err.message}`);
           return;
@@ -996,7 +1299,7 @@ export function renderAddContributionModal({
     bridgeClient?.idToken &&
     vault?.kind === 'private'
   );
-  const vaultRole = resolveVaultRole({ activeVault: vault, bridgeClient });
+  const vaultRole = resolveVaultRole(vault, bridgeClient);
   const portraitPerm = resolvePortraitPermission(vault?.tree, person.id, {
     role: vaultRole,
     selfPersonId,

@@ -363,7 +363,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
   let useGlobe = opts.useGlobe ?? (spanLng > 36);
   let selectedId = opts.selectedId || null;
 
-  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', latest: 'Latest Known', all: 'All Life Places' };
+  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', burial: 'Cemeteries & Burials', latest: 'Latest Known', all: 'All Life Places' };
   const unitLabels = { cities: 'cities', regions: 'states/regions', countries: 'countries', heatmap: 'hotspots', people: 'cities' };
   const scopeLabels = {
     all: '',
@@ -379,7 +379,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     ? (filters.locationMode === 'current' && meta.livingHiddenByPrivacy > 0
         ? 'Privacy Mode is hiding living relatives — toggle Privacy Mode off in ⚙️ Settings'
         : 'No matching locations for this filter — widen filters or click Reset')
-    : `${modeLabels[filters.locationMode]} · ${scopeLabels[filters.scope] || ''}${meta.totalPeople} ${meta.totalPeople === 1 ? 'person' : 'people'} · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows && atlasData.arcs.length ? ` · ${atlasData.arcs.length} corridors` : ''}${cappedPeopleNote}`;
+    : `${modeLabels[filters.locationMode] || 'Locations'} · ${scopeLabels[filters.scope] || ''}${meta.totalPeople} ${meta.totalPeople === 1 ? 'person' : 'people'} · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows && atlasData.arcs.length ? ` · ${atlasData.arcs.length} corridors` : ''}${cappedPeopleNote}`;
 
   const needsAnchorPicker = ['ancestors', 'descendants', 'close'].includes(filters.scope);
   const treePeople = Array.isArray(opts.tree?.list) ? opts.tree.list : [];
@@ -390,6 +390,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       <div class="live-map-seg" role="group" aria-label="Location type">
         <button type="button" class="live-map-btn ${filters.locationMode === 'birth' ? 'active' : ''}" data-loc="birth" title="Show birthplaces">👶 Birth</button>
         <button type="button" class="live-map-btn ${filters.locationMode === 'current' ? 'active' : ''}" data-loc="current" title="Show where living relatives are now">📍 Now</button>
+        <button type="button" class="live-map-btn ${filters.locationMode === 'burial' ? 'active' : ''}" data-loc="burial" title="Show cemeteries & burial resting places">🪦 Burials</button>
       </div>
       <button type="button" class="live-map-btn live-map-pill ${activeFilterCount > 0 ? 'has-filters' : ''}" data-action="filters" aria-expanded="false" aria-controls="live-map-filters-panel" title="Filter people, grouping scale & eras">
         🎛️ Filters${activeFilterCount > 0 ? ` <span class="live-map-badge">${activeFilterCount}</span>` : ''}
@@ -418,6 +419,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
         <div class="lmf-pills">
           <button type="button" class="lmf-chip ${filters.locationMode === 'birth' ? 'active' : ''}" data-f-loc="birth">👶 Birthplaces</button>
           <button type="button" class="lmf-chip ${filters.locationMode === 'current' ? 'active' : ''}" data-f-loc="current">📍 Where Are They Now</button>
+          <button type="button" class="lmf-chip ${filters.locationMode === 'burial' ? 'active' : ''}" data-f-loc="burial">🪦 Cemeteries &amp; Burials</button>
           <button type="button" class="lmf-chip ${filters.locationMode === 'latest' ? 'active' : ''}" data-f-loc="latest">🧭 Latest Known</button>
           <button type="button" class="lmf-chip ${filters.locationMode === 'all' ? 'active' : ''}" data-f-loc="all">✨ All Life Places</button>
         </div>
@@ -554,7 +556,14 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     filtersPanel?.classList.add('hidden');
     filtersBtn?.setAttribute('aria-expanded', 'false');
 
-    const locTag = filters.locationMode === 'current' ? 'Currently / Last Known' : filters.locationMode === 'latest' ? 'Latest Known' : 'Mapped Place';
+    const isBurial = filters.locationMode === 'burial';
+    const locTag = filters.locationMode === 'current'
+      ? 'Currently / Last Known'
+      : isBurial
+        ? 'Cemetery / Resting Place'
+        : filters.locationMode === 'latest'
+          ? 'Latest Known'
+          : 'Mapped Place';
     let filterQuery = '';
 
     const drawRoster = () => {
@@ -567,13 +576,17 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
         : bucket.entries;
 
       const shown = filtered.slice(0, 60);
+      const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(bucket.label)}`;
       rosterEl.innerHTML = `
         <div class="lmr-head">
           <div style="min-width:0">
-            <strong>${esc(bucket.label)}</strong>
+            <strong>${isBurial ? '🪦 ' : ''}${esc(bucket.label)}</strong>
             <span>${bucket.count} ${bucket.count === 1 ? 'person' : 'people'} · ${locTag}</span>
           </div>
-          <button type="button" class="icon-btn" id="lmr-close" aria-label="Close location roster" style="width:28px;height:28px">✕</button>
+          <div style="display:flex;align-items:center;gap:6px">
+            ${isBurial ? `<a class="map-pin-link" href="${directionsUrl}" target="_blank" rel="noopener noreferrer" title="Open pilgrimage driving directions in Google Maps" style="font-size:11px;white-space:nowrap">🗺️ Directions ↗</a>` : ''}
+            <button type="button" class="icon-btn" id="lmr-close" aria-label="Close location roster" style="width:28px;height:28px">✕</button>
+          </div>
         </div>
         ${bucket.count > 8 ? `<input id="lmr-search" class="studio-input" type="search" value="${esc(filterQuery)}" placeholder="Filter ${bucket.count} people in ${esc(bucket.label)}…" style="margin:6px 0 8px" />` : ''}
         <div class="lmr-list">
@@ -585,10 +598,15 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
               ? ' (birthplace)'
               : item.locationKind === 'household'
                 ? ' (with parents)'
-                : '';
+                : item.locationKind === 'death-memorial'
+                  ? ' (place of passing)'
+                  : '';
             const av = (!opts.maskLiving && p.photoDataUrl)
               ? `<img src="${p.photoDataUrl}" alt="" />`
               : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
+            const fagUrl = isBurial
+              ? `https://www.findagrave.com/memorial/search?firstname=${encodeURIComponent((p.given || '').split(' ')[0] || '')}&lastname=${encodeURIComponent(p.surname || '')}`
+              : '';
             return `<div class="lmr-row">
               <button type="button" class="lmr-person-btn" data-roster-pid="${esc(p.id)}">
                 <div class="lmr-av ${p.sex === 'F' ? 'is-f' : p.sex === 'M' ? 'is-m' : ''}">${av}</div>
@@ -597,7 +615,9 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
                   <span>${esc([life, item.placeText + fallbackNote].filter(Boolean).join(' · '))}</span>
                 </div>
               </button>
-              <button type="button" class="lmr-desc-btn" data-edit-city-pid="${esc(p.id)}" title="Update current city for ${esc(nm)}">🏡</button>
+              ${isBurial
+                ? `<a class="lmr-desc-btn" href="${fagUrl}" target="_blank" rel="noopener noreferrer" title="Search Find A Grave memorial for ${esc(nm)}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">🪦</a>`
+                : `<button type="button" class="lmr-desc-btn" data-edit-city-pid="${esc(p.id)}" title="Update current city for ${esc(nm)}">🏡</button>`}
               <button type="button" class="lmr-desc-btn" data-desc-pid="${esc(p.id)}" title="Map descendants of ${esc(nm)}">🌿</button>
             </div>`;
           }).join('')}

@@ -136,7 +136,10 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
   const rawFavicon = files.favicon || manifest.favicon || '';
 
   const sidecars = {
+    newPeople: [],
+    newFamilies: [],
     patches: {},
+    photoTags: {},
     stories: {},
     pets: [],
     works: {},
@@ -172,8 +175,24 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
         faviconDataUrl = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
       } catch {}
     })(),
+    loadList(files.newPeople, d => {
+      if (Array.isArray(d?.newPeople)) sidecars.newPeople.push(...d.newPeople);
+      if (Array.isArray(d?.newFamilies)) sidecars.newFamilies.push(...d.newFamilies);
+    }),
+    loadList(files.photoTags, d => mergeRecordMap(sidecars.photoTags, d)),
     loadList(files.patches, d => mergeRecordMap(sidecars.patches, d)),
-    loadList(files.stories, d => mergeRecordMap(sidecars.stories, d)),
+    loadList(files.stories, d => {
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      const resolved = {};
+      for (const [pid, items] of Object.entries(d)) {
+        if (!Array.isArray(items)) continue;
+        resolved[pid] = items.map(s => ({
+          ...s,
+          audioUrl: s.audioUrl || (s.audioPath ? joinUrl(base, s.audioPath) : ''),
+        }));
+      }
+      mergeRecordMap(sidecars.stories, resolved);
+    }),
     loadList(files.works, d => {
       if (!d || typeof d !== 'object' || Array.isArray(d)) return;
       const resolvedMap = {};

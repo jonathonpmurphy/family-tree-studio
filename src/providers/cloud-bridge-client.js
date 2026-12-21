@@ -42,6 +42,10 @@ export class CloudBridgeClient {
     return Boolean(this.config.bridgeUrl);
   }
 
+  isAuthenticated() {
+    return Boolean(this.config.bridgeUrl && this.idToken);
+  }
+
   setSession(idToken, profile = null) {
     this.idToken = idToken || null;
     this.profile = profile;
@@ -124,6 +128,10 @@ export class CloudBridgeClient {
 
   async listMembers(vaultId) {
     return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/members`);
+  }
+
+  async listAuditEvents(vaultId) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/audit`);
   }
 
   async inviteMembers(vaultId, invites) {

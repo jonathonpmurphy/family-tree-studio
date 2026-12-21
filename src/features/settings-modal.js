@@ -24,6 +24,7 @@ function esc(s) {
 export function resolveVaultRole(activeVault, bridgeClient) {
   if (!activeVault) return 'local';
   const isRemotePrivate = Boolean(
+    activeVault.kind === 'private' ||
     activeVault.source === 'bridge' ||
     activeVault.manifest?.access?.visibility === 'private' ||
     activeVault.isPrivate

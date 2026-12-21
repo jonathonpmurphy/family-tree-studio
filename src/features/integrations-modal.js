@@ -21,6 +21,7 @@ import {
   exportHouseholdsToGoogleSheet,
   importTripsFromGoogleCalendar,
   openGoogleDrivePicker,
+  launchGooglePhotosPickerSession,
   buildKeepsakeDocContent,
   buildHouseholdSheetRows,
 } from '../integrations/google-workspace.js';
@@ -315,6 +316,13 @@ export function renderIntegrationsModal({
               <button id="ws-drive-picker" class="btn-pill btn-pill-secondary" type="button">Open Drive Picker</button>
             </div>
           </div>
+          <div class="util-card">
+            <h3>📸 Pick Family Photos ← Google Photos Picker</h3>
+            <p>Uses Google’s official least-privilege <strong>Photos Picker API</strong> — you choose specific photos inside Google Photos; we never browse your library.</p>
+            <div class="util-actions">
+              <button id="ws-photos-picker" class="btn-pill btn-pill-secondary" type="button">Open Google Photos Picker</button>
+            </div>
+          </div>
         </div>
       `;
     } else {
@@ -523,6 +531,42 @@ export function renderIntegrationsModal({
         });
       } catch (err) {
         wsAlert = err?.message || 'Could not open Google Drive Picker.';
+        draw();
+      }
+    });
+
+    root.querySelector('#ws-photos-picker')?.addEventListener('click', async (ev) => {
+      wsAlert = '';
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Opening Google Photos…';
+      try {
+        const res = await launchGooglePhotosPickerSession({
+          onStatus: (msg) => { btn.textContent = msg.slice(0, 34); },
+        });
+        if (res.cancelled || !res.items?.length) {
+          showToast('Google Photos Picker closed without selecting photos.');
+        } else {
+          showToast(`📸 Imported ${res.items.length} photo(s) from Google Photos Picker!`);
+          for (const item of res.items.slice(0, 1)) {
+            if (!item.baseUrl || !item.token) continue;
+            const imgRes = await fetch(`${item.baseUrl}=w1200-h1200`, {
+              headers: { Authorization: `Bearer ${item.token}` },
+            });
+            if (imgRes.ok) {
+              const blob = await imgRes.blob();
+              const file = new File([blob], item.filename || 'google-photo.jpg', { type: item.mimeType || 'image/jpeg' });
+              closeModal();
+              onHandlePickedFile?.(file);
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        wsAlert = err?.message || 'Google Photos Picker failed.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Open Google Photos Picker';
         draw();
       }
     });

@@ -27,39 +27,68 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
   const commits = [];
   const summaryRows = [];
 
-  // 1. Individual story sidecars
+  // 1. Individual story sidecars (including optional Voice Oral History audio in media/audio/)
   for (const [pid, list] of Object.entries(draft.stories || {})) {
     if (!Array.isArray(list) || list.length === 0) continue;
     const cid = cleanId(pid);
+    const cleanedStories = [];
+    for (let i = 0; i < list.length; i++) {
+      const { _draft, audioDataUrl, audioUrl, ...rest } = list[i] || {};
+      let audioPath = rest.audioPath || '';
+      if (audioDataUrl) {
+        const am = String(audioDataUrl).match(/^data:audio\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,(.+)$/i);
+        if (am) {
+          const subtype = am[1].toLowerCase();
+          const ext = subtype.includes('mp4') || subtype.includes('m4a') ? 'm4a' : subtype.includes('mpeg') || subtype.includes('mp3') ? 'mp3' : subtype.includes('ogg') ? 'ogg' : 'webm';
+          audioPath = `media/audio/${cid}-${ts}-${i + 1}.${ext}`;
+          commits.push({
+            path: audioPath,
+            kind: 'documents',
+            contentBase64: am[2],
+            message: `audio(${pid}): attach oral history voice recording by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+          });
+        }
+      }
+      cleanedStories.push({ ...rest, ...(audioPath ? { audioPath } : {}) });
+    }
     const path = `stories/${cid}-${ts}.json`;
-    const payload = { [pid]: list.map(({ _draft, ...rest }) => rest) };
+    const payload = { [pid]: cleanedStories };
     commits.push({
       path,
       kind: 'stories',
       contentUtf8: JSON.stringify(payload, null, 2) + '\n',
-      message: `story(${pid}): add ${list.length} memory/memories by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+      message: `story(${pid}): add ${cleanedStories.length} memory/memories by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
     });
-    for (const s of list) {
-      summaryRows.push(`| Story | \`${pid}\` | **${s.title || 'Memory'}** (${s.date || 'undated'}) |`);
+    for (const s of cleanedStories) {
+      summaryRows.push(`| ${s.audioPath ? 'Voice Story 🎙️' : 'Story'} | \`${pid}\` | **${s.title || 'Memory'}** (${s.date || 'undated'})${s.audioPath ? ` · Audio: \`${s.audioPath}\`` : ''} |`);
     }
   }
 
-  // 2. Individual fact/event & preferred-name/nickname patches
+  // 2. Individual fact/event & full identity/field patches
   for (const [pid, patch] of Object.entries(draft.patches || {})) {
     const events = Array.isArray(patch?.events) ? patch.events : [];
     const hasPref = typeof patch?.preferredName === 'string' && patch.preferredName.trim().length > 0;
     const nicks = Array.isArray(patch?.nicknames) ? patch.nicknames.map(s => String(s || '').trim()).filter(Boolean) : [];
-    if (events.length === 0 && !hasPref && nicks.length === 0) continue;
+    const hasIdentityEdits = Boolean(patch?.given !== undefined || patch?.surname !== undefined || patch?.sex || patch?.birth || patch?.death || patch?.isLiving !== undefined || patch?.note);
+    if (events.length === 0 && !hasPref && nicks.length === 0 && !hasIdentityEdits) continue;
 
     const cid = cleanId(pid);
     const path = `patches/${cid}-${ts}.json`;
     const personPatch = {};
+    if (patch?.given !== undefined) personPatch.given = String(patch.given).trim();
+    if (patch?.surname !== undefined) personPatch.surname = String(patch.surname).trim();
+    if (patch?.sex) personPatch.sex = patch.sex;
+    if (patch?.birth) personPatch.birth = patch.birth;
+    if (patch?.death) personPatch.death = patch.death;
+    if (patch?.isLiving !== undefined) personPatch.isLiving = Boolean(patch.isLiving);
+    if (patch?.note) personPatch.note = String(patch.note).trim();
     if (hasPref) personPatch.preferredName = patch.preferredName.trim();
     if (nicks.length > 0) personPatch.nicknames = Array.from(new Set(nicks));
     if (events.length > 0) personPatch.events = events;
     const payload = { [pid]: personPatch };
 
     const msgParts = [];
+    if (hasIdentityEdits) msgParts.push('edit profile vitals');
     if (hasPref || nicks.length > 0) msgParts.push('update preferred name / nickname');
     if (events.length > 0) msgParts.push(`add ${events.length} life event(s)`);
     commits.push({
@@ -68,6 +97,9 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
       contentUtf8: JSON.stringify(payload, null, 2) + '\n',
       message: `patch(${pid}): ${msgParts.join(' & ')} by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
     });
+    if (hasIdentityEdits) {
+      summaryRows.push(`| Profile Edit ✏️ | \`${pid}\` | Updated identity/vitals (${Object.keys(personPatch).join(', ')}) |`);
+    }
     if (hasPref || nicks.length > 0) {
       const desc = [
         hasPref ? `Goes by **${personPatch.preferredName}**` : '',
@@ -77,6 +109,38 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     }
     for (const ev of events) {
       summaryRows.push(`| Fact / Event | \`${pid}\` | ${ev.label || ev.tag}: ${ev.value || ''} ${ev.date || ''} ${ev.place || ''} |`);
+    }
+  }
+
+  // 2b. Newly added people & families from Unified Add Person modal
+  const newPeople = Array.isArray(draft.newPeople) ? draft.newPeople : [];
+  const newFamilies = Array.isArray(draft.newFamilies) ? draft.newFamilies : [];
+  if (newPeople.length > 0 || newFamilies.length > 0) {
+    const path = `patches/new-people-${ts}.json`;
+    commits.push({
+      path,
+      kind: 'newPeople',
+      contentUtf8: JSON.stringify({ newPeople, newFamilies }, null, 2) + '\n',
+      message: `people: add ${newPeople.length} new family member(s) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    for (const np of newPeople) {
+      summaryRows.push(`| New Person ➕ | \`${np.id}\` | **${[np.given, np.surname].filter(Boolean).join(' ')}** (${np.relation?.type || 'linked'}) |`);
+    }
+  }
+
+  // 2c. Photo Face-Tags sidecar
+  const photoTags = draft.photoTags && typeof draft.photoTags === 'object' ? draft.photoTags : {};
+  const tagEntries = Object.entries(photoTags).filter(([, list]) => Array.isArray(list) && list.length > 0);
+  if (tagEntries.length > 0) {
+    const path = `patches/photo-tags-${ts}.json`;
+    commits.push({
+      path,
+      kind: 'photoTags',
+      contentUtf8: JSON.stringify(Object.fromEntries(tagEntries), null, 2) + '\n',
+      message: `media: add photo face tags (${tagEntries.length} photo(s)) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    for (const [mKey, list] of tagEntries) {
+      summaryRows.push(`| Photo Tags 🏷️ | — | Tagged ${list.map(t => t.label || t.personId).join(', ')} on \`${mKey.slice(-28)}\` |`);
     }
   }
 
@@ -189,6 +253,17 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     }
   }
 
+  // 7. Reconciled Ancestry master GEDCOM replacement (optional Admin sync PR)
+  if (draft.reconciledGedcom && typeof draft.reconciledGedcom === 'string') {
+    commits.push({
+      path: 'tree.ged',
+      kind: 'gedcom',
+      contentUtf8: draft.reconciledGedcom,
+      message: `sync: update master tree.ged from reconciled Ancestry export by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    summaryRows.push(`| GEDCOM Sync 🔄 | All | Updated master \`tree.ged\` while preserving all family sidecars |`);
+  }
+
   const prTitle = `Family contribution from ${contributor.name} (${commits.length} update${commits.length === 1 ? '' : 's'})`;
   const prBody = [
     `Submitted from **Family Tree Studio** by **${contributor.name}** (\`${contributor.email}\`).`,
@@ -248,6 +323,11 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       jpeg: 'image/jpeg',
       png: 'image/png',
       webp: 'image/webp',
+      webm: 'audio/webm',
+      m4a: 'audio/mp4',
+      mp3: 'audio/mpeg',
+      ogg: 'audio/ogg',
+      wav: 'audio/wav',
       gif: 'image/gif',
       svg: 'image/svg+xml',
       pdf: 'application/pdf',

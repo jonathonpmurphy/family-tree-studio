@@ -18,6 +18,7 @@ import {
   buildLargePrintPhotoBookHtml,
 } from '../integrations/family-utilities.js';
 import { buildTripFromExifPhotos } from '../core/geo-atlas.js';
+import { buildVCardSuggestions, parseLinkedInResumeText } from '../core/profile-importers.js';
 import { displayName } from '../core/gedcom-parser.js';
 import { enhancePersonSelect } from './person-picker.js';
 
@@ -51,10 +52,13 @@ export function renderUtilitiesModal({
   let activeTab = initialTab || 'exports';
   let lastAudit = null;
   let lastExifResults = [];
+  let lastVcfSuggestions = null;
+  let lastLinkedInParsed = null;
+  let linkedInRawText = '';
 
   openModal(
-    'Family Utilities & Exports',
-    '100% browser-local contact cards, birthday calendars, contact audits, EXIF photo context & keepsake books.',
+    'Family Utilities, Contacts & Importers',
+    '100% browser-local contact cards, birthday calendars, .vcf & LinkedIn importers, contact audits, EXIF scanner & keepsake books.',
     '<div id="util-modal-root"></div>'
   );
 
@@ -62,6 +66,7 @@ export function renderUtilitiesModal({
   const slug = (tree.meta?.treeName || 'family').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
   const livingCount = tree.list.filter(p => p.isLiving).length;
   const peopleForBook = livingCount > 0 ? tree.list.filter(p => p.isLiving) : tree.list.slice(0, 24);
+  const sortedPeople = tree.list.slice().sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)));
 
   function draw() {
     let body = '';
@@ -100,6 +105,60 @@ export function renderUtilitiesModal({
           </div>
         </div>
       `;
+    } else if (activeTab === 'importers') {
+      const personOpts = sortedPeople.slice(0, 180).map(p => `<option value="${esc(p.id)}">${esc(displayName(p, false))}</option>`).join('');
+      const vcfList = lastVcfSuggestions?.suggestions || [];
+      body = `
+        <div class="util-card">
+          <h3>📇 Import Missing Facts from Apple / Google Contacts (.vcf)</h3>
+          <p>Drop a <code>.vcf</code> vCard file — matches relatives locally and stages missing birthdays, cities, and career roles into your Draft Basket.</p>
+          <input id="u-vcf-import-file" type="file" accept=".vcf,text/vcard" class="studio-input" />
+          ${lastVcfSuggestions ? `
+            <div style="margin-top:10px">
+              <div style="font-size:12px;font-weight:600;color:var(--accent);margin-bottom:6px">Scanned ${lastVcfSuggestions.contacts?.length || 0} contact(s) · Matched ${vcfList.length} relative(s) with new details:</div>
+              ${vcfList.length === 0 ? '<div style="font-size:12px;color:var(--ink-muted)">All matched contacts are already up to date in this tree!</div>' : `
+                <div class="audit-list" style="max-height:170px;overflow:auto">
+                  ${vcfList.slice(0, 20).map(s => `
+                    <div class="audit-row" style="cursor:default">
+                      <div>
+                        <strong>${esc(s.personName)}</strong>
+                        <div style="font-size:11.5px;color:var(--ink-secondary)">${esc((s.changes || []).join(' · '))}</div>
+                      </div>
+                      <span class="sev-pill sev-info">+${(s.changes || []).length}</span>
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="util-actions" style="margin-top:8px">
+                  <button id="u-vcf-stage-all" class="btn-pill btn-pill-primary" type="button">✅ Stage All Suggested Facts to Draft</button>
+                </div>
+              `}
+            </div>
+          ` : ''}
+        </div>
+        <div class="util-card" style="margin-top:10px">
+          <h3>💼 Import Career &amp; Education from LinkedIn / Resume Text</h3>
+          <p>Copy &amp; paste a LinkedIn profile or exported PDF resume text below — 100% browser-local deterministic parser extracts jobs, degrees, locations &amp; honors with zero scraping or upload.</p>
+          <textarea id="u-li-text" class="studio-input" rows="5" placeholder="Paste LinkedIn Experience, Education, Headline, or Resume text here…">${esc(linkedInRawText)}</textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">
+            <select id="u-li-person" class="studio-input" style="flex:1;min-width:190px">
+              <option value="">Attach extracted facts to person…</option>
+              ${personOpts}
+            </select>
+            <button id="u-li-parse-btn" class="btn-pill btn-pill-secondary" type="button">🔍 Preview Extracted Facts</button>
+          </div>
+          ${Array.isArray(lastLinkedInParsed) ? `
+            <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(30,63,53,0.06)">
+              <div style="font-size:12px;font-weight:700;margin-bottom:4px">Extracted ${lastLinkedInParsed.length} career/education milestone(s)</div>
+              ${lastLinkedInParsed.length === 0
+                ? '<div style="font-size:12px;color:var(--ink-muted)">No dated roles or degrees detected yet — include Experience or Education headings with years (e.g. 2018 – 2024).</div>'
+                : `<ul style="margin:4px 0 8px;padding-left:18px;font-size:11.5px">
+                    ${lastLinkedInParsed.slice(0, 12).map(ev => `<li><strong>${esc(ev.label)}</strong>${ev.date ? ` (${esc(ev.date)})` : ''}: ${esc(ev.value || ev.place)}</li>`).join('')}
+                  </ul>
+                  <button id="u-li-stage-btn" class="btn-pill btn-pill-primary" type="button">✅ Stage ${lastLinkedInParsed.length} Fact(s) to Selected Person</button>`}
+            </div>
+          ` : ''}
+        </div>
+      `;
     } else if (activeTab === 'audit') {
       const canEnrichCount = lastAudit
         ? (lastAudit.missingBirthdaysInContacts.length + lastAudit.birthdayMismatches.length)
@@ -131,7 +190,6 @@ export function renderUtilitiesModal({
         ` : ''}
       `;
     } else if (activeTab === 'exif') {
-      const sortedPeople = tree.list.slice().sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)));
       const geoPhotoCount = lastExifResults.filter(r => r.exif.lat !== null && r.exif.lng !== null).length;
       body = `
         <div class="util-card" style="margin-bottom:10px">
@@ -169,10 +227,11 @@ export function renderUtilitiesModal({
     }
 
     root.innerHTML = `
-      <div class="seg-control" style="margin-bottom:4px">
-        <button class="seg-btn ${activeTab === 'exports' ? 'active' : ''}" data-utab="exports" type="button">Contacts, Calendar &amp; Book</button>
+      <div class="seg-control" style="margin-bottom:4px;grid-template-columns:repeat(4, minmax(0, 1fr))">
+        <button class="seg-btn ${activeTab === 'exports' ? 'active' : ''}" data-utab="exports" type="button">Exports &amp; Book</button>
+        <button class="seg-btn ${activeTab === 'importers' ? 'active' : ''}" data-utab="importers" type="button">Import .vcf / LinkedIn</button>
         <button class="seg-btn ${activeTab === 'audit' ? 'active' : ''}" data-utab="audit" type="button">Contacts Auditor</button>
-        <button class="seg-btn ${activeTab === 'exif' ? 'active' : ''}" data-utab="exif" type="button">EXIF Photo Scanner</button>
+        <button class="seg-btn ${activeTab === 'exif' ? 'active' : ''}" data-utab="exif" type="button">EXIF Scanner</button>
       </div>
       ${body}
     `;
@@ -233,6 +292,66 @@ export function renderUtilitiesModal({
       onStageContactFacts?.(lastAudit.missingBirthdaysInTree);
       showToast(`Staged ${lastAudit.missingBirthdaysInTree.length} birthday fact(s) into your Draft Basket!`);
     });
+
+    const liSel = root.querySelector('#u-li-person');
+    if (liSel) {
+      enhancePersonSelect(liSel, sortedPeople, {
+        placeholder: 'Type relative’s name to attach facts…',
+        allowClear: true,
+      });
+    }
+    root.querySelector('#u-vcf-import-file')?.addEventListener('change', async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      lastVcfSuggestions = buildVCardSuggestions(tree, txt);
+      draw();
+      const cnt = lastVcfSuggestions?.suggestions?.length || 0;
+      showToast(`Found ${cnt} relative(s) with enrichable contact details!`);
+    });
+    root.querySelector('#u-vcf-stage-all')?.addEventListener('click', () => {
+      const list = lastVcfSuggestions?.suggestions || [];
+      if (!list.length) return;
+      const flat = [];
+      for (const item of list) {
+        for (const ev of item.patch?.events || []) {
+          flat.push({
+            personId: item.personId,
+            tag: ev.tag,
+            label: ev.label,
+            date: ev.date || '',
+            value: ev.value || '',
+            place: ev.place || '',
+          });
+        }
+      }
+      if (flat.length === 0) { showToast('No event patches to stage.'); return; }
+      onStageContactFacts?.(flat);
+      showToast(`Staged ${flat.length} contact fact(s) into your Draft Basket!`);
+    });
+    root.querySelector('#u-li-parse-btn')?.addEventListener('click', () => {
+      linkedInRawText = root.querySelector('#u-li-text')?.value || '';
+      if (!linkedInRawText.trim()) { showToast('Paste LinkedIn or resume text first.'); return; }
+      lastLinkedInParsed = parseLinkedInResumeText(linkedInRawText);
+      draw();
+      showToast(`Extracted ${lastLinkedInParsed.length} career & education milestone(s)!`);
+    });
+    root.querySelector('#u-li-stage-btn')?.addEventListener('click', () => {
+      const pid = root.querySelector('#u-li-person')?.value;
+      if (!pid) { showToast('Select a person in the tree to attach these milestones.'); return; }
+      if (!Array.isArray(lastLinkedInParsed) || !lastLinkedInParsed.length) return;
+      const rows = lastLinkedInParsed.map(ev => ({
+        personId: pid,
+        tag: ev.tag,
+        label: ev.label,
+        date: ev.date || '',
+        value: ev.value || '',
+        place: ev.place || '',
+      }));
+      onStageContactFacts?.(rows);
+      showToast(`Staged ${rows.length} LinkedIn / resume milestone(s) to Draft Basket!`);
+    });
+
     root.querySelector('#u-load-media-folder')?.addEventListener('click', () => {
       onTriggerMediaFolder?.();
     });

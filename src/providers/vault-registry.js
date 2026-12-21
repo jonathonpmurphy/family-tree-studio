@@ -43,14 +43,25 @@ export class VaultRegistry {
 
   addBridge(bridge) {
     if (!bridge?.left || !bridge?.right) return this.bridges;
-    const exists = this.bridges.some(b =>
+    const normalized = {
+      left: bridge.left,
+      right: bridge.right,
+      type: bridge.type || 'same_person',
+      ...(bridge.conflictPolicy ? { conflictPolicy: bridge.conflictPolicy } : {}),
+      ...(bridge.fieldOverrides && Object.keys(bridge.fieldOverrides).length > 0
+        ? { fieldOverrides: { ...bridge.fieldOverrides } }
+        : {}),
+    };
+    const idx = this.bridges.findIndex(b =>
       (b.left === bridge.left && b.right === bridge.right) ||
       (b.left === bridge.right && b.right === bridge.left)
     );
-    if (!exists) {
-      this.bridges.push({ left: bridge.left, right: bridge.right, type: bridge.type || 'same_person' });
-      this._saveBridges();
+    if (idx >= 0) {
+      this.bridges[idx] = normalized;
+    } else {
+      this.bridges.push(normalized);
     }
+    this._saveBridges();
     return this.bridges;
   }
 
@@ -318,6 +329,47 @@ export class VaultRegistry {
     return this.getDraftCount();
   }
 
+  addDraftPerson({ personRecord, familyRecord }, { stageInDraft = true } = {}) {
+    const cur = this.getActive();
+    if (!cur || !personRecord) return 0;
+    if (stageInDraft) {
+      cur.draft.newPeople = cur.draft.newPeople || [];
+      cur.draft.newFamilies = cur.draft.newFamilies || [];
+      cur.draft.newPeople.push(personRecord);
+      if (familyRecord) {
+        cur.draft.newFamilies = [...cur.draft.newFamilies.filter(f => f.id !== familyRecord.id), familyRecord];
+      }
+    }
+    return this.getDraftCount();
+  }
+
+  editDraftPerson(personId, patchEntry, { stageInDraft = true } = {}) {
+    const cur = this.getActive();
+    if (!cur || !personId || !patchEntry) return 0;
+    if (stageInDraft) {
+      const existing = cur.draft.patches[personId] || {};
+      const mergedEvents = [...(existing.events || []), ...(patchEntry.events || [])];
+      cur.draft.patches[personId] = {
+        ...existing,
+        ...patchEntry,
+        ...(mergedEvents.length ? { events: mergedEvents } : {}),
+      };
+    }
+    return this.getDraftCount();
+  }
+
+  addDraftPhotoTag(mediaKey, tag, { stageInDraft = true } = {}) {
+    const cur = this.getActive();
+    if (!cur || !mediaKey || !tag) return 0;
+    cur.tree.photoTags = cur.tree.photoTags || {};
+    cur.tree.photoTags[mediaKey] = [...(cur.tree.photoTags[mediaKey] || []), tag];
+    if (stageInDraft) {
+      cur.draft.photoTags = cur.draft.photoTags || {};
+      cur.draft.photoTags[mediaKey] = [...(cur.draft.photoTags[mediaKey] || []), tag];
+    }
+    return this.getDraftCount();
+  }
+
   getDraftCount() {
     const cur = this.getActive();
     if (!cur) return 0;
@@ -325,13 +377,16 @@ export class VaultRegistry {
     const ev = Object.values(cur.draft.patches).reduce((a, b) => {
       const eventCount = b.events?.length || 0;
       const nameCount = (b.preferredName || (b.nicknames?.length > 0)) ? 1 : 0;
-      return a + eventCount + nameCount;
+      const editCount = (b.given !== undefined || b.surname !== undefined || b.birth || b.death || b.sex || b.note) ? 1 : 0;
+      return a + eventCount + nameCount + editCount;
     }, 0);
     const pt = cur.draft.pets.length;
     const ph = Object.keys(cur.draft.portraits).length;
     const tr = (cur.draft.trips || []).length;
     const wk = Object.values(cur.draft.works || {}).reduce((a, b) => a + b.length, 0);
-    return st + ev + pt + ph + tr + wk;
+    const np = (cur.draft.newPeople || []).length;
+    const tg = Object.values(cur.draft.photoTags || {}).reduce((a, b) => a + b.length, 0);
+    return st + ev + pt + ph + tr + wk + np + tg;
   }
 
   exportDraftBundleJson() {

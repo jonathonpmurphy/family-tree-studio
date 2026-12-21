@@ -157,6 +157,25 @@ export function createMemoryStore(initialVaults = []) {
       prefsByEmail.set(em, rec);
       return rec;
     },
+    async appendAuditEvent(vaultId, evt = {}) {
+      const v = vaults.get(vaultId);
+      if (!v) return null;
+      if (!Array.isArray(v.auditLog)) v.auditLog = [];
+      const rec = {
+        id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        at: new Date().toISOString(),
+        actor: normalizeEmail(evt.actor || ''),
+        action: String(evt.action || 'event'),
+        detail: String(evt.detail || ''),
+      };
+      v.auditLog.unshift(rec);
+      if (v.auditLog.length > 200) v.auditLog.length = 200;
+      return rec;
+    },
+    async listAuditEvents(vaultId, limit = 50) {
+      const v = vaults.get(vaultId);
+      return (v?.auditLog || []).slice(0, limit);
+    },
   };
 }
 
@@ -371,6 +390,32 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
         body: JSON.stringify(encodeFields(rec)),
       });
       return rec;
+    },
+    async appendAuditEvent(vaultId, evt = {}) {
+      try {
+        const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const rec = {
+          id,
+          at: new Date().toISOString(),
+          actor: normalizeEmail(evt.actor || ''),
+          action: String(evt.action || 'event'),
+          detail: String(evt.detail || ''),
+        };
+        await fsReq(`/vaults/${encodeURIComponent(vaultId)}/audit/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(encodeFields(rec)),
+        });
+        return rec;
+      } catch {
+        return null;
+      }
+    },
+    async listAuditEvents(vaultId, limit = 50) {
+      const data = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/audit?pageSize=${Math.min(100, limit)}`);
+      return (data?.documents || [])
+        .map(d => decodeFields(d.fields))
+        .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+        .slice(0, limit);
     },
   };
 }

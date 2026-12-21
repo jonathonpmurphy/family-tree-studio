@@ -1,7 +1,19 @@
 /**
- * exporter.js — 100% Client-Side Poster Export (Vector SVG, High-Res 300 DPI PNG, and Print/PDF).
+ * exporter.js — 100% Client-Side Poster Export (Vector SVG, 24×36 Archival Wall Poster w/ QR,
+ * High-Res 300 DPI PNG, and Print/PDF).
  * Zero server calls — everything executes locally inside the user's browser.
  */
+
+import { renderQrSvg } from '../core/qr-encoder.js';
+import { CREST_PACKS } from './chart-renderer.js';
+
+function escXml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 function sanitizeFilename(name) {
   return (name || 'family-tree')
@@ -28,6 +40,104 @@ function triggerDownload(blob, filename) {
 export function exportSvg(svgString, baseTitle) {
   const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
   triggerDownload(blob, `${sanitizeFilename(baseTitle)}.svg`);
+}
+
+/**
+ * Composes a museum-grade 24×36" (2400×3600 or 3600×2400 landscape) Archival Wall Poster SVG
+ * featuring a double mat border, family crest header, title typography, centered diagram,
+ * and a scannable bottom-right QR code linking straight back to the interactive Family Archive.
+ */
+export function buildArchivalWallPosterSvg(chartSvg, opts = {}) {
+  const title = String(opts.title || 'Family Tree Archive').trim();
+  const subtitle = String(opts.subtitle || 'Family Tree Studio · Heirloom Edition').trim();
+  const shareUrl = String(opts.shareUrl || '').trim();
+  const theme = opts.theme || {};
+  const bg = theme.bg || '#FAF6EE';
+  const ink = theme.titleColor || '#1C2420';
+  const muted = theme.subtitleColor || '#6B6052';
+  const gold = theme.accentGold || '#C5A55A';
+  const forest = theme.selectedStroke || '#1E4237';
+  const crest = CREST_PACKS?.[opts.crestPack] || CREST_PACKS?.classic || { svg: '' };
+
+  // Detect chart aspect ratio to choose Landscape 36×24 vs Portrait 24×36 cleanly
+  const vbMatch = String(chartSvg || '').match(/viewBox="([^"]+)"/i);
+  let cw = 1400;
+  let ch = 900;
+  if (vbMatch) {
+    const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+      cw = parts[2];
+      ch = parts[3];
+    }
+  }
+  const landscape = cw >= ch * 1.15;
+  const W = landscape ? 3600 : 2400;
+  const H = landscape ? 2400 : 3600;
+
+  const headerH = 310;
+  const footerH = 260;
+  const padX = 140;
+  const bodyX = padX;
+  const bodyY = headerH + 30;
+  const bodyW = W - padX * 2;
+  const bodyH = H - headerH - footerH - 60;
+
+  // Strip outer XML header if present and nest inner chart SVG cleanly via viewBox scaling
+  const cleanChart = String(chartSvg || '')
+    .replace(/^<\?xml[^>]*>\s*/i, '')
+    .replace(/<svg\b([^>]*)>/i, (_, attrs) => {
+      const cleanedAttrs = attrs
+        .replace(/\b(width|height|x|y|preserveAspectRatio)="[^"]*"/gi, '')
+        .trim();
+      return `<svg x="${bodyX}" y="${bodyY}" width="${bodyW}" height="${bodyH}" preserveAspectRatio="xMidYMid meet" ${cleanedAttrs}>`;
+    });
+
+  let qrBlock = '';
+  if (shareUrl) {
+    try {
+      const qrObj = renderQrSvg(shareUrl, { size: 148, margin: 2, fg: forest, bg: '#FFFFFF' });
+      const rawQr = typeof qrObj === 'string' ? qrObj : (qrObj?.svg || '');
+      const nestedQr = rawQr.replace(/<svg\b([^>]*)>/i, (_, attrs) => {
+        const cleaned = attrs.replace(/\b(width|height|x|y)="[^"]*"/gi, '').trim();
+        return `<svg x="${W - padX - 156}" y="${H - footerH + 34}" width="144" height="144" ${cleaned}>`;
+      });
+      qrBlock = `
+        <rect x="${W - padX - 166}" y="${H - footerH + 24}" width="164" height="164" rx="12" fill="#FFFFFF" stroke="${gold}" stroke-width="2"/>
+        ${nestedQr}
+        <text x="${W - padX - 84}" y="${H - footerH + 208}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="600" fill="${muted}" letter-spacing="0.8">SCAN TO EXPLORE LIVE</text>
+      `;
+    } catch {}
+  }
+
+  const stampDate = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  const crestMarkup = crest?.svg
+    ? `<g transform="translate(${W / 2 - 30}, 86) scale(2.5)" color="${forest}">${crest.svg}</g>`
+    : '';
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  <rect width="${W}" height="${H}" fill="${bg}"/>
+  <rect x="48" y="48" width="${W - 96}" height="${H - 96}" rx="18" fill="none" stroke="${gold}" stroke-width="4" stroke-opacity="0.72"/>
+  <rect x="68" y="68" width="${W - 136}" height="${H - 136}" rx="12" fill="none" stroke="${gold}" stroke-width="1.8" stroke-opacity="0.42"/>
+  ${crestMarkup}
+  <text x="${W / 2}" y="206" text-anchor="middle" font-family="Georgia, 'Newsreader', serif" font-size="70" font-weight="700" fill="${ink}" letter-spacing="0.5">${escXml(title)}</text>
+  <text x="${W / 2}" y="256" text-anchor="middle" font-family="system-ui, 'Plus Jakarta Sans', sans-serif" font-size="26" font-weight="500" fill="${muted}" letter-spacing="1.4">${escXml(subtitle.toUpperCase())}</text>
+  <line x1="${W / 2 - 220}" y1="286" x2="${W / 2 + 220}" y2="286" stroke="${gold}" stroke-width="2.2" stroke-opacity="0.65"/>
+  ${cleanChart}
+  <line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="${gold}" stroke-width="1.6" stroke-opacity="0.45"/>
+  <text x="${padX}" y="${H - footerH + 78}" font-family="Georgia, serif" font-size="30" font-weight="600" fill="${ink}">Archival Wall Print · ${landscape ? '36 × 24 in' : '24 × 36 in'}</text>
+  <text x="${padX}" y="${H - footerH + 120}" font-family="system-ui, sans-serif" font-size="22" fill="${muted}">Prepared ${escXml(stampDate)} · Preserved 100% Locally with Family Tree Studio</text>
+  ${qrBlock}
+</svg>`;
+}
+
+/**
+ * Exports a print-shop ready 24×36 / 36×24 Museum Archival Wall Poster SVG.
+ */
+export function exportArchivalWallPoster(chartSvg, opts = {}) {
+  const posterSvg = buildArchivalWallPosterSvg(chartSvg, opts);
+  exportSvg(posterSvg, opts.filename || `${opts.title || 'family-tree'}-archival-poster`);
+  return posterSvg;
 }
 
 /**
