@@ -1,11 +1,11 @@
 /**
- * renderer.js — Pure Vector SVG Diagram Renderer for Family Tree Studio.
- * Supports 4 dynamic interactive views:
- *   1) Classic Pedigree (Left-to-Right w/ Generation Headers & Vector Country Flags)
- *   2) Radial Fan Chart (180° / 270° / 360° — 3 to 8 generations, color-coded lineages)
- *   3) Hourglass View (Ancestors Left + Spouses & Descendants Right)
- *   4) Descendant Tree (Forward cascade from any ancestor through spouses & children)
- * Plus 4 archival print-ready themes.
+ * renderer.js — Pure Vector SVG Diagram Renderer for Family Tree Studio v2.
+ * Supports 4 interactive views:
+ *   1) Pedigree (Left-to-Right w/ monogram cards, smooth Bezier curves or classic brackets, flags)
+ *   2) Radial Fan Chart (180° / 240° / 360° — 4 to 9 generations, color-coded lineages)
+ *   3) Hourglass View (Ancestors Left + Focus Person & Spouse(s) Center + Descendants Right)
+ *   4) Descendant Tree (Forward cascade through spouses & children)
+ * Supports live full-bleed canvas mode (posterFrame: false) AND museum-grade framed poster export (posterFrame: true).
  */
 
 import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from './gedcom.js';
@@ -17,22 +17,31 @@ export const THEMES = {
     id: 'parchment',
     name: 'Heirloom Parchment',
     bg: '#FAF6EE',
-    cardBg: '#FFFDF8',
-    cardStroke: '#C8B99E',
-    maleAccent: '#3D5F73',
-    femaleAccent: '#9E5A58',
-    neutralAccent: '#6C756B',
-    selectedStroke: '#9A7B3E',
-    lineColor: '#A9997D',
-    textPrimary: '#1F2421',
-    textSecondary: '#5A584F',
-    textMuted: '#868072',
-    headerBg: '#EFE7D6',
-    headerText: '#4B4335',
-    titleColor: '#222824',
-    accentGold: '#9A7B3E',
-    fanColors: ['#EFE5D2', '#E5ECE6', '#F2E3DF', '#E4E8F0'],
-    fanRootBg: '#263832',
+    cardBg: '#FFFFFF',
+    cardBgRoot: '#FFFDF8',
+    cardStroke: '#DDD3C0',
+    cardHoverStroke: '#1E4237',
+    maleAccent: '#2D5A70',
+    maleTint: '#E8F1F5',
+    femaleAccent: '#9F5456',
+    femaleTint: '#F7EAEA',
+    neutralAccent: '#586A60',
+    neutralTint: '#EDF2EE',
+    selectedStroke: '#1E4237',
+    selectedGlow: 'rgba(30, 66, 55, 0.18)',
+    lineColor: '#B8AA92',
+    lineActive: '#1E4237',
+    textPrimary: '#1A2320',
+    textSecondary: '#4E5854',
+    textMuted: '#7E857F',
+    headerBg: 'rgba(235, 227, 212, 0.85)',
+    headerStroke: '#D4C8B2',
+    headerText: '#514A3D',
+    titleColor: '#1E2A25',
+    accentGold: '#9B7A38',
+    fanColors: ['#F1E7D5', '#E4EEE6', '#F4E5E2', '#E5EBF3'],
+    fanEmpty: '#F3EFE6',
+    fanRootBg: '#1E4237',
     fanRootText: '#FAF6EE',
   },
   archival: {
@@ -40,70 +49,226 @@ export const THEMES = {
     name: 'Classic Archival',
     bg: '#FFFFFF',
     cardBg: '#FFFFFF',
-    cardStroke: '#CBD5E1',
-    maleAccent: '#2B6CB0',
-    femaleAccent: '#C55A7A',
-    neutralAccent: '#64748B',
+    cardBgRoot: '#F8FAFC',
+    cardStroke: '#D8E0EA',
+    cardHoverStroke: '#2563EB',
+    maleAccent: '#2563EB',
+    maleTint: '#EFF6FF',
+    femaleAccent: '#BE185D',
+    femaleTint: '#FDF2F8',
+    neutralAccent: '#475569',
+    neutralTint: '#F1F5F9',
     selectedStroke: '#1D4ED8',
+    selectedGlow: 'rgba(37, 99, 235, 0.18)',
     lineColor: '#94A3B8',
+    lineActive: '#2563EB',
     textPrimary: '#0F172A',
     textSecondary: '#475569',
     textMuted: '#64748B',
     headerBg: '#F1F5F9',
+    headerStroke: '#CBD5E1',
     headerText: '#334155',
     titleColor: '#0F172A',
-    accentGold: '#2B6CB0',
-    fanColors: ['#EBF4FF', '#EDF7ED', '#FDF0F3', '#F3F0FA'],
+    accentGold: '#2563EB',
+    fanColors: ['#EBF4FF', '#ECFDF5', '#FDF2F8', '#F5F3FF'],
+    fanEmpty: '#F8FAFC',
     fanRootBg: '#1E3A5F',
     fanRootText: '#FFFFFF',
   },
   emerald: {
     id: 'emerald',
     name: 'Emerald Heritage',
-    bg: '#13241F',
-    cardBg: '#F9F5EB',
-    cardStroke: '#C5A55A',
-    maleAccent: '#1F5C48',
-    femaleAccent: '#8C4D46',
-    neutralAccent: '#5C6B63',
-    selectedStroke: '#D4B263',
-    lineColor: '#C5A55A',
-    textPrimary: '#18241F',
-    textSecondary: '#4B5650',
-    textMuted: '#727B74',
-    headerBg: '#1E372F',
+    bg: '#11221D',
+    cardBg: '#1A312A',
+    cardBgRoot: '#203C33',
+    cardStroke: 'rgba(212, 178, 99, 0.34)',
+    cardHoverStroke: '#E2C275',
+    maleAccent: '#78B6C8',
+    maleTint: 'rgba(120, 182, 200, 0.16)',
+    femaleAccent: '#E29C96',
+    femaleTint: 'rgba(226, 156, 150, 0.16)',
+    neutralAccent: '#9FC2AE',
+    neutralTint: 'rgba(159, 194, 174, 0.16)',
+    selectedStroke: '#E2C275',
+    selectedGlow: 'rgba(226, 194, 117, 0.25)',
+    lineColor: 'rgba(212, 178, 99, 0.48)',
+    lineActive: '#E2C275',
+    textPrimary: '#F7F2E7',
+    textSecondary: '#C6D4CC',
+    textMuted: '#8CA196',
+    headerBg: 'rgba(28, 52, 44, 0.9)',
+    headerStroke: 'rgba(212, 178, 99, 0.28)',
     headerText: '#EAD9A8',
     titleColor: '#F5EBD0',
     accentGold: '#D4B263',
-    fanColors: ['#214137', '#294A3E', '#1D3930', '#2D4F43'],
+    fanColors: ['#203E34', '#284A3E', '#1C362D', '#2C5044'],
+    fanEmpty: '#162C25',
     fanTextOverride: '#F6EFE0',
-    fanSubOverride: '#C7D3CC',
-    fanRootBg: '#C5A55A',
-    fanRootText: '#13241F',
+    fanSubOverride: '#C2D0C8',
+    fanRootBg: '#D4B263',
+    fanRootText: '#11221D',
   },
   ink: {
     id: 'ink',
     name: 'Crisp Print Ink',
     bg: '#FFFFFF',
     cardBg: '#FFFFFF',
-    cardStroke: '#475569',
-    maleAccent: '#1E293B',
-    femaleAccent: '#475569',
-    neutralAccent: '#64748B',
-    selectedStroke: '#0F172A',
-    lineColor: '#64748B',
+    cardBgRoot: '#FAFAFA',
+    cardStroke: '#A1A1AA',
+    cardHoverStroke: '#09090B',
+    maleAccent: '#18181B',
+    maleTint: '#F4F4F5',
+    femaleAccent: '#52525B',
+    femaleTint: '#F4F4F5',
+    neutralAccent: '#71717A',
+    neutralTint: '#F4F4F5',
+    selectedStroke: '#09090B',
+    selectedGlow: 'rgba(9, 9, 11, 0.14)',
+    lineColor: '#71717A',
+    lineActive: '#09090B',
     textPrimary: '#09090B',
     textSecondary: '#3F3F46',
     textMuted: '#71717A',
     headerBg: '#F4F4F5',
+    headerStroke: '#D4D4D8',
     headerText: '#18181B',
     titleColor: '#09090B',
     accentGold: '#18181B',
     fanColors: ['#F4F4F5', '#FAFAFA', '#E4E4E7', '#F8FAFC'],
+    fanEmpty: '#FAFAFA',
     fanRootBg: '#18181B',
     fanRootText: '#FFFFFF',
   },
+  shire: {
+    id: 'shire',
+    name: 'Shire Woodland',
+    bg: '#F4F1E4',
+    cardBg: '#FFFDF6',
+    cardBgRoot: '#FBF7E7',
+    cardStroke: '#C5C9AE',
+    cardHoverStroke: '#385C3A',
+    maleAccent: '#365C39',
+    maleTint: '#E6F0E5',
+    femaleAccent: '#9A6338',
+    femaleTint: '#F5EAE0',
+    neutralAccent: '#5E6B53',
+    neutralTint: '#ECEFE6',
+    selectedStroke: '#2E5332',
+    selectedGlow: 'rgba(46, 83, 50, 0.2)',
+    lineColor: '#9DA78A',
+    lineActive: '#365C39',
+    textPrimary: '#1E2A1E',
+    textSecondary: '#4B5749',
+    textMuted: '#788374',
+    headerBg: '#E7E9D7',
+    headerStroke: '#C5C9AE',
+    headerText: '#3A4A36',
+    titleColor: '#233824',
+    accentGold: '#B38732',
+    fanColors: ['#E6EEDB', '#F2EBD5', '#E8E3D3', '#DCE8DC'],
+    fanEmpty: '#ECEAD9',
+    fanRootBg: '#2F5233',
+    fanRootText: '#FBF6E6',
+  },
+  midnight: {
+    id: 'midnight',
+    name: 'Midnight Atlas',
+    bg: '#0E1726',
+    cardBg: '#172338',
+    cardBgRoot: '#1D2C46',
+    cardStroke: 'rgba(209, 165, 108, 0.34)',
+    cardHoverStroke: '#E2B87E',
+    maleAccent: '#7CB7E6',
+    maleTint: 'rgba(124, 183, 230, 0.16)',
+    femaleAccent: '#E79CA8',
+    femaleTint: 'rgba(231, 156, 168, 0.16)',
+    neutralAccent: '#9FB3CC',
+    neutralTint: 'rgba(159, 179, 204, 0.16)',
+    selectedStroke: '#E2B87E',
+    selectedGlow: 'rgba(226, 184, 126, 0.25)',
+    lineColor: 'rgba(176, 196, 222, 0.44)',
+    lineActive: '#E2B87E',
+    textPrimary: '#F4F6FA',
+    textSecondary: '#C2CDDE',
+    textMuted: '#899BB5',
+    headerBg: 'rgba(26, 40, 64, 0.92)',
+    headerStroke: 'rgba(209, 165, 108, 0.28)',
+    headerText: '#E9CFA7',
+    titleColor: '#F5EFE2',
+    accentGold: '#D1A56C',
+    fanColors: ['#1C2B45', '#223452', '#17253C', '#263A5B'],
+    fanEmpty: '#131F33',
+    fanTextOverride: '#F4F6FA',
+    fanSubOverride: '#B9C7DB',
+    fanRootBg: '#D1A56C',
+    fanRootText: '#0E1726',
+  },
 };
+
+function hexToRgb(hex) {
+  const m = String(hex || '').replace('#', '').match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return { r: 250, g: 246, b: 238 };
+  return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
+}
+
+function isDarkHex(hex) {
+  const { r, g, b } = hexToRgb(hex);
+  return (0.299 * r + 0.587 * g + 0.114 * b) < 135;
+}
+
+function rgbaHex(hex, a) {
+  const { r, g, b } = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+export function buildCustomTheme(spec) {
+  const bg = spec.bg || '#FAF6EE';
+  const cardBg = spec.cardBg || '#FFFFFF';
+  const accent = spec.accent || '#1E4237';
+  const maleAccent = spec.maleAccent || '#2D5A70';
+  const femaleAccent = spec.femaleAccent || '#9F5456';
+  const lineColor = spec.lineColor || '#A89B84';
+  const darkBg = isDarkHex(bg);
+  const darkCard = isDarkHex(cardBg);
+
+  return {
+    id: spec.id || 'custom',
+    name: spec.name || 'Custom Theme',
+    isDark: darkBg,
+    fontStyle: spec.fontStyle || 'editorial',
+    bg,
+    cardBg,
+    cardBgRoot: cardBg,
+    cardStroke: darkCard ? rgbaHex(accent, 0.36) : rgbaHex(lineColor, 0.55),
+    cardHoverStroke: accent,
+    maleAccent,
+    maleTint: rgbaHex(maleAccent, darkCard ? 0.2 : 0.12),
+    femaleAccent,
+    femaleTint: rgbaHex(femaleAccent, darkCard ? 0.2 : 0.12),
+    neutralAccent: accent,
+    neutralTint: rgbaHex(accent, darkCard ? 0.2 : 0.11),
+    selectedStroke: accent,
+    selectedGlow: rgbaHex(accent, 0.24),
+    lineColor,
+    lineActive: accent,
+    textPrimary: darkCard ? '#F5F2EA' : '#1A2320',
+    textSecondary: darkCard ? '#C5CFCB' : '#4E5854',
+    textMuted: darkCard ? '#93A19B' : '#78827D',
+    headerBg: darkBg ? rgbaHex(cardBg, 0.92) : rgbaHex(accent, 0.08),
+    headerStroke: rgbaHex(accent, 0.28),
+    headerText: darkBg ? '#F2E7CC' : accent,
+    titleColor: darkBg ? '#F6F2E8' : '#1A2320',
+    accentGold: accent,
+    fanColors: darkBg
+      ? [rgbaHex(cardBg, 0.96), rgbaHex(maleAccent, 0.28), rgbaHex(femaleAccent, 0.24), rgbaHex(accent, 0.26)]
+      : [rgbaHex(maleAccent, 0.12), rgbaHex(accent, 0.12), rgbaHex(femaleAccent, 0.12), rgbaHex(lineColor, 0.18)],
+    fanEmpty: darkBg ? rgbaHex(cardBg, 0.45) : rgbaHex(lineColor, 0.09),
+    fanTextOverride: darkBg ? '#F6F2E8' : null,
+    fanSubOverride: darkBg ? '#C5CFCB' : null,
+    fanRootBg: accent,
+    fanRootText: isDarkHex(accent) ? '#FFFFFF' : '#141B18',
+  };
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -118,142 +283,249 @@ function truncate(str, max) {
   return str.length > max ? str.slice(0, max - 1).trimEnd() + '…' : str;
 }
 
-function sexAccent(person, theme) {
-  if (!person) return theme.neutralAccent;
-  if (person.sex === 'M') return theme.maleAccent;
-  if (person.sex === 'F') return theme.femaleAccent;
-  return theme.neutralAccent;
+function initialsFor(person, maskLiving) {
+  if (!person) return '?';
+  if (maskLiving && person.isLiving) return '•';
+  const name = displayName(person, false).replace(/["'()]/g, '').trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function svgHeader(width, height, theme, title, subtitle) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-theme="${theme.id}">
+function personPalette(person, theme) {
+  if (!person) return { accent: theme.neutralAccent, tint: theme.neutralTint };
+  if (person.sex === 'M') return { accent: theme.maleAccent, tint: theme.maleTint };
+  if (person.sex === 'F') return { accent: theme.femaleAccent, tint: theme.femaleTint };
+  return { accent: theme.neutralAccent, tint: theme.neutralTint };
+}
+
+function connectorPath(x1, y1, x2, y2, style = 'curved') {
+  if (style === 'classic') {
+    const mx = (x1 + x2) / 2;
+    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} H ${mx.toFixed(1)} V ${y2.toFixed(1)} H ${x2.toFixed(1)}`;
+  }
+  const dx = Math.abs(x2 - x1);
+  const c = Math.max(20, dx * 0.52);
+  const dir = x2 >= x1 ? 1 : -1;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dir * c).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dir * c).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
+function svgHeader(width, height, theme, title, subtitle, posterFrame = false) {
+  const frameBg = posterFrame
+    ? `
+  <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.bg}"/>
+  <rect x="18" y="18" width="${width - 36}" height="${height - 36}" rx="10" fill="none" stroke="${theme.accentGold}" stroke-opacity="0.38" stroke-width="1.4"/>
+  <rect x="25" y="25" width="${width - 50}" height="${height - 50}" rx="7" fill="none" stroke="${theme.accentGold}" stroke-opacity="0.18" stroke-width="0.9"/>`
+    : '';
+
+  const titleBlock = title
+    ? `
+  <text x="${width / 2}" y="66" text-anchor="middle" class="poster-title" font-size="32" font-weight="600" fill="${theme.titleColor}" letter-spacing="-0.2">${esc(title)}</text>
+  <text x="${width / 2}" y="89" text-anchor="middle" class="poster-ui" font-size="11.5" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.5">${esc(subtitle.toUpperCase())}</text>`
+    : '';
+
+  const titleFont = theme.fontStyle === 'modern'
+    ? `'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif`
+    : theme.fontStyle === 'mono'
+      ? `'JetBrains Mono', ui-monospace, monospace`
+      : `'Newsreader', Georgia, serif`;
+  const darkShadow = theme.id === 'emerald' || theme.id === 'midnight' || theme.isDark;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-theme="${esc(theme.id)}" class="${posterFrame ? 'is-framed' : ''}">
   <defs>
-    <filter id="cardShadow" x="-6%" y="-6%" width="114%" height="118%">
-      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.08"/>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="128%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0D1613" flood-opacity="${darkShadow ? '0.38' : '0.09'}"/>
+    </filter>
+    <filter id="selectedShadow" x="-12%" y="-12%" width="124%" height="132%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="${theme.selectedStroke}" flood-opacity="0.28"/>
     </filter>
     <style>
-      .poster-title { font-family: 'Newsreader', 'Cormorant Garamond', Georgia, serif; }
+      .poster-title { font-family: ${titleFont}; }
       .poster-ui { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
       .poster-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
       .node-card { cursor: pointer; }
-      .node-card:hover .card-frame { stroke-width: 2.4; }
-      .fan-slice { cursor: pointer; transition: opacity 120ms ease; }
-      .fan-slice:hover { opacity: 0.9; }
+      .node-card .card-frame { transition: stroke 140ms ease, stroke-width 140ms ease; }
+      .node-card:hover .card-frame { stroke: ${theme.cardHoverStroke}; stroke-width: 2; }
+      .fan-slice { cursor: pointer; transition: opacity 130ms ease; }
+      .fan-slice:hover { opacity: 0.88; }
     </style>
-  </defs>
-  <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.bg}"/>
-  <rect x="18" y="18" width="${width - 36}" height="${height - 36}" rx="6" fill="none" stroke="${theme.accentGold}" stroke-opacity="0.35" stroke-width="1.2"/>
-  <rect x="24" y="24" width="${width - 48}" height="${height - 48}" rx="4" fill="none" stroke="${theme.accentGold}" stroke-opacity="0.18" stroke-width="0.8"/>
-  <text x="${width / 2}" y="72" text-anchor="middle" class="poster-title" font-size="34" font-weight="600" fill="${theme.titleColor}" letter-spacing="0.4">${esc(title)}</text>
-  <text x="${width / 2}" y="96" text-anchor="middle" class="poster-ui" font-size="12.5" fill="${theme.id === 'emerald' ? '#C7D3CC' : theme.textMuted}" letter-spacing="1.4">${esc(subtitle.toUpperCase())}</text>`;
+  </defs>${frameBg}${titleBlock}`;
+}
+
+let avatarClipSeq = 0;
+
+function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, maskLiving) {
+  const photo = !maskLiving && person?.photoDataUrl ? person.photoDataUrl : null;
+  if (photo) {
+    const cid = `avc_${++avatarClipSeq}`;
+    return `<defs><clipPath id="${cid}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
+    <image href="${photo}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${accent}" stroke-opacity="${isRoot ? '0.85' : '0.45'}" stroke-width="${isRoot ? '1.8' : '1.2'}"/>`;
+  }
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}" stroke="${accent}" stroke-opacity="${isRoot ? '0.6' : '0.32'}" stroke-width="${isRoot ? '1.5' : '1'}"/>
+  <text x="${cx}" y="${cy + (r >= 16 ? 5 : 3.8)}" text-anchor="middle" class="poster-title" font-size="${r >= 16 ? 13.5 : 10.5}" font-weight="700" fill="${accent}">${esc(initials)}</text>`;
 }
 
 /**
- * Renders a crisp, legible individual card at (x, y) with width w and height h.
+ * Renders a crisp, modern heirloom person card with portrait or initials monogram,
+ * readable serif name, lifespan, and inline vector country flag beside birthplace.
  */
-function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSelected = false) {
-  const accent = sexAccent(person, theme);
-  const borderCol = isSelected ? theme.selectedStroke : isRoot ? accent : theme.cardStroke;
-  const borderW = isSelected ? 2.6 : isRoot ? 2.0 : 1.2;
-  const compact = h < 54;
-  const ultraCompact = h < 38;
+function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSelected = false, isHighlighted = false) {
+  const { accent, tint } = personPalette(person, theme);
+  const compact = h < 60;
+  const ultraCompact = h < 40;
+  const rx = ultraCompact ? 7 : compact ? 10 : 13;
 
   if (!person) {
-    return `<g opacity="0.48">
-      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${theme.cardBg}" stroke="${theme.cardStroke}" stroke-dasharray="4 3" stroke-width="1"/>
-      <text x="${x + 12}" y="${y + h / 2 + 4}" class="poster-ui" font-size="${ultraCompact ? 9.5 : 11}" font-style="italic" fill="${theme.textMuted}">Unknown Ancestor</text>
+    return `<g opacity="0.5">
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${theme.cardBg}" fill-opacity="0.55" stroke="${theme.cardStroke}" stroke-dasharray="4 4" stroke-width="1.1"/>
+      <text x="${x + 14}" y="${y + h / 2 + 4}" class="poster-ui" font-size="${ultraCompact ? 9.5 : 11.5}" font-style="italic" fill="${theme.textMuted}">Unknown Ancestor</text>
     </g>`;
   }
 
   const masked = opts.maskLiving && person.isLiving;
   const name = displayName(person, opts.maskLiving);
   const showFlag = opts.showFlags && !masked && Boolean(person.origin.countryCode);
-  const flagW = ultraCompact ? 16 : 20;
-  const flagH = ultraCompact ? 10 : 13;
+  const initials = initialsFor(person, opts.maskLiving);
 
-  const textLeft = x + 11;
-  const rightPad = showFlag ? flagW + 14 : 10;
-  const maxNameChars = Math.max(12, Math.floor((w - 11 - rightPad) / (ultraCompact ? 6.2 : compact ? 6.8 : 7.4)));
+  const borderCol = isSelected
+    ? theme.selectedStroke
+    : isRoot
+      ? accent
+      : isHighlighted
+        ? theme.lineActive
+        : theme.cardStroke;
+  const borderW = isSelected ? 2.4 : isRoot ? 1.8 : isHighlighted ? 1.5 : 1.1;
+  const cardFill = isRoot ? theme.cardBgRoot : theme.cardBg;
 
   let content = '';
+
   if (ultraCompact) {
+    const flagW = 15, flagH = 10;
+    const textLeft = x + 11;
+    const rightReserve = showFlag ? flagW + 12 : 10;
+    const maxCh = Math.max(12, Math.floor((w - 11 - rightReserve) / 6.2));
     const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
-    const line1 = life ? `${truncate(name, maxNameChars - 8)} (${life})` : truncate(name, maxNameChars);
-    content += `<text x="${textLeft}" y="${y + h / 2 + 3.5}" class="poster-ui" font-size="10.2" font-weight="600" fill="${theme.textPrimary}">${esc(line1)}</text>`;
+    const line = life ? `${truncate(name, maxCh - 8)} · ${life}` : truncate(name, maxCh);
+    content += `<rect x="${x + 1.5}" y="${y + 5}" width="3.2" height="${h - 10}" rx="1.6" fill="${accent}"/>`;
+    content += `<text x="${textLeft}" y="${y + h / 2 + 3.6}" class="poster-ui" font-size="10.5" font-weight="600" fill="${theme.textPrimary}">${esc(line)}</text>`;
     if (showFlag) {
       content += renderSvgFlag(person.origin.countryCode, x + w - flagW - 7, y + (h - flagH) / 2, flagW, flagH);
     }
   } else if (compact) {
+    const avR = 13;
+    const avCx = x + 11 + avR;
+    const avCy = y + h / 2;
+    const textLeft = avCx + avR + 10;
+    const textW = w - (textLeft - x) - 10;
+    const maxCh = Math.max(12, Math.floor(textW / 7.0));
     const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
-    const pl = opts.showPlaces && !masked ? compactPlace(person.birth?.place || '', 28) : '';
+    const pl = opts.showPlaces && !masked ? compactPlace(person.birth?.place || '', 24) : '';
     const sub = [life, pl].filter(Boolean).join(' · ');
-    content += `<text x="${textLeft}" y="${y + 18}" class="poster-ui" font-size="11.5" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxNameChars))}</text>`;
+
+    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving);
+    content += `<text x="${textLeft}" y="${y + (sub ? 20 : h / 2 + 4)}" class="poster-title" font-size="13" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxCh))}</text>`;
     if (sub) {
-      content += `<text x="${textLeft}" y="${y + 34}" class="poster-ui" font-size="9.6" fill="${theme.textSecondary}">${esc(truncate(sub, Math.floor((w - 20) / 5.4)))}</text>`;
-    }
-    if (showFlag) {
-      content += renderSvgFlag(person.origin.countryCode, x + w - flagW - 8, y + 8, flagW, flagH);
+      let sx = textLeft;
+      if (showFlag) {
+        content += renderSvgFlag(person.origin.countryCode, sx, y + 26.5, 14, 9.5);
+        sx += 18;
+      }
+      content += `<text x="${sx}" y="${y + 34.5}" class="poster-ui" font-size="10" fill="${theme.textSecondary}">${esc(truncate(sub, Math.floor((w - (sx - x) - 8) / 5.5)))}</text>`;
     }
   } else {
-    // Rich full archival card!
-    content += `<text x="${textLeft}" y="${y + 21}" class="poster-title" font-size="14" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxNameChars))}</text>`;
-    let curY = y + 37;
+    const avR = 18;
+    const avCx = x + 14 + avR;
+    const avCy = y + h / 2;
+    const textLeft = avCx + avR + 12;
+    const maxTextW = w - (textLeft - x) - 14;
+    const maxNameCh = Math.max(12, Math.floor(maxTextW / 8.0));
+
+    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving);
+
+    // Build vertical rows smoothly centered inside the card
+    const rows = [];
+    rows.push({ type: 'name', text: truncate(name, maxNameCh) });
+
     if (opts.showDates) {
-      const bStr = masked ? 'Living' : (person.birth?.date?.display ? `b. ${person.birth.date.display}` : (person.birth?.date?.year ? `b. ${person.birth.date.year}` : ''));
-      const dStr = masked ? '' : (person.death?.date?.display ? `d. ${person.death.date.display}` : (person.death?.date?.year ? `d. ${person.death.date.year}` : ''));
-      const lineB = bStr || (!dStr ? formatLifespan(person, opts.maskLiving) : '');
-      if (lineB) {
-        content += `<text x="${textLeft}" y="${curY}" class="poster-ui" font-size="10.2" fill="${theme.textSecondary}">${esc(truncate(lineB, 34))}</text>`;
-        curY += 14;
+      const life = formatLifespan(person, opts.maskLiving);
+      if (life) rows.push({ type: 'life', text: life });
+    }
+
+    if (opts.showPlaces && !masked) {
+      const pl = compactPlace(person.birth?.place || person.death?.place || '', Math.max(18, Math.floor(maxTextW / 5.7)));
+      if (pl) rows.push({ type: 'place', text: pl, flag: showFlag });
+      else if (showFlag && person.origin.countryName) {
+        rows.push({ type: 'place', text: person.origin.countryName, flag: true });
       }
-      if (dStr && curY < y + h - 8) {
-        content += `<text x="${textLeft}" y="${curY}" class="poster-ui" font-size="10.2" fill="${theme.textSecondary}">${esc(truncate(dStr, 34))}</text>`;
-        curY += 14;
+    } else if (showFlag && person.origin.countryName) {
+      rows.push({ type: 'place', text: person.origin.countryName, flag: true });
+    }
+
+    const totalBlockH = rows.length === 1 ? 18 : rows.length === 2 ? 36 : 52;
+    let curY = y + (h - totalBlockH) / 2 + 13;
+
+    for (const r of rows) {
+      if (r.type === 'name') {
+        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-title" font-size="15.2" font-weight="700" fill="${theme.textPrimary}">${esc(r.text)}</text>`;
+        curY += 18;
+      } else if (r.type === 'life') {
+        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-ui" font-size="11.2" font-weight="500" fill="${theme.textSecondary}">${esc(r.text)}</text>`;
+        curY += 16;
+      } else if (r.type === 'place') {
+        let px = textLeft;
+        if (r.flag) {
+          content += renderSvgFlag(person.origin.countryCode, px, curY - 9, 15, 10);
+          px += 19;
+        }
+        content += `<text x="${px}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.5" fill="${theme.textMuted}">${esc(truncate(r.text, Math.max(14, Math.floor((w - (px - x) - 10) / 5.6))))}</text>`;
       }
     }
-    if (opts.showPlaces && !masked && curY < y + h - 4) {
-      const pl = compactPlace(person.birth?.place || person.death?.place || '', 32);
-      if (pl) {
-        content += `<text x="${textLeft}" y="${curY}" class="poster-ui" font-size="9.6" fill="${theme.textMuted}">${esc(pl)}</text>`;
-      }
-    }
-    if (showFlag) {
-      content += renderSvgFlag(person.origin.countryCode, x + w - flagW - 9, y + 9, flagW, flagH);
-    }
-    if (opts.showSources && !masked && h >= 62) {
+
+    // Source badge (optional)
+    if (opts.showSources && !masked && h >= 68) {
       const hasSrc = person.citationCount > 0;
       const badgeTxt = hasSrc ? `${person.citationCount} src` : 'no src';
-      const bx = x + w - 46;
-      const by = y + h - 18;
-      content += `<rect x="${bx}" y="${by}" width="38" height="13" rx="6.5" fill="${hasSrc ? 'rgba(22,155,98,0.12)' : 'rgba(217,119,6,0.14)'}"/>
-      <text x="${bx + 19}" y="${by + 9.5}" text-anchor="middle" class="poster-mono" font-size="7.8" font-weight="600" fill="${hasSrc ? '#157A4F' : '#B45309'}">${badgeTxt}</text>`;
+      const bx = x + w - 48;
+      const by = y + 8;
+      content += `<rect x="${bx}" y="${by}" width="40" height="15" rx="7.5" fill="${hasSrc ? 'rgba(25,107,74,0.14)' : 'rgba(180,100,16,0.16)'}"/>
+      <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${hasSrc ? '#196B4A' : '#A45E10'}">${badgeTxt}</text>`;
+    }
+
+    // Subtle FOCUS indicator dot on root card
+    if (isRoot && !opts.showSources) {
+      content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="${theme.accentGold}"/>`;
     }
   }
 
-  return `<g class="node-card" data-person-id="${esc(person.id)}" filter="url(#cardShadow)">
-    <rect class="card-frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${theme.cardBg}" stroke="${borderCol}" stroke-width="${borderW}"/>
-    <rect x="${x}" y="${y}" width="4.5" height="${h}" rx="2" fill="${accent}"/>
+  const selHalo = isSelected
+    ? `<rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="${rx + 2.5}" fill="none" stroke="${theme.selectedStroke}" stroke-opacity="0.32" stroke-width="4"/>`
+    : '';
+
+  return `<g class="node-card" data-person-id="${esc(person.id)}" filter="url(#${isSelected ? 'selectedShadow' : 'cardShadow'})">
+    ${selHalo}
+    <rect class="card-frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${cardFill}" stroke="${borderCol}" stroke-width="${borderW}"/>
     ${content}
   </g>`;
 }
 
 /**
- * VIEW 1: Classic Left-to-Right Pedigree Chart with generation headers & country flags.
+ * VIEW 1: Pedigree Chart (Left-to-Right ancestors with smooth curves & lineage highlight).
  */
 function renderPedigree(tree, rootId, opts, theme) {
-  const maxGen = Math.max(2, Math.min(6, opts.generations || 4)); // 0..maxGen (e.g. 4 = 5 columns, 16 leaves)
+  const maxGen = Math.max(2, Math.min(6, opts.generations ?? 3)); // 0..maxGen (3 = 4 gen, 4 = 5 gen, etc.)
   const cols = maxGen + 1;
 
-  // Dynamic card dimensions based on depth so even 6 generations (64 leaf slots) stay crisp & readable
-  const cardW = maxGen >= 5 ? 204 : 230;
-  const colGap = maxGen >= 5 ? 42 : 52;
-  const leafCardH = maxGen <= 3 ? 82 : maxGen === 4 ? 64 : maxGen === 5 ? 42 : 28;
-  const leafGap = maxGen <= 3 ? 16 : maxGen === 4 ? 12 : maxGen === 5 ? 8 : 5;
+  const cardW = maxGen >= 5 ? 216 : 254;
+  const colGap = maxGen >= 5 ? 52 : 68;
+  const leafCardH = maxGen <= 3 ? 84 : maxGen === 4 ? 68 : maxGen === 5 ? 46 : 30;
+  const leafGap = maxGen <= 3 ? 20 : maxGen === 4 ? 14 : maxGen === 5 ? 9 : 6;
 
   const leafSlots = Math.pow(2, maxGen);
-  const topOffset = opts.showHeaders ? 156 : 124;
-  const bottomPad = 60;
-  const sidePad = 56;
+  const topOffset = opts.showHeaders ? 156 : 122;
+  const bottomPad = 68;
+  const sidePad = 64;
 
   const contentH = leafSlots * leafCardH + (leafSlots - 1) * leafGap;
   const width = sidePad * 2 + cols * cardW + (cols - 1) * colGap;
@@ -261,9 +533,9 @@ function renderPedigree(tree, rootId, opts, theme) {
 
   const rootPerson = tree.individuals.get(rootId);
   const title = opts.customTitle?.trim() || `Ancestors of ${displayName(rootPerson, opts.maskLiving)}`;
-  const subtitle = `${maxGen + 1}-Generation Pedigree Chart · ${tree.meta.treeName}`;
+  const subtitle = `${maxGen + 1}-Generation Pedigree · ${tree.meta.treeName}`;
 
-  // Build binary Ahnentafel tree slots: index 1 = root, 2*k = father, 2*k+1 = mother
+  // Build binary Ahnentafel map (1 = root, 2k = father, 2k+1 = mother)
   const nodes = new Map();
   nodes.set(1, rootPerson || null);
   for (let g = 0; g < maxGen; g++) {
@@ -282,13 +554,34 @@ function renderPedigree(tree, rootId, opts, theme) {
     }
   }
 
-  // Compute exact (x, y, h) for every slot (parents vertically centered over their children in reverse? No, each person vertically centered between their Father & Mother!)
+  // Highlight path from selected node back to root AND its direct parents!
+  const highlightedSlots = new Set();
+  if (opts.selectedId) {
+    for (const [slot, p] of nodes.entries()) {
+      if (p && p.id === opts.selectedId) {
+        let cur = slot;
+        while (cur >= 1) {
+          highlightedSlots.add(cur);
+          cur = Math.floor(cur / 2);
+        }
+        // Also highlight selected person's direct ancestors in view
+        const queue = [slot];
+        while (queue.length) {
+          const s = queue.shift();
+          if (nodes.get(s * 2)) { highlightedSlots.add(s * 2); queue.push(s * 2); }
+          if (nodes.get(s * 2 + 1)) { highlightedSlots.add(s * 2 + 1); queue.push(s * 2 + 1); }
+        }
+      }
+    }
+  }
+
   const pos = new Map();
+  const nodePositions = {};
   for (let g = maxGen; g >= 0; g--) {
     const start = Math.pow(2, g);
     const count = Math.pow(2, g);
     const x = sidePad + g * (cardW + colGap);
-    const h = g === maxGen ? leafCardH : Math.min(84, Math.max(leafCardH, leafCardH * 1.25));
+    const h = g === maxGen ? leafCardH : Math.min(86, Math.max(leafCardH, leafCardH * 1.2));
 
     for (let i = 0; i < count; i++) {
       const idx = start + i;
@@ -300,26 +593,31 @@ function renderPedigree(tree, rootId, opts, theme) {
         const mPos = pos.get(idx * 2 + 1);
         cy = (fPos.cy + mPos.cy) / 2;
       }
-      pos.set(idx, { x, y: cy - h / 2, cy, w: cardW, h });
+      const rect = { x, y: cy - h / 2, cy, w: cardW, h };
+      pos.set(idx, rect);
+      const person = nodes.get(idx);
+      if (person && !nodePositions[person.id]) {
+        nodePositions[person.id] = { x: x + cardW / 2, y: cy, w: cardW, h };
+      }
     }
   }
 
   let body = '';
-
-  // Generation Column Headers (just like pedigree-chart-1.gif!)
   if (opts.showHeaders) {
     for (let g = 0; g <= maxGen; g++) {
       const x = sidePad + g * (cardW + colGap);
       const label = generationLabel(g);
       body += `<g>
-        <rect x="${x}" y="114" width="${cardW}" height="24" rx="4" fill="${theme.headerBg}" stroke="${theme.cardStroke}" stroke-opacity="0.5" stroke-width="0.9"/>
-        <text x="${x + cardW / 2}" y="130" text-anchor="middle" class="poster-ui" font-size="10.5" font-weight="600" fill="${theme.headerText}">${esc(label)}</text>
+        <rect x="${x}" y="112" width="${cardW}" height="26" rx="13" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="1"/>
+        <text x="${x + cardW / 2}" y="129" text-anchor="middle" class="poster-ui" font-size="10.5" font-weight="600" letter-spacing="0.4" fill="${theme.headerText}">${esc(label)}</text>
       </g>`;
     }
   }
 
-  // Orthogonal bracket connectors (only draw when either person or parent exists)
-  let linesSvg = '<g fill="none" stroke="' + theme.lineColor + '" stroke-width="1.35">';
+  // Smooth curves or classic orthogonal connectors (active paths rendered on top!)
+  const style = opts.lineStyle || 'curved';
+  let baseLines = '';
+  let activeLines = '';
   for (let g = 0; g < maxGen; g++) {
     const start = Math.pow(2, g);
     const end = Math.pow(2, g + 1);
@@ -332,78 +630,93 @@ function renderPedigree(tree, rootId, opts, theme) {
       const fp = pos.get(idx * 2);
       const mp = pos.get(idx * 2 + 1);
       const x1 = cp.x + cp.w;
-      const midX = x1 + colGap * 0.5;
       const x2 = fp.x;
 
-      if (fP || mP || opts.showEmptySlots) {
-        linesSvg += `<path d="M ${x1} ${cp.cy} H ${midX}"/>`;
-        if (fP || opts.showEmptySlots) {
-          linesSvg += `<path d="M ${midX} ${cp.cy} V ${fp.cy} H ${x2}"/>`;
-        }
-        if (mP || opts.showEmptySlots) {
-          linesSvg += `<path d="M ${midX} ${cp.cy} V ${mp.cy} H ${x2}"/>`;
-        }
+      if (fP) {
+        const isAct = highlightedSlots.has(idx) && highlightedSlots.has(idx * 2);
+        const path = `<path d="${connectorPath(x1, cp.cy, x2, fp.cy, style)}"/>`;
+        if (isAct) activeLines += path;
+        else baseLines += path;
+      }
+      if (mP) {
+        const isAct = highlightedSlots.has(idx) && highlightedSlots.has(idx * 2 + 1);
+        const path = `<path d="${connectorPath(x1, cp.cy, x2, mp.cy, style)}"/>`;
+        if (isAct) activeLines += path;
+        else baseLines += path;
       }
     }
   }
-  linesSvg += '</g>';
 
-  // Cards
+  const hasHighlight = highlightedSlots.size > 0;
+  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}</g>`
+    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+
   let cardsSvg = '<g>';
   for (let g = 0; g <= maxGen; g++) {
     const start = Math.pow(2, g);
     const end = Math.pow(2, g + 1);
     for (let idx = start; idx < end; idx++) {
       const person = nodes.get(idx);
-      if (!person && g > 1 && !opts.showEmptySlots) continue;
-      // Show missing immediate parents lightly so users see research gaps clearly
+      if (!person && g > 1) continue;
       if (!person && g > 0 && !nodes.get(Math.floor(idx / 2))) continue;
       const p = pos.get(idx);
-      cardsSvg += renderPersonCard(person, p.x, p.y, p.w, p.h, opts, theme, idx === 1, person?.id === opts.selectedId);
+      cardsSvg += renderPersonCard(
+        person, p.x, p.y, p.w, p.h, opts, theme,
+        idx === 1,
+        person?.id === opts.selectedId,
+        highlightedSlots.has(idx)
+      );
     }
   }
   cardsSvg += '</g>';
 
+  const rootRect = pos.get(1);
+  // Frame slightly to the right of root so Root + Parents + Grandparents fill the screen gracefully!
+  const focusPoint = {
+    x: Math.min(width / 2, rootRect.x + cardW * 1.45),
+    y: rootRect.cy,
+  };
+
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle)}${body}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${body}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    focusPoint,
+    nodePositions,
   };
 }
 
 /**
- * VIEW 2: Radial Fan Chart (180° / 270° / 360°) — fits 3 to 8 generations elegantly on one poster!
+ * VIEW 2: Radial Fan Chart (180° / 240° / 360°) — fits 4 to 9 generations cleanly!
  */
 function renderFanChart(tree, rootId, opts, theme) {
-  const maxGen = Math.max(3, Math.min(8, opts.generations || 5));
-  const arcDeg = opts.fanAngle || 240; // 180, 240, or 360
+  const maxGen = Math.max(3, Math.min(8, opts.generations ?? 4));
+  const arcDeg = opts.fanAngle || 240;
 
-  // Dynamic radii so outer rings have generous room for names
-  const innerR = 72;
+  const innerR = 76;
   const ringWidths = [];
   for (let g = 1; g <= maxGen; g++) {
-    if (g <= 2) ringWidths.push(86);
-    else if (g <= 4) ringWidths.push(82);
-    else if (g === 5) ringWidths.push(96);
-    else if (g === 6) ringWidths.push(110);
-    else ringWidths.push(118);
+    if (g <= 2) ringWidths.push(88);
+    else if (g <= 4) ringWidths.push(84);
+    else if (g === 5) ringWidths.push(98);
+    else if (g === 6) ringWidths.push(112);
+    else ringWidths.push(120);
   }
   const outerR = innerR + ringWidths.reduce((a, b) => a + b, 0);
 
-  const margin = 84;
+  const margin = 80;
   const width = outerR * 2 + margin * 2;
   const titleSpace = 115;
   const cx = width / 2;
   const cy = titleSpace + outerR + 14;
   const lowerRad = Math.max(0, ((arcDeg - 180) / 2) * Math.PI / 180);
-  const bottomReach = arcDeg <= 185 ? innerR + 24 : Math.max(innerR + 24, Math.sin(lowerRad) * outerR);
+  const bottomReach = arcDeg <= 185 ? innerR + 28 : Math.max(innerR + 28, Math.sin(lowerRad) * outerR);
   const height = Math.round(cy + bottomReach + 72);
 
   const rootPerson = tree.individuals.get(rootId);
   const title = opts.customTitle?.trim() || `Ancestors of ${displayName(rootPerson, opts.maskLiving)}`;
-  const subtitle = `${maxGen + 1}-Generation Radial Fan Chart · ${arcDeg}° Layout`;
+  const subtitle = `${maxGen + 1}-Generation Radial Fan · ${arcDeg}° Layout`;
 
-  // Collect Ahnentafel map
   const nodes = new Map();
   nodes.set(1, rootPerson || null);
   for (let g = 0; g < maxGen; g++) {
@@ -419,7 +732,6 @@ function renderFanChart(tree, rootId, opts, theme) {
     }
   }
 
-  // Angles: centered straight up (-90° in standard SVG coords)
   const startDeg = -90 - arcDeg / 2;
 
   function polar(r, deg) {
@@ -435,6 +747,9 @@ function renderFanChart(tree, rootId, opts, theme) {
     const large = (a1 - a0) > 180 ? 1 : 0;
     return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} L ${p2.x.toFixed(2)} ${p2.y.toFixed(2)} A ${r1} ${r1} 0 ${large} 1 ${p3.x.toFixed(2)} ${p3.y.toFixed(2)} L ${p4.x.toFixed(2)} ${p4.y.toFixed(2)} A ${r0} ${r0} 0 ${large} 0 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} Z`;
   }
+
+  const nodePositions = {};
+  if (rootPerson) nodePositions[rootPerson.id] = { x: cx, y: cy, w: innerR * 2, h: innerR * 2 };
 
   let wedgesSvg = '<g>';
   let rCur = innerR;
@@ -454,12 +769,12 @@ function renderFanChart(tree, rootId, opts, theme) {
       const a1 = a0 + step;
       const midA = (a0 + a1) / 2;
 
-      // Color by top-level grandparent quadrant (4 family lineages!)
       const quad = Math.min(3, Math.floor((i / count) * 4));
-      const baseFill = person ? theme.fanColors[quad] : (theme.id === 'emerald' ? '#193029' : '#F4F2EC');
-      const strokeCol = person?.id === opts.selectedId ? theme.selectedStroke : theme.cardStroke;
-      const strokeW = person?.id === opts.selectedId ? 2.6 : 0.9;
-      const fillOpacity = person ? 1 : 0.45;
+      const baseFill = person ? theme.fanColors[quad] : theme.fanEmpty;
+      const isSel = person?.id === opts.selectedId;
+      const strokeCol = isSel ? theme.selectedStroke : theme.cardStroke;
+      const strokeW = isSel ? 2.8 : 1;
+      const fillOpacity = person ? 1 : 0.42;
 
       const d = wedgePath(r0, r1, a0, a1);
       const clickAttr = person ? `class="fan-slice" data-person-id="${esc(person.id)}"` : '';
@@ -473,30 +788,27 @@ function renderFanChart(tree, rootId, opts, theme) {
 
         const rMid = (r0 + r1) / 2;
         const arcLen = (step * Math.PI / 180) * rMid;
-        const radialMode = g >= 5 || arcLen < 68;
+        const radialMode = g >= 5 || arcLen < 70;
+        const pos = polar(rMid, midA);
+        if (!nodePositions[person.id]) nodePositions[person.id] = { x: pos.x, y: pos.y, w: 90, h: 40 };
 
         if (!radialMode) {
-          // Tangential text (parallel to arc — right-side up!)
-          const pos = polar(rMid, midA);
           let rot = midA + 90;
-          // Flip bottom-half labels so they are never upside down
           const normRot = ((rot % 360) + 360) % 360;
           if (normRot > 90 && normRot < 270) rot += 180;
 
-          const fSize = g === 1 ? 13.5 : g === 2 ? 12 : g === 3 ? 10.5 : 9.4;
+          const fSize = g === 1 ? 14 : g === 2 ? 12.2 : g === 3 ? 10.8 : 9.6;
           const maxCh = Math.max(10, Math.floor(arcLen / (fSize * 0.62)));
           wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
             <text x="0" y="${life ? -3 : 4}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
-            ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${Math.max(8, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
+            ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${Math.max(8.2, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
           </g>`;
         } else {
-          // Radial text (along spoke — fits 6-8 generations cleanly!)
-          const pos = polar(rMid, midA);
           let rot = midA;
           const norm = ((rot % 360) + 360) % 360;
           if (norm > 90 && norm < 270) rot += 180;
 
-          const fSize = g <= 5 ? 9.5 : g === 6 ? 8.0 : g === 7 ? 6.6 : 5.4;
+          const fSize = g <= 5 ? 9.6 : g === 6 ? 8.1 : g === 7 ? 6.7 : 5.5;
           const maxCh = Math.max(10, Math.floor((r1 - r0 - 10) / (fSize * 0.56)));
           const label = g <= 6 && life ? `${truncate(name, maxCh - 7)} (${life.replace(/\s+/g, '')})` : truncate(name, maxCh);
           wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
@@ -516,24 +828,27 @@ function renderFanChart(tree, rootId, opts, theme) {
   const line1 = nameWords.length > 2 ? nameWords.slice(0, 2).join(' ') : (nameWords[0] || rootName);
   const line2 = nameWords.length > 2 ? nameWords.slice(2).join(' ') : (nameWords[1] || '');
 
-  wedgesSvg += `<g class="fan-slice" data-person-id="${esc(rootPerson?.id || '')}">
+  wedgesSvg += `<g class="fan-slice" data-person-id="${esc(rootPerson?.id || '')}" filter="url(#cardShadow)">
     <circle cx="${cx}" cy="${cy}" r="${innerR - 3}" fill="${theme.fanRootBg}" stroke="${theme.accentGold}" stroke-width="2.5"/>
-    <text x="${cx}" y="${cy - (line2 ? 8 : 0)}" text-anchor="middle" class="poster-title" font-size="14" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line1, 16))}</text>
-    ${line2 ? `<text x="${cx}" y="${cy + 9}" text-anchor="middle" class="poster-title" font-size="14" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line2, 16))}</text>` : ''}
-    ${rootLife ? `<text x="${cx}" y="${cy + 26}" text-anchor="middle" class="poster-ui" font-size="9.5" fill="${theme.fanRootText}" fill-opacity="0.82">${esc(rootLife)}</text>` : ''}
+    <text x="${cx}" y="${cy - (line2 ? 7 : 0)}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line1, 16))}</text>
+    ${line2 ? `<text x="${cx}" y="${cy + 10}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line2, 16))}</text>` : ''}
+    ${rootLife ? `<text x="${cx}" y="${cy + 27}" text-anchor="middle" class="poster-ui" font-size="9.8" fill="${theme.fanRootText}" fill-opacity="0.82">${esc(rootLife)}</text>` : ''}
   </g>`;
 
   wedgesSvg += '</g>';
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle)}${wedgesSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${wedgesSvg}</svg>`,
     width,
     height,
+    focusPoint: { x: cx, y: height / 2 },
+    nodePositions,
+    preferFit: true,
   };
 }
 
 /**
- * Helper to recursively build a neat laid-out descendant tree (left-to-right or right-to-left).
+ * Helper to recursively build a laid-out descendant tree.
  */
 function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new Set()) {
   if (!personId || seen.has(personId) || depth > maxDepth) return null;
@@ -560,18 +875,20 @@ function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new S
  * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses & children)
  */
 function renderDescendants(tree, rootId, opts, theme) {
-  const maxDepth = Math.max(1, Math.min(6, opts.generations || 4));
+  const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
   const rootNode = buildDescendantLayout(tree, rootId, maxDepth);
   const rootPerson = tree.individuals.get(rootId);
 
-  const cardW = 224;
-  const cardH = 68;
+  const cardW = 248;
+  const cardH = 76;
+  const spouseH = 52;
   const spouseGap = 8;
-  const colGap = 54;
-  const rowGap = 16;
+  const colGap = 64;
+  const rowGap = 20;
+  const style = opts.lineStyle || 'curved';
 
   function unitHeight(node) {
-    const selfH = cardH + (node.spouses.length > 0 ? node.spouses.length * (44 + spouseGap) : 0);
+    const selfH = cardH + (node.spouses.length > 0 ? node.spouses.length * (spouseH + spouseGap) : 0);
     if (node.children.length === 0) {
       node.subH = selfH;
       return selfH;
@@ -591,48 +908,41 @@ function renderDescendants(tree, rootId, opts, theme) {
   const totalH = rootNode ? unitHeight(rootNode) : 200;
   findMaxDepth(rootNode);
 
-  const sidePad = 60;
-  const topOffset = 132;
+  const sidePad = 64;
+  const topOffset = 128;
   const width = Math.max(820, sidePad * 2 + (maxD + 1) * cardW + maxD * colGap);
-  const height = Math.max(520, topOffset + totalH + 70);
+  const height = Math.max(500, topOffset + totalH + 72);
 
-  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.4">`;
+  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
+  const nodePositions = {};
+  let rootCy = topOffset + totalH / 2;
 
   function drawNode(node, topY) {
     const x = sidePad + node.depth * (cardW + colGap);
-    const selfH = cardH + node.spouses.length * (44 + spouseGap);
+    const selfH = cardH + node.spouses.length * (spouseH + spouseGap);
     const y = topY + (node.subH - selfH) / 2;
     const cy = y + cardH / 2;
+    if (node.depth === 0) rootCy = cy;
 
     cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, node.depth === 0, node.person.id === opts.selectedId);
+    if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
 
-    // Draw spouse pill cards cleanly underneath primary card
     let sy = y + cardH + spouseGap;
     for (const sp of node.spouses) {
-      linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + 22} H ${x + 26}" stroke-dasharray="3 2"/>`;
-      cardsSvg += renderPersonCard(sp, x + 22, sy, cardW - 22, 44, opts, theme, false, sp.id === opts.selectedId);
-      sy += 44 + spouseGap;
+      linesSvg += `<path d="M ${x + 20} ${y + cardH} V ${sy + spouseH / 2} H ${x + 26}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, x + 22, sy, cardW - 22, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 22 + (cardW - 22) / 2, y: sy + spouseH / 2, w: cardW - 22, h: spouseH };
+      sy += spouseH + spouseGap;
     }
 
     if (node.children.length > 0) {
       const chTotal = node.children.reduce((acc, c) => acc + c.subH, 0) + (node.children.length - 1) * rowGap;
       let curTop = topY + (node.subH - chTotal) / 2;
-      const midX = x + cardW + colGap * 0.5;
-      const childYs = [];
-
       for (const ch of node.children) {
         const childCy = drawNode(ch, curTop);
-        childYs.push(childCy);
+        linesSvg += `<path d="${connectorPath(x + cardW, cy, x + cardW + colGap, childCy, style)}"/>`;
         curTop += ch.subH + rowGap;
-      }
-
-      linesSvg += `<path d="M ${x + cardW} ${cy} H ${midX}"/>`;
-      const minY = Math.min(cy, ...childYs);
-      const maxY = Math.max(cy, ...childYs);
-      linesSvg += `<path d="M ${midX} ${minY} V ${maxY}"/>`;
-      for (const chy of childYs) {
-        linesSvg += `<path d="M ${midX} ${chy} H ${x + cardW + colGap}"/>`;
       }
     }
     return cy;
@@ -646,25 +956,28 @@ function renderDescendants(tree, rootId, opts, theme) {
   const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle)}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    focusPoint: { x: Math.min(width / 2, sidePad + cardW * 1.3), y: rootCy },
+    nodePositions,
   };
 }
 
 /**
- * VIEW 4: Hourglass View — Ancestors flowing LEFT + Focus Person & Spouse(s) in CENTER + Descendants flowing RIGHT!
+ * VIEW 4: Hourglass View — Ancestors LEFT + Focus Person & Spouse(s) CENTER + Descendants RIGHT!
  */
 function renderHourglass(tree, rootId, opts, theme) {
-  const halfGen = Math.max(2, Math.min(4, opts.generations || 3));
+  const halfGen = Math.max(2, Math.min(4, opts.generations ?? 2));
   const rootPerson = tree.individuals.get(rootId);
 
-  const cardW = 216;
-  const cardH = 66;
-  const colGap = 44;
-  const rowGap = 14;
+  const cardW = 240;
+  const cardH = 74;
+  const spouseH = 50;
+  const colGap = 56;
+  const rowGap = 16;
+  const style = opts.lineStyle || 'curved';
 
-  // Build ancestor binary tree (flowing LEFT from center!)
   function buildAnc(person, depth) {
     if (!person || depth > halfGen) return null;
     const { father, mother } = getParentPair(person, tree.families, tree.individuals);
@@ -694,7 +1007,7 @@ function renderHourglass(tree, rootId, opts, theme) {
 
   function descHeight(node) {
     if (!node) return 0;
-    const selfH = cardH + node.spouses.length * 52;
+    const selfH = cardH + node.spouses.length * (spouseH + 8);
     if (node.children.length === 0) { node.subH = selfH; return selfH; }
     const s = node.children.reduce((a, c) => a + descHeight(c), 0) + (node.children.length - 1) * rowGap;
     node.subH = Math.max(selfH, s);
@@ -711,11 +1024,11 @@ function renderHourglass(tree, rootId, opts, theme) {
   const leftCols = ancRoot ? ancMaxDepth(ancRoot) : 0;
   const rightCols = descRoot ? descMaxDepth(descRoot) : 0;
 
-  const sidePad = 60;
+  const sidePad = 64;
   const topOffset = 148;
   const totalCols = leftCols + 1 + rightCols;
   const width = Math.max(920, sidePad * 2 + totalCols * cardW + Math.max(0, totalCols - 1) * colGap);
-  const bodyH = Math.max(leftH, rightH, 260);
+  const bodyH = Math.max(leftH, rightH, 280);
   const height = topOffset + bodyH + 76;
 
   const centerColX = sidePad + leftCols * (cardW + colGap);
@@ -723,51 +1036,46 @@ function renderHourglass(tree, rootId, opts, theme) {
 
   let headerBadges = '';
   if (leftCols > 0) {
-    headerBadges += `<text x="${sidePad + (leftCols * (cardW + colGap)) / 2 - colGap / 2}" y="126" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.headerText}" letter-spacing="1">← ANCESTORS</text>`;
+    headerBadges += `<text x="${sidePad + (leftCols * (cardW + colGap)) / 2 - colGap / 2}" y="124" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">← ANCESTORS</text>`;
   }
-  headerBadges += `<text x="${centerColX + cardW / 2}" y="126" text-anchor="middle" class="poster-ui" font-size="11" font-weight="700" fill="${theme.accentGold}" letter-spacing="1">FOCUS</text>`;
+  headerBadges += `<text x="${centerColX + cardW / 2}" y="124" text-anchor="middle" class="poster-ui" font-size="11" font-weight="700" fill="${theme.accentGold}" letter-spacing="1.2">FOCUS</text>`;
   if (rightCols > 0) {
-    headerBadges += `<text x="${centerColX + cardW + colGap + (rightCols * (cardW + colGap)) / 2 - colGap / 2}" y="126" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.headerText}" letter-spacing="1">DESCENDANTS →</text>`;
+    headerBadges += `<text x="${centerColX + cardW + colGap + (rightCols * (cardW + colGap)) / 2 - colGap / 2}" y="124" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">DESCENDANTS →</text>`;
   }
 
-  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.4">`;
+  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
+  const nodePositions = {};
 
-  // Draw center focus person + spouses
   const rootY = centerY - cardH / 2;
   cardsSvg += renderPersonCard(rootPerson, centerColX, rootY, cardW, cardH, opts, theme, true, rootPerson?.id === opts.selectedId);
+  if (rootPerson) nodePositions[rootPerson.id] = { x: centerColX + cardW / 2, y: centerY, w: cardW, h: cardH };
 
   if (descRoot?.spouses?.length) {
     let sy = rootY + cardH + 10;
     for (const sp of descRoot.spouses) {
-      linesSvg += `<path d="M ${centerColX + 18} ${rootY + cardH} V ${sy + 22} H ${centerColX + 24}" stroke-dasharray="3 2"/>`;
-      cardsSvg += renderPersonCard(sp, centerColX + 20, sy, cardW - 20, 44, opts, theme, false, sp.id === opts.selectedId);
-      sy += 52;
+      linesSvg += `<path d="M ${centerColX + 18} ${rootY + cardH} V ${sy + spouseH / 2} H ${centerColX + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, centerColX + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: centerColX + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
+      sy += spouseH + 10;
     }
   }
 
-  // Draw Ancestors flowing LEFT
   function drawAncBranch(node, topY) {
     const x = centerColX - node.depth * (cardW + colGap);
     const cy = topY + node.subH / 2;
     if (node.depth > 0) {
       cardsSvg += renderPersonCard(node.person, x, cy - cardH / 2, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
     }
     if (node.parents.length > 0) {
       const pTotal = node.parents.reduce((a, p) => a + p.subH, 0) + (node.parents.length - 1) * rowGap;
       let curT = cy - pTotal / 2;
-      const midX = x - colGap * 0.5;
-      const pYs = [];
+      const startY = node.depth === 0 ? centerY : cy;
       for (const par of node.parents) {
         const pCy = drawAncBranch(par, curT);
-        pYs.push(pCy);
+        linesSvg += `<path d="${connectorPath(x, startY, x - colGap, pCy, style)}"/>`;
         curT += par.subH + rowGap;
-      }
-      const startY = node.depth === 0 ? centerY : cy;
-      linesSvg += `<path d="M ${x} ${startY} H ${midX}"/>`;
-      linesSvg += `<path d="M ${midX} ${Math.min(startY, ...pYs)} V ${Math.max(startY, ...pYs)}"/>`;
-      for (const py of pYs) {
-        linesSvg += `<path d="M ${midX} ${py} H ${x - colGap}"/>`;
       }
     }
     return cy;
@@ -775,38 +1083,32 @@ function renderHourglass(tree, rootId, opts, theme) {
 
   if (ancRoot) drawAncBranch(ancRoot, centerY - ancRoot.subH / 2);
 
-  // Draw Descendants flowing RIGHT
   function drawDescBranch(node, topY) {
     const x = centerColX + node.depth * (cardW + colGap);
-    const selfH = cardH + node.spouses.length * 52;
+    const selfH = cardH + node.spouses.length * (spouseH + 8);
     const y = topY + (node.subH - selfH) / 2;
     const cy = y + cardH / 2;
 
     if (node.depth > 0) {
       cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
       let sy = y + cardH + 8;
       for (const sp of node.spouses) {
-        linesSvg += `<path d="M ${x + 16} ${y + cardH} V ${sy + 20} H ${x + 22}" stroke-dasharray="3 2"/>`;
-        cardsSvg += renderPersonCard(sp, x + 18, sy, cardW - 18, 42, opts, theme, false, sp.id === opts.selectedId);
-        sy += 50;
+        linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+        if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
+        sy += spouseH + 8;
       }
     }
 
     if (node.children.length > 0) {
       const cTotal = node.children.reduce((a, c) => a + c.subH, 0) + (node.children.length - 1) * rowGap;
       let curT = (node.depth === 0 ? centerY : cy) - cTotal / 2;
-      const midX = x + cardW + colGap * 0.5;
-      const cYs = [];
+      const startY = node.depth === 0 ? centerY : cy;
       for (const ch of node.children) {
         const cCy = drawDescBranch(ch, curT);
-        cYs.push(cCy);
+        linesSvg += `<path d="${connectorPath(x + cardW, startY, x + cardW + colGap, cCy, style)}"/>`;
         curT += ch.subH + rowGap;
-      }
-      const startY = node.depth === 0 ? centerY : cy;
-      linesSvg += `<path d="M ${x + cardW} ${startY} H ${midX}"/>`;
-      linesSvg += `<path d="M ${midX} ${Math.min(startY, ...cYs)} V ${Math.max(startY, ...cYs)}"/>`;
-      for (const cCy of cYs) {
-        linesSvg += `<path d="M ${midX} ${cCy} H ${x + cardW + colGap}"/>`;
       }
     }
     return cy;
@@ -821,14 +1123,19 @@ function renderHourglass(tree, rootId, opts, theme) {
   const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle)}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    focusPoint: { x: centerColX + cardW / 2, y: centerY },
+    nodePositions,
   };
 }
 
 export function renderChart(tree, rootId, options) {
-  const theme = THEMES[options.theme] || THEMES.parchment;
+  avatarClipSeq = 0;
+  const theme = options.customTheme
+    ? buildCustomTheme(options.customTheme)
+    : (THEMES[options.theme] || THEMES.parchment);
   switch (options.view) {
     case 'fan':
       return renderFanChart(tree, rootId, options, theme);
