@@ -124,6 +124,22 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
 }
 
 export function createGitHubClient({ token, apiBase = 'https://api.github.com', fetcher = fetch } = {}) {
+  const rawCache = new Map();
+  let rawCacheBytes = 0;
+  const RAW_CACHE_TTL_MS = 60_000;
+  const RAW_CACHE_MAX_ENTRIES = 150;
+  const RAW_CACHE_MAX_BYTES = 28 * 1024 * 1024;
+
+  const invalidateCacheForRepo = (repo) => {
+    const prefix = `${repo}::`;
+    for (const [k, v] of rawCache.entries()) {
+      if (k.startsWith(prefix)) {
+        rawCacheBytes -= v.buffer.length;
+        rawCache.delete(k);
+      }
+    }
+  };
+
   const headers = (extra = {}) => ({
     Accept: 'application/vnd.github+json',
     'User-Agent': 'family-tree-studio-bridge/3.0',
@@ -148,6 +164,14 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
   return {
     hasToken: Boolean(token),
     async getRawFile(repo, filePath, ref = 'main') {
+      const cacheKey = `${repo}::${ref}::${filePath}`;
+      const hit = rawCache.get(cacheKey);
+      if (hit && Date.now() < hit.expiresAt) {
+        rawCache.delete(cacheKey);
+        rawCache.set(cacheKey, hit);
+        return { buffer: hit.buffer, contentType: hit.contentType };
+      }
+
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const res = await fetcher(`${apiBase}/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, {
         headers: headers({ Accept: 'application/vnd.github.raw+json' }),
@@ -157,10 +181,25 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
         err.status = res.status;
         throw err;
       }
-      return {
+      const result = {
         buffer: Buffer.from(await res.arrayBuffer()),
         contentType: res.headers.get('content-type') || 'application/octet-stream',
       };
+      if (result.buffer.length <= 14 * 1024 * 1024) {
+        if (hit) {
+          rawCacheBytes -= hit.buffer.length;
+          rawCache.delete(cacheKey);
+        }
+        while (rawCache.size >= RAW_CACHE_MAX_ENTRIES || rawCacheBytes + result.buffer.length > RAW_CACHE_MAX_BYTES) {
+          const oldestKey = rawCache.keys().next().value;
+          if (!oldestKey) break;
+          rawCacheBytes -= rawCache.get(oldestKey).buffer.length;
+          rawCache.delete(oldestKey);
+        }
+        rawCache.set(cacheKey, { ...result, expiresAt: Date.now() + RAW_CACHE_TTL_MS });
+        rawCacheBytes += result.buffer.length;
+      }
+      return result;
     },
 
     async getFileSha(repo, filePath, ref = 'main') {
@@ -191,7 +230,7 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const sha = await this.getFileSha(repo, filePath, branchName);
       const b64 = contentBase64 || Buffer.from(contentUtf8 || '', 'utf8').toString('base64');
-      return ghJson(`/repos/${repo}/contents/${encoded}`, {
+      const out = await ghJson(`/repos/${repo}/contents/${encoded}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -201,6 +240,8 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
           ...(sha ? { sha } : {}),
         }),
       });
+      invalidateCacheForRepo(repo);
+      return out;
     },
 
     async openPullRequest(repo, { title, body, head, base = 'main' }) {
@@ -225,11 +266,13 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
     },
 
     async mergePullRequest(repo, prNumber, commitTitle = '') {
-      return ghJson(`/repos/${repo}/pulls/${prNumber}/merge`, {
+      const out = await ghJson(`/repos/${repo}/pulls/${prNumber}/merge`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ merge_method: 'squash', ...(commitTitle ? { commit_title: commitTitle } : {}) }),
       });
+      invalidateCacheForRepo(repo);
+      return out;
     },
 
     async closePullRequest(repo, prNumber) {

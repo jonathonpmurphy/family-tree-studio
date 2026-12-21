@@ -708,7 +708,41 @@ async function handleCompanionMediaFiles(fileList) {
   }
 }
 
-function openMediaLightbox(personId, mediaIdx) {
+const privateMediaBlobCache = new Map();
+const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function isPrivateVaultFileUrl(url) {
+  return typeof url === 'string' && /\/api\/vaults\/[^/]+\/file\//.test(url);
+}
+
+async function resolvePrivateMediaUrl(url) {
+  if (!url || !isPrivateVaultFileUrl(url)) return url;
+  if (privateMediaBlobCache.has(url)) return privateMediaBlobCache.get(url);
+  const fetcher = cloudBridge?.createVaultFetcher?.();
+  if (!fetcher) return url;
+  try {
+    const res = await fetcher(url);
+    if (!res || !res.ok) return url;
+    const blobUrl = URL.createObjectURL(await res.blob());
+    privateMediaBlobCache.set(url, blobUrl);
+    return blobUrl;
+  } catch {
+    return url;
+  }
+}
+
+function hydratePrivateMediaImages(container) {
+  if (!container) return;
+  container.querySelectorAll('img[data-auth-src]').forEach(img => {
+    const rawUrl = img.getAttribute('data-auth-src');
+    if (!rawUrl) return;
+    resolvePrivateMediaUrl(rawUrl).then(resolved => {
+      if (resolved && img.isConnected) img.src = resolved;
+    });
+  });
+}
+
+async function openMediaLightbox(personId, mediaIdx) {
   if (!els.mediaLightbox || !state.tree) return;
   const person = state.tree.individuals.get(personId);
   const item = person?.media?.[mediaIdx];
@@ -718,9 +752,16 @@ function openMediaLightbox(personId, mediaIdx) {
   const pName = displayName(person, state.maskLiving);
   els.lightboxTitle.textContent = item.title || item.file || 'Attached Media';
   els.lightboxSubtitle.textContent = [pName, item.description, item.file].filter(Boolean).join(' · ');
-  els.lightboxImg.src = item.previewUrl;
   els.lightboxImg.alt = item.title || pName;
+  els.lightboxImg.src = isPrivateVaultFileUrl(item.previewUrl) ? TRANSPARENT_PIXEL : item.previewUrl;
   els.mediaLightbox.classList.remove('hidden');
+
+  if (isPrivateVaultFileUrl(item.previewUrl)) {
+    const resolved = await resolvePrivateMediaUrl(item.previewUrl);
+    if (activeLightbox?.personId === personId && activeLightbox?.mediaIdx === mediaIdx && els.lightboxImg) {
+      els.lightboxImg.src = resolved;
+    }
+  }
 }
 
 function closeMediaLightbox() {
@@ -736,7 +777,8 @@ async function setActiveLightboxAsPortrait() {
   const item = person?.media?.[activeLightbox.mediaIdx];
   if (!person || !item) return;
 
-  const dataUrl = await resizeImageSourceToPortraitDataUrl(item._localFile || item.previewUrl, 240);
+  const srcForResize = item._localFile || await resolvePrivateMediaUrl(item.previewUrl);
+  const dataUrl = await resizeImageSourceToPortraitDataUrl(srcForResize, 240);
   if (!dataUrl) {
     showToast('Could not convert this image into a portrait.');
     return;
@@ -1205,9 +1247,13 @@ function openInspector(personId) {
         ${visualItems.slice(0, 12).map(({ m, idx }) => {
           const isDoc = m.isDocument ?? isLikelyDocumentScan(m, m.file);
           const badge = m.isPrimary ? 'Primary' : (isDoc ? 'Scan' : 'Photo');
+          const needsAuth = isPrivateVaultFileUrl(m.previewUrl);
+          const imgAttrs = needsAuth
+            ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${escHtml(m.previewUrl)}"`
+            : `src="${escHtml(m.previewUrl)}"`;
           return `<button class="media-thumb-card" type="button" data-lightbox-idx="${idx}" title="Click to inspect full-size or set as portrait">
             <div class="media-thumb-wrap">
-              <img class="media-thumb-img" src="${escHtml(m.previewUrl)}" alt="${escHtml(m.title || 'Attached Media')}" loading="lazy" />
+              <img class="media-thumb-img" ${imgAttrs} alt="${escHtml(m.title || 'Attached Media')}" loading="lazy" />
               <span class="media-thumb-badge">${badge}</span>
             </div>
             <span class="media-thumb-caption">${escHtml(m.title || m.file || 'Attached Media')}</span>
@@ -1314,6 +1360,7 @@ function openInspector(personId) {
 
   els.inspectorBody.innerHTML = html;
   els.inspectorBody.dataset.plainText = story.plainText;
+  hydratePrivateMediaImages(els.inspectorBody);
   els.inspector.classList.remove('hidden');
   syncBackdrop();
   requestAnimationFrame(() => ensureNodeVisible(personId));

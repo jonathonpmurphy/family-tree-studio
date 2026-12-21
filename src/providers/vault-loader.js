@@ -180,23 +180,44 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
       else sidecars.eventsCatalog.push(d);
     }),
     (async () => {
-      const portraitEntries = Object.entries(files.portraits || {});
-      await Promise.all(portraitEntries.map(async ([pid, relPath]) => {
-        const fullUrl = joinUrl(base, relPath);
-        if (!inlinePortraits) {
-          sidecars.portraits[pid] = fullUrl;
-          return;
+      if (files.portraitBundle) {
+        const bundle = await fetchJsonOptional(fetcher, joinUrl(base, files.portraitBundle));
+        if (bundle && typeof bundle === 'object' && !Array.isArray(bundle)) {
+          for (const [pid, dataUrl] of Object.entries(bundle)) {
+            if (typeof dataUrl === 'string' && dataUrl) sidecars.portraits[pid] = dataUrl;
+          }
         }
-        try {
-          const res = await fetcher(fullUrl);
-          if (!res || !res.ok) return;
-          const buf = await res.arrayBuffer();
-          const mime = guessImageMime(relPath, res.headers?.get?.('content-type') || '');
-          sidecars.portraits[pid] = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
-        } catch {
-          // Non-fatal: fallback to initials monogram if portrait fails to load
+      }
+
+      const portraitEntries = Object.entries(files.portraits || {}).filter(([pid]) => !sidecars.portraits[pid]);
+      const CONCURRENCY = 6;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < portraitEntries.length) {
+          const [pid, relPath] = portraitEntries[cursor++];
+          if (!relPath) continue;
+          if (/^data:/i.test(relPath)) {
+            sidecars.portraits[pid] = relPath;
+            continue;
+          }
+          const fullUrl = joinUrl(base, relPath);
+          if (!inlinePortraits) {
+            sidecars.portraits[pid] = fullUrl;
+            continue;
+          }
+          try {
+            const res = await fetcher(fullUrl);
+            if (!res || !res.ok) continue;
+            const buf = await res.arrayBuffer();
+            const mime = guessImageMime(relPath, res.headers?.get?.('content-type') || '');
+            sidecars.portraits[pid] = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+          } catch {
+            // Non-fatal: fallback to initials monogram if portrait fails to load
+          }
         }
-      }));
+      };
+      const workers = Array.from({ length: Math.min(CONCURRENCY, portraitEntries.length) }, () => worker());
+      await Promise.all(workers);
     })(),
   ]);
 
