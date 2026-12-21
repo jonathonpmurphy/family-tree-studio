@@ -427,8 +427,8 @@ function getSafeCanvasInsets() {
   const mobile = isMobileViewport();
   const inspOpen = !els.inspector.classList.contains('hidden');
   return {
-    top: mobile ? 76 : 86,
-    bottom: mobile ? (inspOpen ? Math.round(window.innerHeight * 0.48) : 82) : 86,
+    top: mobile ? 96 : 104,
+    bottom: mobile ? (inspOpen ? Math.round(window.innerHeight * 0.48) : 86) : 86,
     left: mobile ? 14 : 24,
     right: mobile ? 14 : (inspOpen ? 414 : 24),
   };
@@ -448,10 +448,10 @@ function fitToViewport(animate = true) {
   const cw = state.lastRender.width || 1200;
   const ch = state.lastRender.height || 800;
 
-  const scale = Math.min(availW / cw, availH / ch, 1.08);
+  const scale = Math.min(availW / cw, availH / ch, 1.06);
   state.scale = Math.max(0.14, scale);
   state.tx = ins.left + (availW - cw * state.scale) / 2;
-  state.ty = ins.top + (availH - ch * state.scale) / 2;
+  state.ty = Math.max(ins.top - 10, ins.top + (availH - ch * state.scale) / 2);
   applyTransform(animate);
 }
 
@@ -467,8 +467,8 @@ function focusOnRoot(animate = true) {
   const cw = state.lastRender.width || 1200;
   const ch = state.lastRender.height || 800;
 
-  const fitScale = Math.min(availW / cw, availH / ch, 1.05);
-  const minReadable = isMobileViewport() ? 0.68 : 0.78;
+  const fitScale = Math.min(availW / cw, availH / ch, 1.04);
+  const minReadable = isMobileViewport() ? 0.64 : 0.72;
 
   if (fitScale >= minReadable || state.lastRender.preferFit) {
     fitToViewport(animate);
@@ -476,11 +476,20 @@ function focusOnRoot(animate = true) {
   }
 
   const fp = state.lastRender.focusPoint || { x: cw / 2, y: ch / 2 };
+  const rootPos = state.lastRender.nodePositions?.[state.rootId];
   state.scale = minReadable;
-  const targetCenterX = ins.left + availW * (state.view === 'pedigree' ? 0.44 : 0.5);
+
+  if (isMobileViewport() && rootPos && (state.view === 'pedigree' || state.view === 'descendants')) {
+    // Keep Focus Person completely unclipped on left edge of phone screen with Parents right beside them!
+    const rootLeft = rootPos.x - (rootPos.w || 254) / 2;
+    state.tx = ins.left + 4 - rootLeft * state.scale;
+  } else {
+    const targetCenterX = ins.left + availW * (state.view === 'pedigree' ? 0.44 : 0.5);
+    state.tx = targetCenterX - fp.x * state.scale;
+  }
+
   const targetCenterY = ins.top + availH * 0.5;
-  state.tx = targetCenterX - fp.x * state.scale;
-  state.ty = targetCenterY - fp.y * state.scale;
+  state.ty = Math.max(ins.top - 12, targetCenterY - fp.y * state.scale);
   applyTransform(animate);
 }
 
@@ -640,16 +649,40 @@ function openInspector(personId) {
   }
 
   if (story.timeline.length > 0) {
+    const isFictionalPlace = (pl) => /\b(shire|gondor|hobbiton|buckland|michel delving|great smials|brandy hall|longbottom|budgeford|middle-earth)\b/i.test(pl || '');
+    const mapsUrl = (pl) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pl)}`;
+    const uniqueRealPlaces = [];
+    for (const ev of story.timeline) {
+      const pl = (ev.place || '').trim();
+      if (pl && !isFictionalPlace(pl) && !uniqueRealPlaces.includes(pl)) {
+        uniqueRealPlaces.push(pl);
+      }
+    }
+    const journeyLink = uniqueRealPlaces.length >= 2
+      ? `<a class="map-pin-link" href="https://www.google.com/maps/dir/${uniqueRealPlaces.slice(0, 8).map(p => encodeURIComponent(p)).join('/')}" target="_blank" rel="noopener noreferrer" title="Open chronological life journey route in Google Maps">Journey Map (${Math.min(8, uniqueRealPlaces.length)}) ↗</a>`
+      : '';
+
     html += `<div class="insp-section">
-      <h3>Chronological Timeline (${story.timeline.length})</h3>
+      <div class="insp-section-head">
+        <h3>Chronological Timeline (${story.timeline.length})</h3>
+        ${journeyLink}
+      </div>
       <ul class="timeline-list">
-        ${story.timeline.map(ev => `<li class="timeline-item">
+        ${story.timeline.map(ev => {
+          const pl = (ev.place || '').trim();
+          const showMap = Boolean(pl) && !isFictionalPlace(pl);
+          const metaText = [ev.detail, ev.place].filter(Boolean).join(' · ');
+          return `<li class="timeline-item">
           <div class="tl-head">
             <span class="tl-label">${escHtml(ev.label)}</span>
             ${ev.date ? `<span class="tl-date">${escHtml(ev.date)}</span>` : ''}
           </div>
-          ${(ev.detail || ev.place) ? `<div class="tl-meta">${escHtml([ev.detail, ev.place].filter(Boolean).join(' · '))}</div>` : ''}
-        </li>`).join('')}
+          ${metaText ? `<div class="tl-place-row">
+            <div class="tl-meta">${escHtml(metaText)}</div>
+            ${showMap ? `<a class="map-pin-link" href="${mapsUrl(pl)}" target="_blank" rel="noopener noreferrer" title="Open address in Google Maps">Map ↗</a>` : ''}
+          </div>` : ''}
+        </li>`;
+        }).join('')}
       </ul>
     </div>`;
   }

@@ -186,7 +186,7 @@ html, body {
 
 .mobile-only-flex,
 .mobile-only-block {
-  display: none;
+  display: none !important;
 }
 
 .studio-shell {
@@ -1992,13 +1992,54 @@ body[data-theme="emerald"] .view-tab.active {
   }
 }
 
+/* Google Maps Place & Journey Links */
+.tl-place-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.map-pin-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--forest-tint);
+  color: var(--forest);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease;
+}
+
+.map-pin-link:hover {
+  background: rgba(30, 66, 55, 0.18);
+}
+
+.insp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.insp-section-head h3 {
+  margin: 0;
+}
+
 /* ---------- Responsive: Mobile First-Class Studio (<= 768px) ---------- */
 @media (max-width: 768px) {
   .mobile-only-flex {
-    display: inline-flex;
+    display: inline-flex !important;
   }
   .mobile-only-block {
-    display: block;
+    display: block !important;
   }
   .hide-sm {
     display: none !important;
@@ -2008,18 +2049,18 @@ body[data-theme="emerald"] .view-tab.active {
     top: 10px;
     left: 10px;
     right: 10px;
-    gap: 8px;
+    gap: 6px;
   }
 
   .brand-island {
-    padding: 4px 8px 4px 6px;
+    padding: 4px 7px 4px 5px;
     gap: 6px;
     border-radius: 13px;
   }
 
   .brand-emblem {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: 8px;
   }
 
@@ -2032,7 +2073,7 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .privacy-chip {
-    padding: 5px 6px;
+    padding: 4px 5px;
   }
 
   .privacy-label {
@@ -2062,15 +2103,20 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .actions-island {
-    padding: 4px;
+    padding: 3px;
     gap: 2px;
     border-radius: 13px;
   }
 
+  .icon-action {
+    width: 32px;
+    height: 32px;
+  }
+
   .btn-pill {
-    height: 34px;
-    padding: 0 10px;
-    font-size: 12.5px;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
     border-radius: 9px;
   }
 
@@ -2079,7 +2125,7 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .hud-sub-strip {
-    top: 62px;
+    top: 58px;
     left: 10px;
     right: 10px;
   }
@@ -2166,12 +2212,18 @@ body[data-theme="emerald"] .view-tab.active {
   }
 }
 
-@media (max-width: 460px) {
+@media (max-width: 480px) {
   .hide-xs {
     display: none !important;
   }
   .btn-label-open {
     display: none;
+  }
+  .score-dot {
+    display: none;
+  }
+  .btn-pill {
+    padding: 0 8px;
   }
   .brand-title {
     font-size: 14px;

@@ -404,6 +404,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
         } else if (curEvent) {
           if (tag === 'DATE') curEvent.date = parseGedcomDate(val);
           else if (tag === 'PLAC') curEvent.place = val.trim();
+          else if (tag === 'ADDR' && !curEvent.place && val.trim()) curEvent.place = val.trim();
           else if (tag === 'TYPE' && val) curEvent.label = val.trim();
           else if (tag === 'NOTE') {
             const ne = { text: val || '' };
