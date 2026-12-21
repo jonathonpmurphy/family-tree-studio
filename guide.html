@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Family Tree Studio — Visual Guide &amp; Searchable Feature Index</title>
+  <meta name="description" content="Complete visual walkthrough, LOTR Shire demo screenshots, searchable feature index, account linking guide, and non-destructive Ancestry.com GEDCOM sync architecture for Family Tree Studio." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M5 19C7 11 12 6 19 5C18 12 13 17 5 19Z' stroke='%23FAF6EE' stroke-width='1.7' fill='rgba(212,178,99,0.28)'/%3E%3Cpath d='M5 19L14 10' stroke='%23D4B263' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #FAF6EE;
+      --surface: #FFFFFF;
+      --surface-soft: #F4EFE4;
+      --ink: #1A2320;
+      --ink-secondary: #4E5854;
+      --ink-muted: #76807A;
+      --accent: #1E4237;
+      --accent-hover: #16332A;
+      --gold: #9B7A38;
+      --gold-soft: rgba(212, 178, 99, 0.22);
+      --border: #E2D9C8;
+      --radius: 16px;
+      --radius-sm: 11px;
+      --shadow: 0 10px 30px rgba(20, 32, 27, 0.07);
+      --serif: 'Newsreader', Georgia, serif;
+      --sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(250, 246, 238, 0.88);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #FAF6EE;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .brand strong {
+      font-family: var(--serif);
+      font-size: 19px;
+      display: block;
+      line-height: 1.1;
+    }
+    .brand small {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 15px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FAF6EE;
+    }
+    .btn-primary:hover { background: var(--accent-hover); color: #FFFFFF; }
+
+    .wrap {
+      max-width: 1140px;
+      margin: 0 auto;
+      padding: 36px 20px 80px;
+    }
+
+    .hero {
+      background: linear-gradient(145deg, #FFFFFF 0%, #F6EFE0 100%);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 38px 34px;
+      box-shadow: var(--shadow);
+      margin-bottom: 34px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--gold-soft);
+      color: #6B501A;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+    .hero h1 {
+      font-family: var(--serif);
+      font-size: clamp(30px, 4.4vw, 46px);
+      line-height: 1.12;
+      margin: 0 0 14px;
+      letter-spacing: -0.015em;
+    }
+    .hero p {
+      max-width: 760px;
+      font-size: 16px;
+      color: var(--ink-secondary);
+      margin: 0 0 22px;
+    }
+    .hero-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+    .quick-pill {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 5px 12px;
+      border-radius: 999px;
+      text-decoration: none;
+    }
+    .quick-pill:hover { border-color: var(--accent); color: var(--accent); }
+
+    section.guide-sec {
+      margin-top: 46px;
+      scroll-margin-top: 84px;
+    }
+    .sec-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .sec-head h2 {
+      font-family: var(--serif);
+      font-size: clamp(24px, 3vw, 31px);
+      margin: 0;
+      line-height: 1.18;
+    }
+    .sec-head p {
+      margin: 4px 0 0;
+      color: var(--ink-secondary);
+      font-size: 14.5px;
+    }
+
+    /* Searchable Index Controls */
+    .search-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .search-box-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--bg);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+    .search-box-row:focus-within {
+      border-color: var(--accent);
+      background: #FFFFFF;
+    }
+    .search-box-row input {
+      border: 0;
+      outline: 0;
+      background: transparent;
+      flex: 1;
+      font-family: var(--sans);
+      font-size: 15px;
+      color: var(--ink);
+    }
+    .kbd {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+    }
+    .cat-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+      align-items: center;
+    }
+    .cat-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 130ms ease;
+    }
+    .cat-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cat-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FAF6EE;
+    }
+    .result-count {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-weight: 600;
+    }
+
+    /* Feature Grid */
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+      gap: 14px;
+    }
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .feature-card:hover {
+      transform: translateY(-2px);
+      border-color: #C7B99D;
+      box-shadow: var(--shadow);
+    }
+    .fc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .fc-icon {
+      font-size: 20px;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--surface-soft);
+      display: grid;
+      place-items: center;
+    }
+    .fc-cat {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--ink-secondary);
+    }
+    .feature-card h3 {
+      margin: 2px 0 0;
+      font-family: var(--serif);
+      font-size: 19px;
+      line-height: 1.22;
+    }
+    .feature-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      flex: 1;
+    }
+    .fc-where {
+      font-size: 12px;
+      color: var(--accent);
+      background: rgba(30, 66, 55, 0.07);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .empty-state {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 36px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--ink-muted);
+    }
+
+    /* Visual Showcase Cards */
+    .shot-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .shot-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+    }
+    .shot-card.wide { grid-column: 1 / -1; }
+    .shot-frame {
+      background: #EAE4D7;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .shot-frame.mobile-frame {
+      display: flex;
+      justify-content: center;
+      padding: 18px;
+      background: linear-gradient(135deg, #EFE9DC, #E4DEC9);
+    }
+    .shot-frame.mobile-frame img {
+      max-width: 265px;
+      border-radius: 22px;
+      box-shadow: 0 14px 36px rgba(15, 28, 22, 0.22);
+      border: 4px solid #1E2824;
+    }
+    .shot-body {
+      padding: 16px 18px;
+    }
+    .shot-body h3 {
+      margin: 0 0 6px;
+      font-family: var(--serif);
+      font-size: 20px;
+    }
+    .shot-body p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* How-To Workflow Cards */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #FAF6EE;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .step-card h3 {
+      margin: 0 0 6px;
+      font-family: var(--serif);
+      font-size: 19px;
+    }
+    .step-card p, .step-card li {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+    .step-card ul {
+      margin: 8px 0 0;
+      padding-left: 18px;
+    }
+
+    .callout {
+      background: linear-gradient(135deg, rgba(30, 66, 55, 0.08), rgba(212, 178, 99, 0.12));
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: var(--radius-sm);
+      padding: 18px 20px;
+      margin-top: 16px;
+    }
+    .callout strong { color: var(--ink); }
+    .callout p { margin: 6px 0 0; font-size: 14px; color: var(--ink-secondary); }
+
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .shortcut-table th, .shortcut-table td {
+      text-align: left;
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .shortcut-table th {
+      background: var(--surface-soft);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+    .shortcut-table tr:last-child td { border-bottom: 0; }
+
+    footer {
+      margin-top: 56px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+    @media (max-width: 780px) {
+      .hero { padding: 26px 20px; }
+      .shot-grid { grid-template-columns: 1fr; }
+      .shot-card.wide { grid-column: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M5 19C7 11 12 6 19 5C18 12 13 17 5 19Z" stroke="currentColor" stroke-width="1.7" fill="rgba(212,178,99,0.28)"/>
+            <path d="M5 19L14 10" stroke="#D4B263" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div>
+          <strong>Family Tree Studio</strong>
+          <small>Visual Guide &amp; Searchable Feature Index</small>
+        </div>
+      </a>
+      <div class="top-actions">
+        <a class="btn" href="#feature-index">Search Index</a>
+        <a class="btn" href="#visual-tour">Screenshots</a>
+        <a class="btn" href="#contributing">Contributing &amp; Sync</a>
+        <a class="btn btn-primary" href="./">Launch Studio →</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <span class="eyebrow">🌿 Privacy-First Genealogy &amp; Family Archive</span>
+      <h1>Meet Family Tree Studio</h1>
+      <p>
+        Turn any standard <strong>.ged</strong> family tree file from Ancestry.com, RootsMagic, or Family Tree Maker into an interactive heirloom studio — complete with portraits, preferred names, doctor-ready medical cards, animated trip replays, print-ready posters, and optional private invite-only family collaboration.
+      </p>
+      <div class="hero-links">
+        <a class="btn btn-primary" href="./">Open Live Shire Demo →</a>
+        <a class="btn" href="./?tour=1">✨ Launch Guided Cursor Tour</a>
+        <a class="btn" href="#contributing">How Family Collaboration Works</a>
+      </div>
+      <div class="pill-row">
+        <a class="quick-pill" href="#feature-index">🔎 24 Searchable Features</a>
+        <a class="quick-pill" href="#visual-tour">🖼️ Shire Demo Screenshots</a>
+        <a class="quick-pill" href="#accounts">🔐 Signing In &amp; Linking Accounts</a>
+        <a class="quick-pill" href="#contributing">💌 1-Tap Sharing &amp; Admin Review</a>
+        <a class="quick-pill" href="#ancestry-sync">🔄 Non-Destructive Ancestry.com Sync</a>
+        <a class="quick-pill" href="#shortcuts">⌨️ Keyboard Shortcuts</a>
+      </div>
+    </section>
+
+    <!-- 1. VISUAL WALKTHROUGH WITH SHIRE DEMO SCREENSHOTS -->
+    <section class="guide-sec" id="visual-tour">
+      <div class="sec-head">
+        <div>
+          <h2>Visual Walkthrough (The Shire Demo Template)</h2>
+          <p>Every feature below works identically on the public LOTR Shire Demo and on your own private family archive.</p>
+        </div>
+        <a class="btn" href="./">Try Interactive Demo →</a>
+      </div>
+
+      <div class="shot-grid">
+        <article class="shot-card wide">
+          <div class="shot-frame">
+            <img src="./docs/screenshots/01-pedigree-inspector.png" alt="Family Tree Studio Pedigree Chart with portraits, origin flags, preferred names, and Person Inspector Life Story" loading="lazy" />
+          </div>
+          <div class="shot-body">
+            <h3>1. Interactive Pedigree Canvas, Preferred Names &amp; Rich Life Story Inspector</h3>
+            <p>Click any card to open their Life Story, Family Lore, photos, Maps links, and instant <strong>💌 Share</strong> / <strong>✏️ Edit nickname</strong> controls. Cards display circular portraits (or crisp country-of-origin emblems when a portrait isn't attached yet), compact <code>b. · m. · d.</code> life lines, and preferred names like <em>Pippin Took</em> with full legal names preserved cleanly underneath.</p>
+          </div>
+        </article>
+
+        <article class="shot-card">
+          <div class="shot-frame">
+            <img src="./docs/screenshots/02-fan-chart.png" alt="240-degree Emerald Heritage Radial Fan Chart" loading="lazy" />
+          </div>
+          <div class="shot-body">
+            <h3>2. Radial Fan Chart &amp; Archival Themes</h3>
+            <p>Switch instantly between <strong>Pedigree</strong>, <strong>180°/240°/360° Fan Chart</strong> (up to 8 generations on one poster), <strong>Hourglass</strong>, <strong>Descendants</strong>, and <strong>Migration Map</strong> — in 6 curated themes plus a live Custom Theme Designer &amp; Custom Tab Favicon uploader.</p>
+          </div>
+        </article>
+
+        <article class="shot-card">
+          <div class="shot-frame">
+            <img src="./docs/screenshots/03-medical-card.png" alt="Doctor-Ready Family Medical History Card" loading="lazy" />
+          </div>
+          <div class="shot-body">
+            <h3>3. Doctor-Ready Family Medical History Card</h3>
+            <p>One click generates a clean biological pedigree (Self &amp; Siblings, Parents, 4 Grandparents, 8 Great-Grandparents) with exact ages at passing, GEDCOM causes of death, hereditary condition highlights, <strong>Print / Save PDF</strong>, and <strong>Copy for Doctor</strong>.</p>
+          </div>
+        </article>
+
+        <article class="shot-card">
+          <div class="shot-frame">
+            <img src="./docs/screenshots/04-trip-replay.png" alt="Animated Trip Replay of Bilbo's Hobbit Quest" loading="lazy" />
+          </div>
+          <div class="shot-body">
+            <h3>4. Animated Trip &amp; Life Journey Replay</h3>
+            <p>Watch multi-stop journeys animate across maps with transport badges, dates, and stories — or auto-generate trips directly from any relative's GEDCOM timeline, GPS photos, Google Calendar, or a 1-line itinerary.</p>
+          </div>
+        </article>
+
+        <article class="shot-card">
+          <div class="shot-frame mobile-frame">
+            <img src="./docs/screenshots/05-mobile-pedigree.png" alt="Responsive Mobile Pedigree View on phone viewport" loading="lazy" />
+          </div>
+          <div class="shot-body">
+            <h3>5. Phone-First Touch &amp; Pinch-Zoom</h3>
+            <p>Designed for family gatherings on phones and tablets with zero horizontal clipping, smooth two-finger pinch-zoom, bottom sheets for Style &amp; Inspector, and 1-tap phone photo portrait uploads.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 2. SEARCHABLE FEATURE INDEX -->
+    <section class="guide-sec" id="feature-index">
+      <div class="sec-head">
+        <div>
+          <h2>Searchable Feature Index</h2>
+          <p>Type any keyword — like <em>nickname</em>, <em>medical</em>, <em>poster</em>, <em>Ancestry</em>, <em>QR</em>, <em>Google</em>, or <em>calendar</em> — to jump straight to how it works.</p>
+        </div>
+      </div>
+
+      <div class="search-panel">
+        <div class="search-box-row">
+          <span aria-hidden="true">🔎</span>
+          <input id="guide-search" type="search" autocomplete="off" placeholder="Search all features, how-tos, integrations, and shortcuts…" aria-label="Search Family Tree Studio features" />
+          <span class="kbd">/</span>
+        </div>
+        <div class="cat-bar" id="cat-bar">
+          <button class="cat-btn active" data-cat="all" type="button">All Features</button>
+          <button class="cat-btn" data-cat="views" type="button">Views &amp; Themes</button>
+          <button class="cat-btn" data-cat="collab" type="button">Contributing &amp; Accounts</button>
+          <button class="cat-btn" data-cat="stories" type="button">Stories &amp; Time</button>
+          <button class="cat-btn" data-cat="insights" type="button">Health &amp; Insights</button>
+          <button class="cat-btn" data-cat="privacy" type="button">Privacy &amp; Sync</button>
+          <button class="cat-btn" data-cat="utilities" type="button">Utilities &amp; Print</button>
+          <span id="result-count" class="result-count">24 features</span>
+        </div>
+      </div>
+
+      <div id="feature-grid" class="feature-grid"></div>
+    </section>
+
+    <!-- 3. SIGNING IN & LINKING ACCOUNTS -->
+    <section class="guide-sec" id="accounts">
+      <div class="sec-head">
+        <div>
+          <h2>Signing In, Private Archives &amp; Linking Google Apps</h2>
+          <p>Zero accounts required for local .ged files — optional 1-click Google Sign-In unlocks private family archives and cross-device sync.</p>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <span class="step-num">1</span>
+          <h3>Opening a Private Invite Link</h3>
+          <p>When a family organizer sends you a private archive link or QR code (e.g. <code>?s=family</code>), simply tap <strong>Sign in with Google</strong> using your invited email address. Your tree unlocks and centers right on your own portrait.</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">2</span>
+          <h3>Automatic Preference Sync</h3>
+          <p>Once signed in, your favorite theme, preferred-name setting, crest/favicon, and multi-tree layer visibility automatically save to your profile across phone, tablet, and desktop.</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">3</span>
+          <h3>Optional Google Workspace Apps</h3>
+          <p>Inside <strong>Apps → Google Workspace</strong>, you can optionally grant least-privilege browser access to export Life Stories to <strong>Google Docs</strong>, rosters to <strong>Google Sheets</strong>, or birthdays to <strong>Google Calendar</strong>. Tokens live strictly in tab memory.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. CONTRIBUTING & NON-DESTRUCTIVE ANCESTRY SYNC -->
+    <section class="guide-sec" id="contributing">
+      <div class="sec-head">
+        <div>
+          <h2>1-Tap Family Contributions &amp; Admin Verification</h2>
+          <p>Built so anyone in the family can share memories in 10 seconds — while family archivists keep 100% editorial control over accuracy.</p>
+        </div>
+      </div>
+
+      <div class="steps-grid">
+        <div class="step-card">
+          <span class="step-num">1</span>
+          <h3>Tap Any Relative → 💌 Share</h3>
+          <p>Contributors never need a GitHub account or genealogy software. Tap any person and click <strong>💌 Share</strong> (or <strong>✏️ Edit nickname</strong>) to add:</p>
+          <ul>
+            <li>Family Memories, Family Lore &amp; 60s Voice Keepsakes</li>
+            <li>Smiling Portraits from phone camera roll</li>
+            <li>Preferred Names &amp; Nicknames (with live preview)</li>
+            <li>Life Facts, Careers, Military Service, Health Notes &amp; Pets</li>
+          </ul>
+        </div>
+        <div class="step-card">
+          <span class="step-num">2</span>
+          <h3>Automatic Background Pull Request</h3>
+          <p>Tapping <strong>💌 Share with Family</strong> creates a clean, isolated JSON sidecar file (e.g. <code>stories/</code>, <code>patches/</code>, <code>media/portraits/</code>) on a Pull Request branch in your private archive repository — never touching the master <code>tree.ged</code>.</p>
+        </div>
+        <div class="step-card">
+          <span class="step-num">3</span>
+          <h3>1-Click Admin Approval Queue</h3>
+          <p>Designated Admins review incoming submissions under <strong>Apps → Admin Review Queue</strong>. Every memory, nickname, or fact stays unpublished until an Admin clicks <strong>Approve &amp; Merge</strong> (or declines unverified edits).</p>
+        </div>
+      </div>
+
+      <div class="callout" id="ancestry-sync">
+        <strong>🔄 Non-Destructive Ancestry.com / RootsMagic Periodic Sync</strong>
+        <p>
+          Keep researching and verifying records directly inside Ancestry.com, Family Tree Maker, or RootsMagic! Because Family Tree Studio keeps <code>tree.ged</code> 100% pure and stores all family stories, nicknames, portraits, pets, and verified patches in separate JSON sidecar overlays keyed by stable GEDCOM IDs (<code>@I...@</code>), replacing <code>tree.ged</code> with a fresh Ancestry export periodically <strong>never overwrites or loses a single family memory, portrait, nickname, or medical note</strong>. Admins can also export a standards-compliant merged <code>.ged</code> anytime from <strong>Explore → Pending Shares &amp; Export .GED</strong>.
+        </p>
+      </div>
+    </section>
+
+    <!-- 5. KEYBOARD SHORTCUTS -->
+    <section class="guide-sec" id="shortcuts">
+      <div class="sec-head">
+        <div>
+          <h2>Keyboard Shortcuts</h2>
+          <p>Fast navigation on desktop browsers.</p>
+        </div>
+      </div>
+      <table class="shortcut-table">
+        <thead>
+          <tr><th>Key</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="kbd">/</span></td><td>Focus instant search (jump by name, nickname, year, or town)</td></tr>
+          <tr><td><span class="kbd">+</span> / <span class="kbd">-</span></td><td>Zoom canvas in / out smoothly</td></tr>
+          <tr><td><span class="kbd">R</span></td><td>Recenter camera comfortably on focus person</td></tr>
+          <tr><td><span class="kbd">0</span></td><td>Fit the entire chart into view</td></tr>
+          <tr><td><span class="kbd">?</span></td><td>Start or replay the interactive Guided Cursor Tour</td></tr>
+          <tr><td><span class="kbd">Esc</span></td><td>Close open modal, lightbox, dropdown, or style panel</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <footer>
+      <span>Family Tree Studio — Open Modular Platform · Zero private data in public demo.</span>
+      <div>
+        <a href="./">Open Studio</a> · <a href="./?tour=1">Guided Tour</a> · <a href="#feature-index">Back to Search</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    const FEATURES = [
+      { icon: '🌳', cat: 'views', catLabel: 'Views & Themes', title: '5 Interactive Chart Layouts', desc: 'Switch live between Classic Pedigree, Radial Fan Chart (180°/240°/360°, up to 8 generations), Hourglass (ancestors + descendants), Descendant Tree, and interactive Migration Map.', where: 'Bottom Dock → Pedigree / Fan / Hourglass / Descendants / Map', tags: 'layout diagram pedigree fan hourglass descendants map view' },
+      { icon: '🏷️', cat: 'views', catLabel: 'Views & Themes', title: 'Preferred Names & Nicknames (AKA)', desc: 'Automatically reads GEDCOM 2 NICK and Ancestry AKA tags plus custom family overrides (e.g. Pippin, Merry, Broadbelt). Legal birth names always stay preserved cleanly in the Inspector and .ged exports.', where: 'Style → Preferred names & nicknames · Inspector → ✏️ Edit nickname', tags: 'preferred name nickname aka legal birth name alias' },
+      { icon: '🎨', cat: 'views', catLabel: 'Views & Themes', title: '6 Archival Themes + Custom Theme Designer', desc: 'Choose Parchment, Shire Woodland, Archival, Emerald Heritage, Midnight Atlas, or Print Ink — or design & export your own custom color palette and typography.', where: 'Bottom Dock → Style → Theme Gallery / + Design Theme', tags: 'theme color dark mode design font parchment emerald' },
+      { icon: '🛡️', cat: 'views', catLabel: 'Views & Themes', title: 'Custom Family Crests & Browser Tab Favicon', desc: 'Pick from 5 built-in emblems (Oak, Shire, Celtic, Heraldic Shield, Compass) or upload your own family coat of arms (.svg or .png) as the browser tab & home-screen icon.', where: 'Bottom Dock → Style → Crest, Emblem & Tab Favicon', tags: 'crest coat of arms favicon icon logo svg upload' },
+      { icon: '🏳️', cat: 'views', catLabel: 'Views & Themes', title: 'Origin Flag Emblems & Marriage Life Lines', desc: 'Cards show circular portraits or fall back to crisp vector country-of-origin flag emblems (Ireland, US, UK, Germany, etc.) alongside compact b. · m. · d. birth, marriage, and death years.', where: 'Bottom Dock → Style → Card & Canvas Details', tags: 'flags country origin marriage year portrait avatar' },
+      { icon: '🔎', cat: 'views', catLabel: 'Views & Themes', title: 'Instant Fuzzy Search', desc: 'Jump across thousands of relatives in milliseconds by legal name, nickname, married/alternate name, birth year, or hometown.', where: 'Top Center Search Bar (or press / on desktop)', tags: 'search find jump filter lookup' },
+      { icon: '💌', cat: 'collab', catLabel: 'Contributing & Accounts', title: '1-Tap "Share a Memory" & Voice Keepsakes', desc: 'Add family memories, Family Lore legends, Life Stories, health notes, or record a 60-second voice clip directly from any relative’s card.', where: 'Click any Person → 💌 Share → Memory', tags: 'story memory lore legend audio voice recording contribute' },
+      { icon: '📷', cat: 'collab', catLabel: 'Contributing & Accounts', title: 'Phone Portrait Upload & Gallery Lightbox', desc: 'Upload and auto-crop smiling portraits right from your phone or computer, and browse full-resolution archival photos & scans in a clean lightbox viewer.', where: 'Click any Person → 💌 Share → Photo (or click avatar)', tags: 'photo portrait image crop lightbox scan gallery' },
+      { icon: '🐾', cat: 'collab', catLabel: 'Contributing & Accounts', title: 'Family Pets & Chosen Companions', desc: 'Honor beloved family dogs, cats, horses, and ponies with paw-print badges right on owner cards, plus link chosen family, godparents, and mentors.', where: 'Click any Person → 💌 Share → Pet 🐾', tags: 'pet dog cat pony horse badge companion' },
+      { icon: '📄', cat: 'collab', catLabel: 'Contributing & Accounts', title: 'Bio / Obituary Quick-Importer', desc: 'Paste a short biography, obituary, or LinkedIn summary to deterministically extract education, military service, careers, and residences 100% locally in your browser.', where: 'Click any Person → 💌 Share → Bio Import', tags: 'bio obituary linkedin extract parse facts' },
+      { icon: '✅', cat: 'collab', catLabel: 'Contributing & Accounts', title: 'Admin PR Review Queue & Family Group Invites', desc: 'Family edits arrive as clean, separate commits on a Pull Request branch. Admins approve or decline in 1 click, and can invite relatives centered on their own tree node.', where: 'Top Bar → Apps → Admin Review · Brand Menu → Family Group & Invites', tags: 'admin review approve pull request pr github invite allowlist' },
+      { icon: '☁️', cat: 'collab', catLabel: 'Contributing & Accounts', title: 'Google Sign-In & Google Workspace Exports', desc: 'Sign in with Google to unlock private archives and sync preferences across devices. Optionally connect Docs, Sheets, and Calendar with in-memory browser OAuth.', where: 'Top Bar → Apps (Account & Google Workspace Hub)', tags: 'google login oauth account docs sheets calendar drive sync' },
+      { icon: '📖', cat: 'stories', catLabel: 'Stories & Time', title: 'Auto-Generated Enriched Life Stories', desc: 'Synthesizes parents’ ages at birth, sibling arrivals, marriage ages & years married, military service, causes of death, and Family Lore into a copyable biography draft.', where: 'Click any Person → Life Story Draft · Copy button', tags: 'biography life story narrative timeline copy draft' },
+      { icon: '🗺️', cat: 'stories', catLabel: 'Stories & Time', title: 'Animated Trip & Journey Replay', desc: 'Play animated multi-stop journeys across maps with transport badges — or auto-generate trips from any person’s life timeline, EXIF GPS photos, calendar events, or an itinerary.', where: 'Explore → Animated Trip Replay', tags: 'trip travel animation journey hobbit map exif calendar' },
+      { icon: '⏳', cat: 'stories', catLabel: 'Stories & Time', title: 'Multi-Person Story Timeline', desc: 'Select 2–12 relatives to compare parallel lifelines, exact years their lives overlapped, historical era anchors, and an interleaved family storybook.', where: 'Explore → Multi-Person Story Timeline', tags: 'timeline parallel overlap lifelines compare group' },
+      { icon: '🧭', cat: 'stories', catLabel: 'Stories & Time', title: 'Tree Time Machine Scrubber', desc: 'Drag a historical year slider across centuries to watch the live tree dim/highlight who was alive in any given year and see each relative’s exact age.', where: 'Explore → Time Machine Scrubber', tags: 'time machine year slider alive historical scrub' },
+      { icon: '🎬', cat: 'stories', catLabel: 'Stories & Time', title: 'Heirloom Theater (Ambient TV Mode)', desc: 'Launch a full-screen portrait and memory slideshow designed for living-room TVs and holiday family gatherings.', where: 'Explore → Heirloom Theater (TV Mode)', tags: 'slideshow tv mode ambient presentation party holiday' },
+      { icon: '❤️', cat: 'insights', catLabel: 'Health & Insights', title: 'Doctor-Ready Family Medical History Card', desc: 'Traverses biological parents, grandparents, and great-grandparents to summarize longevity, GEDCOM causes of death, and recurring hereditary signals — with Print PDF & Copy for Doctor.', where: 'Explore → Family Medical History Card (or Inspector ❤️ button)', tags: 'medical health doctor heart cancer cause of death hereditary pdf mychart' },
+      { icon: '🩺', cat: 'insights', catLabel: 'Health & Insights', title: 'Tree Health & Source Auditor', desc: 'Computes a local quality score out of 10, flags date anomalies (impossible parent ages, death before birth), and lists unsourced direct ancestors.', where: 'Explore → Tree Health Audit', tags: 'audit health score anomalies sources citations errors' },
+      { icon: '🌿', cat: 'insights', catLabel: 'Health & Insights', title: 'Kinship Finder, Origins, DNA & Veterans Roll', desc: 'Trace exact cousin/removed paths between any two people, inspect ancestral country/state & DNA breakdowns, honor military veterans, and play kids’ Family Quests.', where: 'Explore → Kinship / Ancestral Origins / Veterans / Family Quests', tags: 'kinship cousin relationship dna ethnicity veterans military quests birthdays' },
+      { icon: '🔒', cat: 'privacy', catLabel: 'Privacy & Sync', title: '100% Local Mode & Mask Living People', desc: 'Drop any .ged file and companion photos folder locally with zero server uploads. Toggle Mask Living People before printing or sharing charts publicly.', where: 'Top Bar → Open .ged · Style → Mask living people', tags: 'privacy local offline mask living security hermetic' },
+      { icon: '🔄', cat: 'privacy', catLabel: 'Privacy & Sync', title: 'Non-Destructive Ancestry.com Sync & Multi-Tree Federation', desc: 'Keep tree.ged untouched as verified Ancestry truth while overlaying approved sidecar JSONs. Join private subtrees (e.g. mom’s side or friends) strictly in local browser RAM.', where: 'Brand Menu → Trees, Federation & Private Vaults', tags: 'ancestry sync rootsmagic federation join multiple trees private repo' },
+      { icon: '📱', cat: 'utilities', catLabel: 'Utilities & Print', title: 'Extensible QR Codes & Dynamic Short Links', desc: 'Generate compact printable QR codes for holiday cards that open a specific tree, root person, view, theme, or guided tour — and update targets anytime without reprinting.', where: 'Explore → Share & Generate QR Code', tags: 'qr code share card print deep link short url' },
+      { icon: '🧰', cat: 'utilities', catLabel: 'Utilities & Print', title: 'Posters (SVG/PNG/PDF), vCards, .ICS Calendars & Contact Audit', desc: 'Export infinite-resolution framed SVG/PNG/PDF posters, Apple/Google Contacts (.vcf), recurring birthday/anniversary calendars (.ics), Contacts Audit diffs, and merged .ged archives.', where: 'Top Bar → Export · Explore → Contacts, Calendar & EXIF', tags: 'export poster svg png pdf print vcard contacts calendar ics exif photo book gedcom' }
+    ];
+
+    const gridEl = document.getElementById('feature-grid');
+    const searchEl = document.getElementById('guide-search');
+    const countEl = document.getElementById('result-count');
+    const catBtns = document.querySelectorAll('#cat-bar .cat-btn');
+    let activeCat = 'all';
+
+    function renderFeatures() {
+      const q = (searchEl.value || '').trim().toLowerCase();
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const filtered = FEATURES.filter(f => {
+        if (activeCat !== 'all' && f.cat !== activeCat) return false;
+        if (!tokens.length) return true;
+        const hay = `${f.title} ${f.desc} ${f.where} ${f.catLabel} ${f.tags}`.toLowerCase();
+        return tokens.every(t => hay.includes(t));
+      });
+
+      countEl.textContent = `${filtered.length} feature${filtered.length === 1 ? '' : 's'}`;
+      if (!filtered.length) {
+        gridEl.innerHTML = `<div class="empty-state">No features matched <strong>"${q.replace(/</g, '&lt;')}"</strong>. Try searching <em>nickname</em>, <em>medical</em>, <em>poster</em>, <em>QR</em>, or <em>Ancestry</em>.</div>`;
+        return;
+      }
+
+      gridEl.innerHTML = filtered.map(f => `
+        <article class="feature-card">
+          <div class="fc-top">
+            <span class="fc-icon" aria-hidden="true">${f.icon}</span>
+            <span class="fc-cat">${f.catLabel}</span>
+          </div>
+          <h3>${f.title}</h3>
+          <p>${f.desc}</p>
+          <div class="fc-where">${f.where}</div>
+        </article>
+      `).join('');
+    }
+
+    searchEl.addEventListener('input', renderFeatures);
+    catBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCat = btn.dataset.cat;
+        catBtns.forEach(b => b.classList.toggle('active', b === btn));
+        renderFeatures();
+      });
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === '/' && document.activeElement !== searchEl) {
+        e.preventDefault();
+        searchEl.focus();
+      }
+    });
+    renderFeatures();
+  </script>
+</body>
+</html>

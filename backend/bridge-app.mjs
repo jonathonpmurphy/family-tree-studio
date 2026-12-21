@@ -60,8 +60,8 @@ function tryServeStatic(staticDir, pathname, res) {
   if (!staticDir) return false;
   const cleanPath = pathname === '/' ? '/index.html' : pathname;
   // Only expose public frontend assets (never backend/, tests/, scripts/, or dotfiles!)
-  const allowed = cleanPath === '/index.html' || cleanPath === '/styles.css' ||
-    cleanPath.startsWith('/src/') || cleanPath.startsWith('/vaults/shire-demo/');
+  const allowed = cleanPath === '/index.html' || cleanPath === '/guide.html' || cleanPath === '/styles.css' ||
+    cleanPath.startsWith('/src/') || cleanPath.startsWith('/vaults/shire-demo/') || cleanPath.startsWith('/docs/');
   if (!allowed || cleanPath.includes('..')) return false;
 
   const fullPath = path.join(staticDir, cleanPath);
