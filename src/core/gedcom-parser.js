@@ -141,6 +141,247 @@ function parseAncestryApid(rawApid, sourceTitle) {
   };
 }
 
+function decodeGedcomEntities(str) {
+  return String(str ?? '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\r/g, '');
+}
+
+function cleanGedcomPlace(raw) {
+  return decodeGedcomEntities(raw)
+    .replace(/^[,\s;]+|[,\s;]+$/g, '')
+    .replace(/,\s*,+/g, ',')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeCityKey(placeStr) {
+  const clean = cleanGedcomPlace(placeStr).toLowerCase();
+  if (!clean) return '';
+  // Normalize "la grange park, cook, illinois, usa" -> "la grange park"
+  const parts = clean.split(',').map(p => p.trim()).filter(Boolean);
+  // If starts with street number (e.g. "308 blackhawk rd., riverside, illinois"), use city token if available
+  const primary = /^\d+\s/.test(parts[0]) && parts[1] ? parts[1] : parts[0];
+  return primary.replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function scoreEventRichness(ev) {
+  let score = 0;
+  if (ev.date?.year) score += 20;
+  if (ev.date?.month) score += 10;
+  if (ev.date?.day) score += 10;
+  if (ev.date && !ev.date.approx) score += 4;
+  if (ev.place) score += 18 + Math.min(4, ev.place.length / 12);
+  if (ev.value) score += 10;
+  if (ev.notes?.length) score += 8;
+  score += Math.min(24, (ev.sources?.length || 0) * 5);
+  return score;
+}
+
+function mergeEventInto(primary, dup, trackAltPlace = false) {
+  // Merge sources
+  const seenSrc = new Set(primary.sources || []);
+  for (const s of dup.sources || []) {
+    if (!seenSrc.has(s)) { seenSrc.add(s); primary.sources.push(s); }
+  }
+  // Merge distinct notes
+  const seenNotes = new Set((primary.notes || []).map(n => n.text.trim().toLowerCase()));
+  for (const n of dup.notes || []) {
+    const t = (n.text || '').trim();
+    if (t && !seenNotes.has(t.toLowerCase())) {
+      seenNotes.add(t.toLowerCase());
+      primary.notes.push({ text: t });
+    }
+  }
+  // Merge value if primary has none
+  if (!primary.value && dup.value) primary.value = dup.value;
+  // Track genuinely different recorded place (e.g. death certificate vs SSDI last residence)
+  if (trackAltPlace && dup.place && primary.place) {
+    const pk = normalizeCityKey(primary.place);
+    const dk = normalizeCityKey(dup.place);
+    if (dk && pk && dk !== pk && !primary.place.toLowerCase().includes(dk)) {
+      primary.altPlaces = primary.altPlaces || [];
+      if (!primary.altPlaces.some(ap => normalizeCityKey(ap) === dk)) {
+        primary.altPlaces.push(dup.place);
+      }
+    }
+  } else if (!primary.place && dup.place) {
+    primary.place = dup.place;
+  }
+}
+
+/**
+ * Deduplicates multi-source Ancestry GEDCOM artifacts losslessly:
+ * - Collapses duplicate BIRT / DEAT / BURI / BAPM / CHR tags into one richest primary record (preserving all sources & alt places)
+ * - Folds undated _MILT medal/award/branch notes into a person's dated Military Service record
+ * - Deduplicates repeated/redundant RESI & OCCU entries (e.g. undated town duplicates when a dated address in that town exists)
+ */
+function normalizeAndDeduplicateEvents(events, notesMap) {
+  // 1. Clean text, decode HTML entities, resolve @N...@ note references
+  const cleaned = events.map(ev => {
+    const resolvedNotes = (ev.notes || [])
+      .map(n => {
+        const raw = decodeGedcomEntities(n.text || '').trim();
+        if (raw.startsWith('@') && notesMap.has(raw)) {
+          return { text: decodeGedcomEntities(notesMap.get(raw).text || '').trim() };
+        }
+        return { text: raw };
+      })
+      .filter(n => n.text);
+    const val = decodeGedcomEntities(ev.value || '').trim();
+    const place = cleanGedcomPlace(ev.place || '');
+    return {
+      ...ev,
+      label: decodeGedcomEntities(ev.label || EVENT_LABELS[ev.tag] || ev.tag).trim(),
+      value: val === 'Y' && (ev.tag === 'BIRT' || ev.tag === 'DEAT') ? '' : val,
+      place,
+      notes: resolvedNotes,
+      sources: Array.from(new Set(ev.sources || [])),
+      altPlaces: [],
+    };
+  });
+
+  // Drop totally empty ghost events (no date, no place, no value, no notes) unless sole BIRT/DEAT
+  const nonGhost = cleaned.filter(ev =>
+    Boolean(ev.date?.display || ev.place || ev.value || ev.notes.length > 0)
+  );
+
+  // 2. Single-occurrence lifecycle tags: pick richest primary & merge duplicate source tags into it
+  const SINGLETON_TAGS = new Set(['BIRT', 'DEAT', 'BURI', 'BAPM', 'CHR']);
+  const bySingleton = new Map();
+  const others = [];
+
+  for (const ev of nonGhost) {
+    if (SINGLETON_TAGS.has(ev.tag)) {
+      if (!bySingleton.has(ev.tag)) bySingleton.set(ev.tag, []);
+      bySingleton.get(ev.tag).push(ev);
+    } else {
+      others.push(ev);
+    }
+  }
+
+  const result = [];
+  for (const [tag, list] of bySingleton.entries()) {
+    list.sort((a, b) => scoreEventRichness(b) - scoreEventRichness(a));
+    const primary = list[0];
+    for (let i = 1; i < list.length; i++) {
+      mergeEventInto(primary, list[i], tag === 'DEAT' || tag === 'BIRT');
+    }
+    result.push(primary);
+  }
+
+  // 3. Consolidate Military Service (_MILT): fold undated awards/notes into primary dated service
+  const miltDated = others.filter(e => e.tag === '_MILT' && e.date?.year);
+  const miltUndated = others.filter(e => e.tag === '_MILT' && !e.date?.year);
+  const nonMilt = others.filter(e => e.tag !== '_MILT');
+
+  if (miltDated.length > 0) {
+    // Deduplicate dated _MILT with same year/date
+    const keptMilt = [];
+    for (const m of miltDated) {
+      const existing = keptMilt.find(k => k.date?.year === m.date?.year && normalizeCityKey(k.place) === normalizeCityKey(m.place));
+      if (existing) mergeEventInto(existing, m, false);
+      else keptMilt.push(m);
+    }
+    // Fold undated military awards / notes into the first dated military service entry!
+    for (const u of miltUndated) {
+      const target = keptMilt[0];
+      if (u.place && !target.place.toLowerCase().includes(u.place.toLowerCase())) {
+        u.notes.unshift({ text: u.place });
+      }
+      mergeEventInto(target, u, false);
+    }
+    result.push(...keptMilt);
+  } else if (miltUndated.length > 0) {
+    // Merge multiple undated _MILT tags into one clean Military Service record
+    miltUndated.sort((a, b) => scoreEventRichness(b) - scoreEventRichness(a));
+    const primaryMilt = miltUndated[0];
+    for (let i = 1; i < miltUndated.length; i++) {
+      const dup = miltUndated[i];
+      if (dup.place && primaryMilt.place && dup.place.toLowerCase() !== primaryMilt.place.toLowerCase()) {
+        dup.notes.unshift({ text: dup.place });
+      }
+      mergeEventInto(primaryMilt, dup, false);
+    }
+    result.push(primaryMilt);
+  }
+
+  // 4. Deduplicate RESI / OCCU / EVEN / CENS / etc.
+  const datedResiCities = new Map();
+  const keptNonMilt = [];
+
+  // Process dated events first so undated duplicates can merge cleanly into them
+  const sortedNonMilt = [
+    ...nonMilt.filter(e => e.date?.year),
+    ...nonMilt.filter(e => !e.date?.year),
+  ];
+
+  for (const ev of sortedNonMilt) {
+    if (ev.tag === 'RESI') {
+      const cityKey = normalizeCityKey(ev.place);
+      if (ev.date?.year) {
+        // Deduplicate same-year same-city RESI (keep richer street address)
+        const dup = keptNonMilt.find(k =>
+          k.tag === 'RESI' && k.date?.year === ev.date.year &&
+          normalizeCityKey(k.place) === cityKey &&
+          (k.place.toLowerCase() === ev.place.toLowerCase() || !/^\d+\s/.test(ev.place))
+        );
+        if (dup) {
+          if (scoreEventRichness(ev) > scoreEventRichness(dup)) {
+            const old = { ...dup };
+            Object.assign(dup, ev);
+            mergeEventInto(dup, old, false);
+          } else {
+            mergeEventInto(dup, ev, false);
+          }
+          continue;
+        }
+        keptNonMilt.push(ev);
+        if (cityKey) datedResiCities.set(cityKey, ev);
+      } else {
+        // Undated RESI: if we already have a dated OR undated RESI in the same city, merge into it!
+        if (cityKey && datedResiCities.has(cityKey)) {
+          mergeEventInto(datedResiCities.get(cityKey), ev, false);
+          continue;
+        }
+        const existingUndated = keptNonMilt.find(k => k.tag === 'RESI' && !k.date?.year && normalizeCityKey(k.place) === cityKey);
+        if (existingUndated) {
+          if (scoreEventRichness(ev) > scoreEventRichness(existingUndated)) {
+            const old = { ...existingUndated };
+            Object.assign(existingUndated, ev);
+            mergeEventInto(existingUndated, old, false);
+          } else {
+            mergeEventInto(existingUndated, ev, false);
+          }
+          continue;
+        }
+        keptNonMilt.push(ev);
+      }
+      continue;
+    }
+
+    // Deduplicate exact same tag + date + value + place
+    const dup = keptNonMilt.find(k =>
+      k.tag === ev.tag &&
+      (k.date?.display || '') === (ev.date?.display || '') &&
+      k.value.toLowerCase() === ev.value.toLowerCase() &&
+      k.place.toLowerCase() === ev.place.toLowerCase()
+    );
+    if (dup) {
+      mergeEventInto(dup, ev, false);
+    } else {
+      keptNonMilt.push(ev);
+    }
+  }
+
+  result.push(...keptNonMilt);
+  return result;
+}
+
 export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const vaultId = options.vaultId || 'local';
@@ -251,6 +492,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           ancestryUrl: null,
           ancestryApids: [],
           ancestryRecords: [],
+          externalLinks: [],
           famc: [],
           fams: [],
           sourceIds: new Set(),
@@ -419,8 +661,10 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           if (tag === 'DATE') curEvent.date = parseGedcomDate(val);
           else if (tag === 'PLAC') curEvent.place = val.trim();
           else if (tag === 'ADDR' && !curEvent.place && val.trim()) curEvent.place = val.trim();
-          else if (tag === 'TYPE' && val) curEvent.label = val.trim();
-          else if (tag === 'NOTE') {
+          else if (tag === 'TYPE' && val) {
+            const tv = val.trim();
+            curEvent.label = /^other$/i.test(tv) ? 'Life Milestone' : tv;
+          } else if (tag === 'NOTE') {
             const ne = { text: val || '' };
             curEvent.notes.push(ne);
             curNoteTarget = { obj: ne, key: 'text' };
@@ -439,6 +683,8 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
         } else if (tag === '_APID' && val) {
           curObj.ancestryApids.push({ apid: val.trim(), sourceId: lastSourceRef });
+        } else if (tag === 'WWW' && val && /^https?:\/\//i.test(val.trim())) {
+          curObj.externalLinks.push({ url: val.trim(), sourceId: lastSourceRef });
         } else if (tag === 'SOUR') {
           curObj.citationCount++;
           if (val) { const ref = val.trim(); curObj.sourceIds.add(ref); lastSourceRef = ref; }
@@ -476,7 +722,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
         } else if (curEvent) {
           if (tag === 'DATE') curEvent.date = parseGedcomDate(val);
-          else if (tag === 'PLAC') curEvent.place = val.trim();
+          else if (tag === 'PLAC') curEvent.place = cleanGedcomPlace(val);
           else if (tag === 'SOUR') curObj.citationCount++;
         }
       } else if (lvl >= 3 && (tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
@@ -502,8 +748,8 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
 
     person.notes = person.notes
       .map(n => {
-        const t = n.text.trim();
-        if (t.startsWith('@') && notes.has(t)) return notes.get(t).text;
+        const t = decodeGedcomEntities(n.text).trim();
+        if (t.startsWith('@') && notes.has(t)) return decodeGedcomEntities(notes.get(t).text).trim();
         return t;
       })
       .filter(Boolean);
@@ -533,6 +779,24 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
         person.ancestryRecords.push(rec);
       }
     }
+    // Deduplicate direct WWW links from source citations (e.g. Find A Grave, Newspapers.com)
+    const seenExt = new Set();
+    const cleanExt = [];
+    for (const item of person.externalLinks || []) {
+      if (seenExt.has(item.url)) continue;
+      seenExt.add(item.url);
+      let label = item.sourceId ? (sources.get(item.sourceId)?.title || '') : '';
+      if (/findagrave\.com/i.test(item.url)) label = 'Find A Grave Memorial';
+      else if (/newspapers\.com/i.test(item.url)) label = 'Newspapers.com Clipping';
+      else if (!label) {
+        try { label = new URL(item.url).hostname.replace(/^www\./, ''); } catch { label = 'Archival Link'; }
+      }
+      cleanExt.push({ title: label, url: item.url });
+    }
+    person.externalLinks = cleanExt;
+
+    // Deduplicate multi-source Ancestry artifacts & fold undated military awards into primary service!
+    person.events = normalizeAndDeduplicateEvents(person.events, notes);
 
     person.birth = person.events.find(e => e.tag === 'BIRT') || person.events.find(e => e.tag === 'BAPM' || e.tag === 'CHR') || null;
     person.death = person.events.find(e => e.tag === 'DEAT') || null;
@@ -565,11 +829,21 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       person.isLiving = false;
     }
 
+    const deathSort = person.death?.date?.sortKey ?? 89999998;
     person.events.sort((a, b) => {
-      const order = { BIRT: 1, BAPM: 2, CHR: 2, DEAT: 98, BURI: 99, PROB: 100 };
-      const sa = a.date?.sortKey ?? (order[a.tag] ? order[a.tag] * 1000000 : 50000000);
-      const sb = b.date?.sortKey ?? (order[b.tag] ? order[b.tag] * 1000000 : 50000000);
-      return sa - sb;
+      const rank = (ev) => {
+        if (ev.date?.sortKey != null) {
+          const tie = ev.tag === 'BIRT' ? -2 : ev.tag === 'DEAT' ? 1 : ev.tag === 'BURI' ? 2 : 0;
+          return ev.date.sortKey * 10 + tie;
+        }
+        if (ev.tag === 'BIRT') return -1000;
+        if (ev.tag === 'BAPM' || ev.tag === 'CHR') return -900;
+        if (ev.tag === 'DEAT') return deathSort * 10 + 1;
+        if (ev.tag === 'BURI') return deathSort * 10 + 5;
+        if (ev.tag === 'PROB') return deathSort * 10 + 6;
+        return 950000000;
+      };
+      return rank(a) - rank(b);
     });
 
     person._search = [

@@ -470,9 +470,19 @@ export function isFictionalPlace(place) {
   return /\b(shire|gondor|hobbiton|buckland|michel delving|great smials|brandy hall|longbottom|budgeford|middle-earth|rivendell|mirkwood|erebor|esgaroth|bree|trollshaws)\b/i.test(place || '');
 }
 
+export function isNonGeographicPlace(place) {
+  const s = String(place || '').trim();
+  if (!s) return true;
+  if (isFictionalPlace(s)) return true;
+  // Detect non-location descriptors sometimes entered in Ancestry PLAC boxes (e.g. "WWII Veteran, US Navy...", "Cub Scout Master", "Operator Midland Parking Company")
+  if (/\b(veteran|discharged|seaman|private|corporal|sergeant|captain|company\s+[a-z]\b|scout\s+master|civil\s+war\s*-|wwii|wwi|world\s+war)\b/i.test(s)) return true;
+  if (/^(operator|owner|manager|salesman|clerk|student|business\s+card|awarded)\b/i.test(s)) return true;
+  return false;
+}
+
 export function buildPlaceMapLinks(place) {
   const pl = String(place || '').trim();
-  if (!pl || isFictionalPlace(pl)) return null;
+  if (!pl || isNonGeographicPlace(pl)) return null;
   const q = encodeURIComponent(pl);
   return {
     mapsUrl: `https://www.google.com/maps/search/?api=1&query=${q}`,

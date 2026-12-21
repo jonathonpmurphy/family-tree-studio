@@ -7,6 +7,7 @@ import { parseGedcom } from '../src/core/gedcom-parser.js';
 import { compileMergedGedcom } from '../src/core/gedcom-compiler.js';
 import { federateVaults } from '../src/core/vault-merger.js';
 import {
+  generateLifeStory,
   auditTreeHealth,
   buildGroupStoryTimeline,
   computeTimeMachineSnapshot,
@@ -246,3 +247,97 @@ test('buildTripFromPerson constructs a deterministic trip from chronological pla
   const trip = buildTripFromPerson(tree, '@I1@', false);
   assert.ok(trip.stops.length >= 2);
 });
+
+test('Ancestry GEDCOM deduplicates duplicate BIRT/DEAT/RESI, folds _MILT awards, keeps undated facts out of post-death timeline & decodes entities', () => {
+  const messyAncestryGed = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @S1@ SOUR
+1 TITL Vital Birth Index
+0 @S2@ SOUR
+1 TITL Find A Grave Index
+0 @S3@ SOUR
+1 TITL Social Security Death Index
+0 @I1@ INDI
+1 NAME Arthur /Holloway/
+1 SEX M
+1 BIRT
+2 DATE 05 DEC 1926
+2 PLAC , Chicago, Illinois, USA
+2 SOUR @S1@
+2 SOUR @S2@
+1 BIRT
+2 DATE 1926
+2 SOUR @S3@
+1 BIRT
+2 DATE 1926
+1 _MILT
+2 DATE BET 11 OCT 1944 AND 05 JUL 1946
+2 PLAC WWII Veteran, US Navy, Seaman 1st Class
+1 _MILT
+2 NOTE Awarded American Area Ribbon
+1 _MILT
+2 NOTE Awarded Victory Medal
+1 RESI
+2 DATE 1964
+2 PLAC 100 Oak St., Riverside, Illinois
+1 RESI
+2 PLAC Riverside, Cook, Illinois
+1 RESI
+2 PLAC Oak Park, Cook, Illinois
+1 RESI
+2 PLAC Oak Park, Illinois, USA
+1 OCCU Radio Technician
+1 DEAT
+2 DATE 02 SEP 2009
+2 PLAC Burbank, California
+2 SOUR @S1@
+2 SOUR @S2@
+3 DATA
+4 WWW https://www.findagrave.com/memorial/12345/arthur-holloway
+1 DEAT
+2 DATE 02 SEP 2009
+2 PLAC Oak Park, Illinois
+2 SOUR @S3@
+1 BURI
+2 PLAC Evanston, Illinois
+1 NOTE Loved fishing &amp; woodworking.
+0 TRLR`;
+
+  const tree = parseGedcom(messyAncestryGed, 'holloway.ged');
+  const p = tree.individuals.get('@I1@');
+  const story = generateLifeStory(p, tree, false);
+
+  // Exactly 1 Birth, 1 Military Service, 1 Death, 1 Burial in dated timeline
+  assert.equal(story.timeline.filter(e => e.tag === 'BIRT').length, 1);
+  assert.equal(story.timeline.filter(e => e.tag === '_MILT').length, 1);
+  assert.equal(story.timeline.filter(e => e.tag === 'DEAT').length, 1);
+  assert.equal(story.timeline.filter(e => e.tag === 'BURI').length, 1);
+
+  // Leading comma stripped on Birth place
+  assert.equal(p.birth.place, 'Chicago, Illinois, USA');
+
+  // Military service includes US Navy branch AND both folded medals
+  const milt = story.timeline.find(e => e.tag === '_MILT');
+  assert.ok(milt.detail.includes('US Navy'));
+  assert.ok(milt.detail.includes('Awarded American Area Ribbon'));
+  assert.ok(milt.detail.includes('Awarded Victory Medal'));
+
+  // Death picks 2-source Burbank, California primary + records alt place cleanly
+  const deat = story.timeline.find(e => e.tag === 'DEAT');
+  assert.ok(deat.place.startsWith('Burbank, California'));
+  assert.ok(deat.place.includes('also recorded: Oak Park, Illinois'));
+
+  // Burial immediately follows Death; NO undated facts appear after Death in timeline!
+  assert.equal(story.timeline[story.timeline.length - 2].tag, 'DEAT');
+  assert.equal(story.timeline[story.timeline.length - 1].tag, 'BURI');
+
+  // Undated Riverside merged into 1964 Riverside; 2 undated Oak Parks collapsed into 1 undated RESI
+  assert.equal(story.undatedFacts.filter(e => e.tag === 'RESI').length, 1);
+  assert.ok(story.undatedFacts.some(e => e.tag === 'OCCU' && e.detail === 'Radio Technician'));
+
+  // HTML entities decoded & Find A Grave WWW extracted
+  assert.equal(p.notes[0], 'Loved fishing & woodworking.');
+  assert.ok(p.externalLinks.some(l => l.title === 'Find A Grave Memorial'));
+});
+

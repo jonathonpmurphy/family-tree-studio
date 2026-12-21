@@ -30,7 +30,7 @@ import { renderChart, THEMES, CREST_PACKS, buildCustomTheme } from '../renderers
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
-import { isFictionalPlace, buildPlaceMapLinks, buildResearchLinks } from '../integrations/family-utilities.js';
+import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks } from '../integrations/family-utilities.js';
 import {
   loadUserPreferences,
   saveUserPreferences,
@@ -937,12 +937,32 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Chronological Timeline + Maps + Street View + Trip Replay trigger
+  const renderEventItem = (ev) => {
+    const pl = (ev.place || '').trim();
+    const mapQueryPlace = pl.replace(/\s*\(also recorded:[^)]*\)\s*$/i, '').trim();
+    const mapLinks = buildPlaceMapLinks(mapQueryPlace);
+    const metaText = [ev.detail, ev.place].filter(Boolean).join(' · ');
+    return `<li class="timeline-item">
+      <div class="tl-head">
+        <span class="tl-label">${escHtml(ev.label)}</span>
+        ${ev.date ? `<span class="tl-date">${escHtml(ev.date)}</span>` : ''}
+      </div>
+      ${metaText ? `<div class="tl-place-row">
+        <div class="tl-meta">${escHtml(metaText)}</div>
+        ${mapLinks ? `<div class="tl-map-links">
+          <a class="map-pin-link" href="${mapLinks.mapsUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps">Map ↗</a>
+          <a class="map-pin-link" href="${mapLinks.streetViewUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Street View">Street ↗</a>
+        </div>` : ''}
+      </div>` : ''}
+    </li>`;
+  };
+
+  // Chronological Timeline (dated events + Birth/Death/Burial) + Maps + Street View + Trip Replay trigger
   if (story.timeline.length > 0) {
     const uniqueRealPlaces = [];
     for (const ev of story.timeline) {
       const pl = (ev.place || '').trim();
-      if (pl && !isFictionalPlace(pl) && !uniqueRealPlaces.includes(pl)) {
+      if (pl && !isNonGeographicPlace(pl) && !uniqueRealPlaces.includes(pl)) {
         uniqueRealPlaces.push(pl);
       }
     }
@@ -962,38 +982,34 @@ function openInspector(personId) {
         <div style="display:flex;gap:5px;flex-wrap:wrap">${replayBtn}${journeyLink}</div>
       </div>
       <ul class="timeline-list">
-        ${story.timeline.map(ev => {
-          const pl = (ev.place || '').trim();
-          const mapLinks = buildPlaceMapLinks(pl);
-          const metaText = [ev.detail, ev.place].filter(Boolean).join(' · ');
-          return `<li class="timeline-item">
-          <div class="tl-head">
-            <span class="tl-label">${escHtml(ev.label)}</span>
-            ${ev.date ? `<span class="tl-date">${escHtml(ev.date)}</span>` : ''}
-          </div>
-          ${metaText ? `<div class="tl-place-row">
-            <div class="tl-meta">${escHtml(metaText)}</div>
-            ${mapLinks ? `<div class="tl-map-links">
-              <a class="map-pin-link" href="${mapLinks.mapsUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps">Map ↗</a>
-              <a class="map-pin-link" href="${mapLinks.streetViewUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Street View">Street ↗</a>
-            </div>` : ''}
-          </div>` : ''}
-        </li>`;
-        }).join('')}
+        ${story.timeline.map(renderEventItem).join('')}
       </ul>
     </div>`;
   }
 
-  // Ancestry.com & Historical Research Deep Links
+  // Additional Undated Life Facts & Records (kept separate so they never sort after Death!)
+  if (story.undatedFacts?.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Additional Life Facts &amp; Undated Records (${story.undatedFacts.length})</h3>
+      <ul class="timeline-list">
+        ${story.undatedFacts.map(renderEventItem).join('')}
+      </ul>
+    </div>`;
+  }
+
+  // Ancestry.com & Historical Research Deep Links + Extracted Citation URLs (Find A Grave / Newspapers.com)
   const researchLinks = !masked ? buildResearchLinks(person) : [];
-  if (researchLinks.length > 0 || (!masked && person.ancestryRecords?.length > 0)) {
+  const allRecordLinks = !masked
+    ? [...(person.externalLinks || []), ...(person.ancestryRecords || [])]
+    : [];
+  if (researchLinks.length > 0 || allRecordLinks.length > 0) {
     html += `<div class="insp-section">
       <h3>Ancestry &amp; Archival Research</h3>
       <div class="rel-chips">
         ${researchLinks.map(l => `<a class="rel-chip ${l.primary ? 'rel-chip-accent' : ''}" href="${l.url}" target="_blank" rel="noopener noreferrer"><span>${escHtml(l.label)} ↗</span></a>`).join('')}
       </div>
-      ${person.ancestryRecords?.length > 0 ? `<ul class="source-list" style="margin-top:8px">
-        ${person.ancestryRecords.slice(0, 8).map(r => `<li><a class="ext-link" href="${r.url}" target="_blank" rel="noopener noreferrer">${escHtml(r.title)} ↗</a></li>`).join('')}
+      ${allRecordLinks.length > 0 ? `<ul class="source-list" style="margin-top:8px">
+        ${allRecordLinks.slice(0, 12).map(r => `<li><a class="ext-link" href="${r.url}" target="_blank" rel="noopener noreferrer">${escHtml(r.title)} ↗</a></li>`).join('')}
       </ul>` : ''}
     </div>`;
   }

@@ -63,41 +63,95 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     };
   }
 
-  const timeline = [];
+  const datedTimeline = [];
+  const undatedFacts = [];
+
+  const birthYear = person.birth?.date?.year ?? null;
+  const deathSortKey = person.death?.date?.sortKey ?? null;
+
+  const formatEventDetail = (ev) => {
+    const bits = [];
+    if (ev.value) bits.push(ev.value);
+    for (const n of ev.notes || []) {
+      const t = (n.text || '').trim();
+      if (t && !bits.some(b => b.toLowerCase() === t.toLowerCase())) bits.push(t);
+    }
+    return bits.join(' · ');
+  };
+
   for (const ev of person.events) {
-    timeline.push({
+    const hasYear = ev.date?.year != null;
+    let place = ev.place || '';
+    let detail = formatEventDetail(ev);
+    // When Ancestry users store military branch/rank in PLAC, lead with branch/rank before medals!
+    if (ev.tag === '_MILT' && place && /\b(veteran|navy|army|air\s+force|marines|coast\s+guard|discharged|seaman|civil\s+war|wwii|wwi)\b/i.test(place)) {
+      detail = [place, detail].filter(Boolean).join(' · ');
+      place = '';
+    }
+    if (ev.altPlaces?.length) {
+      const altNote = `also recorded: ${ev.altPlaces.join('; ')}`;
+      if (place) place = `${place} (${altNote})`;
+      else detail = detail ? `${detail} (${altNote})` : altNote;
+    }
+    const entry = {
       tag: ev.tag,
       label: ev.label,
       date: ev.date?.display || '',
       year: ev.date?.year ?? null,
-      sortKey: ev.date?.sortKey ?? (ev.tag === 'BIRT' ? 0 : ev.tag === 'DEAT' ? 99999998 : ev.tag === 'BURI' ? 99999999 : 50000000),
-      place: ev.place || '',
-      detail: ev.value || '',
+      place,
+      detail,
       notes: (ev.notes || []).map(n => n.text).filter(Boolean),
-    });
+    };
+
+    // Always place Birth, Death, Burial, and any dated event in the chronological timeline.
+    // Undated Burial anchors immediately after Death; undated Birth anchors at the top.
+    if (hasYear) {
+      const tieOffset = ev.tag === 'BIRT' ? -2 : (ev.tag === 'BAPM' || ev.tag === 'CHR') ? -1 : ev.tag === 'DEAT' ? 1 : ev.tag === 'BURI' ? 2 : 0;
+      datedTimeline.push({ ...entry, sortKey: ev.date.sortKey * 10 + tieOffset });
+    } else if (ev.tag === 'BIRT' || ev.tag === 'BAPM' || ev.tag === 'CHR') {
+      datedTimeline.push({ ...entry, sortKey: ev.tag === 'BIRT' ? -1000 : -900 });
+    } else if (ev.tag === 'DEAT') {
+      datedTimeline.push({ ...entry, sortKey: 899999980 });
+    } else if (ev.tag === 'BURI' || ev.tag === 'PROB') {
+      const anchor = deathSortKey ? deathSortKey * 10 + (ev.tag === 'BURI' ? 5 : 6) : 899999990;
+      datedTimeline.push({ ...entry, sortKey: anchor });
+    } else {
+      undatedFacts.push(entry);
+    }
   }
 
   for (const g of spouseGroups) {
     const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'spouse';
     if (g.family.marriage) {
       const m = g.family.marriage;
-      timeline.push({
-        tag: 'MARR',
-        label: `Married ${spName}`,
-        date: m.date?.display || '',
-        year: m.date?.year ?? null,
-        sortKey: m.date?.sortKey ?? 45000000,
-        place: m.place || '',
-        detail: '',
-        notes: [],
-      });
+      if (m.date?.sortKey != null) {
+        datedTimeline.push({
+          tag: 'MARR',
+          label: `Married ${spName}`,
+          date: m.date.display || '',
+          year: m.date.year ?? null,
+          sortKey: m.date.sortKey * 10,
+          place: m.place || '',
+          detail: '',
+          notes: [],
+        });
+      } else {
+        undatedFacts.push({
+          tag: 'MARR',
+          label: `Married ${spName}`,
+          date: '',
+          year: null,
+          place: m.place || '',
+          detail: '',
+          notes: [],
+        });
+      }
     } else if (g.spouse) {
-      timeline.push({
+      undatedFacts.push({
         tag: 'MARR',
         label: `Partner / Spouse: ${spName}`,
         date: '',
         year: null,
-        sortKey: 45000000,
         place: '',
         detail: '',
         notes: [],
@@ -107,20 +161,33 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     for (const ch of g.children) {
       const cName = displayName(ch, maskLiving);
       const b = ch.birth;
-      timeline.push({
-        tag: 'CHILD',
-        label: `Child born: ${cName}`,
-        date: b?.date?.display || '',
-        year: b?.date?.year ?? null,
-        sortKey: b?.date?.sortKey ?? 48000000,
-        place: b?.place || '',
-        detail: '',
-        notes: [],
-      });
+      if (b?.date?.sortKey != null) {
+        datedTimeline.push({
+          tag: 'CHILD',
+          label: `Child born: ${cName}`,
+          date: b.date.display || '',
+          year: b.date.year ?? null,
+          sortKey: b.date.sortKey * 10,
+          place: b.place || '',
+          detail: '',
+          notes: [],
+        });
+      } else {
+        undatedFacts.push({
+          tag: 'CHILD',
+          label: `Child: ${cName}`,
+          date: '',
+          year: null,
+          place: b?.place || '',
+          detail: '',
+          notes: [],
+        });
+      }
     }
   }
 
-  timeline.sort((a, b) => a.sortKey - b.sortKey);
+  datedTimeline.sort((a, b) => a.sortKey - b.sortKey);
+  const timeline = datedTimeline;
 
   const parts = [];
   const bDate = person.birth?.date?.display;
@@ -197,6 +264,14 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     }
     draftLines.push('');
   }
+  if (undatedFacts.length > 0) {
+    draftLines.push('ADDITIONAL LIFE FACTS & UNDATED RECORDS:');
+    for (const item of undatedFacts) {
+      const bits = [item.label, item.detail, item.place].filter(Boolean);
+      draftLines.push(`• ${bits.join(' — ')}`);
+    }
+    draftLines.push('');
+  }
   if (resolvedSources.length > 0) {
     draftLines.push(`DOCUMENTED SOURCES (${person.citationCount} citations across ${resolvedSources.length} records):`);
     for (const s of resolvedSources.slice(0, 20)) draftLines.push(`• ${s}`);
@@ -206,6 +281,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     name,
     summary: parts.join(' '),
     timeline,
+    undatedFacts,
     notes: person.notes,
     sources: resolvedSources,
     plainText: draftLines.join('\n').trim(),
@@ -713,11 +789,15 @@ export function computeVeteransRoll(tree, maskLiving = false) {
       name: displayName(p, maskLiving),
       lifespan: formatLifespan(p, maskLiving),
       origin: p.origin,
-      records: miltEvents.map(e => ({
-        date: e.date?.display || '',
-        detail: e.value || e.label || 'Military Service',
-        place: e.place || '',
-      })),
+      records: miltEvents.map(e => {
+        const noteParts = (e.notes || []).map(n => n.text?.trim()).filter(Boolean);
+        const detail = [e.value, ...noteParts].filter(Boolean).join(' · ') || e.place || e.label || 'Military Service';
+        return {
+          date: e.date?.display || '',
+          detail,
+          place: e.place && e.place !== detail ? e.place : '',
+        };
+      }),
     });
   }
   vets.sort((a, b) => (a.records[0]?.date || '9999').localeCompare(b.records[0]?.date || '9999'));
@@ -798,8 +878,11 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
   for (const ev of story.timeline) {
     const pl = (ev.place || '').trim();
     if (!pl || pl.toLowerCase() === lastPlace.toLowerCase()) continue;
-    lastPlace = pl;
+    // Skip non-geographic descriptors sometimes stored in Ancestry PLAC boxes (e.g. "WWII Veteran, US Navy...")
+    if (/\b(veteran|discharged|seaman|scout\s+master)\b/i.test(pl)) continue;
     const geo = geoHelpers?.geocodePlace ? geoHelpers.geocodePlace(pl) : null;
+    if (geoHelpers?.geocodePlace && !geo) continue;
+    lastPlace = pl;
     rawStops.push({
       id: `stop_${rawStops.length + 1}`,
       title: pl,
