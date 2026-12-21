@@ -80,19 +80,38 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     }
   }
 
-  // 3. Family pets
+  // 3. Family pets (with optional pet photo stored in media/pets/)
   const pets = Array.isArray(draft.pets) ? draft.pets : [];
   if (pets.length > 0) {
     const path = `pets/pets-${ts}.json`;
-    const cleaned = pets.map(({ _draft, ...rest }) => rest);
+    const cleaned = [];
+    for (let i = 0; i < pets.length; i++) {
+      const { _draft, photoDataUrl, photoUrl, ...rest } = pets[i] || {};
+      let photoPath = rest.photoPath || '';
+      if (photoDataUrl) {
+        const pm = String(photoDataUrl).match(/^data:image\/(\w+);base64,(.+)$/);
+        if (pm) {
+          const ext = pm[1] === 'png' ? 'png' : 'jpg';
+          const pSlug = slugify(rest.name || `pet-${i + 1}`, `pet-${i + 1}`);
+          photoPath = `media/pets/${pSlug}-${ts}.${ext}`;
+          commits.push({
+            path: photoPath,
+            kind: 'documents',
+            contentBase64: pm[2],
+            message: `media(pet): add photo for ${rest.name || 'family pet'} by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+          });
+        }
+      }
+      cleaned.push({ ...rest, ...(photoPath ? { photoPath } : {}) });
+    }
     commits.push({
       path,
       kind: 'pets',
       contentUtf8: JSON.stringify(cleaned, null, 2) + '\n',
       message: `pets: add ${pets.length} family pet(s) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
     });
-    for (const pt of pets) {
-      summaryRows.push(`| Family Pet 🐾 | \`${(pt.owners || []).join(', ')}\` | **${pt.name}** (${pt.species || 'Pet'}) |`);
+    for (const pt of cleaned) {
+      summaryRows.push(`| Family Pet 🐾 | \`${(pt.owners || []).join(', ')}\` | **${pt.name}** (${pt.species || 'Pet'})${pt.photoPath ? ` · Photo: \`${pt.photoPath}\`` : ''} |`);
     }
   }
 
@@ -342,6 +361,54 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ state: 'closed' }),
       });
+    },
+
+    async getCapabilities() {
+      if (!token) return { hasToken: false, ownerLogin: '', canCreateRepo: false };
+      try {
+        const res = await fetcher(`${apiBase}/user`, { headers: headers() });
+        if (!res.ok) return { hasToken: true, ownerLogin: '', canCreateRepo: false };
+        const scopes = String(res.headers.get('x-oauth-scopes') || '').toLowerCase();
+        const user = await res.json().catch(() => ({}));
+        // Classic PAT with 'repo' scope can create private repos; fine-grained PATs have empty x-oauth-scopes and may or may not have Administration:Write
+        const hasClassicRepo = scopes.split(',').map(s => s.trim()).includes('repo');
+        return {
+          hasToken: true,
+          ownerLogin: user?.login || '',
+          canCreateRepo: hasClassicRepo || scopes === '',
+          tokenKind: scopes ? 'classic' : 'fine_grained',
+        };
+      } catch {
+        return { hasToken: true, ownerLogin: '', canCreateRepo: false };
+      }
+    },
+
+    async createPrivateRepo({ name, description = '', organization = '' }) {
+      const cleanName = String(name || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 64);
+      if (!cleanName) throw new Error('Valid repository name required');
+      const endpoint = organization
+        ? `/orgs/${encodeURIComponent(organization)}/repos`
+        : '/user/repos';
+      const data = await ghJson(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          description: description || 'Private hermetic family archive powered by Family Tree Studio',
+          private: true,
+          auto_init: true,
+        }),
+      });
+      return {
+        fullName: data.full_name,
+        htmlUrl: data.html_url,
+        defaultBranch: data.default_branch || 'main',
+      };
     },
   };
 }

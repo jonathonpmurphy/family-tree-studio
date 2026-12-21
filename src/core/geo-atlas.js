@@ -70,9 +70,22 @@ const US_STATE_COORDS = {
 const CITY_COORDS = [
   // United States — Cities, Suburbs, Parks & Landmarks
   ['denver', 39.739, -104.99, 'Denver, CO'],
+  ['aurora, co', 39.729, -104.832, 'Aurora, CO'],
+  ['aurora, colorado', 39.729, -104.832, 'Aurora, CO'],
   ['lakewood', 39.705, -105.081, 'Lakewood, CO'],
   ['littleton', 39.613, -105.017, 'Littleton, CO'],
   ['arvada', 39.803, -105.087, 'Arvada, CO'],
+  ['thornton', 39.868, -104.972, 'Thornton, CO'],
+  ['westminster', 39.837, -105.037, 'Westminster, CO'],
+  ['centennial', 39.581, -104.877, 'Centennial, CO'],
+  ['broomfield', 39.921, -105.087, 'Broomfield, CO'],
+  ['englewood', 39.648, -104.988, 'Englewood, CO'],
+  ['wheat ridge', 39.766, -105.077, 'Wheat Ridge, CO'],
+  ['highlands ranch', 39.554, -104.969, 'Highlands Ranch, CO'],
+  ['parker', 39.519, -104.761, 'Parker, CO'],
+  ['castle rock', 39.372, -104.856, 'Castle Rock, CO'],
+  ['longmont', 40.167, -105.102, 'Longmont, CO'],
+  ['loveland', 40.398, -105.075, 'Loveland, CO'],
   ['golden', 39.756, -105.221, 'Golden, CO'],
   ['fort collins', 40.585, -105.084, 'Fort Collins, CO'],
   ['boulder', 40.015, -105.27, 'Boulder, CO'],
@@ -1212,3 +1225,281 @@ export function buildConvergenceHomesFromEvent(tree, eventObj) {
     _generated: 'convergence',
   };
 }
+
+/* ---------- Auto-Generator 5: Travel Email Confirmations -> Animated Trip ---------- */
+
+const AIRPORT_TO_CITY = {
+  DEN: 'Denver, CO', ORD: 'Chicago, IL', MDW: 'Chicago, IL', MCO: 'Orlando, FL',
+  TPA: 'Tampa, FL', MIA: 'Miami, FL', FLL: 'Fort Lauderdale, FL', PHX: 'Phoenix, AZ',
+  SAN: 'San Diego, CA', LAX: 'Los Angeles, CA', SFO: 'San Francisco, CA', OAK: 'Oakland, CA',
+  SJC: 'San Jose, CA', SMF: 'Sacramento, CA', SEA: 'Seattle, WA', PDX: 'Portland, OR',
+  LAS: 'Las Vegas, NV', SLC: 'Salt Lake City, UT', BNA: 'Nashville, TN', ATL: 'Atlanta, GA',
+  JFK: 'New York, NY', LGA: 'New York, NY', EWR: 'Newark, NJ', BOS: 'Boston, MA',
+  DCA: 'Washington, DC', IAD: 'Washington, DC', PHL: 'Philadelphia, PA', DFW: 'Dallas, TX',
+  IAH: 'Houston, TX', AUS: 'Austin, TX', MSP: 'Minneapolis, MN', DTW: 'Detroit, MI',
+  IND: 'Indianapolis, IN', CLT: 'Charlotte, NC', RDU: 'Raleigh, NC', HNL: 'Honolulu, HI',
+  GDL: 'Guadalajara, Mexico', MEX: 'Mexico City, Mexico', CUN: 'Cancun, Mexico',
+  YYZ: 'Toronto, Canada', YVR: 'Vancouver, Canada', YUL: 'Montreal, Canada',
+  LHR: 'London, England', LGW: 'London, England', DUB: 'Dublin, Ireland', SNN: 'Shannon, Ireland',
+  CDG: 'Paris, France', FCO: 'Rome, Italy', MXP: 'Milan, Italy', VCE: 'Venice, Italy',
+  AMS: 'Amsterdam, Netherlands', FRA: 'Frankfurt, Germany', MUC: 'Munich, Germany',
+  ZRH: 'Zurich, Switzerland', MAD: 'Madrid, Spain', BCN: 'Barcelona, Spain',
+  LIS: 'Lisbon, Portugal', ATH: 'Athens, Greece', KEF: 'Reykjavik, Iceland',
+  NRT: 'Tokyo, Japan', HND: 'Tokyo, Japan', SYD: 'Sydney, Australia', AKL: 'Auckland, New Zealand',
+};
+
+/**
+ * Parses pasted flight/hotel/train/rental confirmation emails into a geocoded custom trip
+ * with accurate transport modes (✈️ Flight, 🚂 Train, 🚗 Road Trip, 🏨 Stay).
+ */
+export function buildTripFromEmailText(rawText, opts = {}) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const rawStops = [];
+  const pushStop = (placeLabel, dateStr, modeObj, story, highlight = '') => {
+    const geo = geocodePlace(placeLabel);
+    if (!geo || geo.fictional) return;
+    const prev = rawStops[rawStops.length - 1];
+    if (prev && prev.geoLabel === geo.label && prev.date === (dateStr || prev.date)) return;
+    rawStops.push({
+      id: `mail_${rawStops.length + 1}`,
+      title: geo.label,
+      geoLabel: geo.label,
+      date: dateStr || `Leg ${rawStops.length + 1}`,
+      lat: geo.lat,
+      lng: geo.lng,
+      modeOverride: modeObj,
+      story,
+      highlight,
+    });
+  };
+
+  const dateRe = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/i;
+  let currentDate = '';
+
+  for (const line of lines) {
+    const dm = line.match(dateRe);
+    if (dm) currentDate = dm[1];
+
+    // 1. Flight airport code legs: "DEN -> MCO", "DEN to ORD", "Flight UA 412 DEN - FCO"
+    const legMatch = line.match(/\b([A-Z]{3})\s*(?:->|→|to|–|-)\s*([A-Z]{3})\b/);
+    if (legMatch && AIRPORT_TO_CITY[legMatch[1]] && AIRPORT_TO_CITY[legMatch[2]]) {
+      const fromCity = AIRPORT_TO_CITY[legMatch[1]];
+      const toCity = AIRPORT_TO_CITY[legMatch[2]];
+      if (rawStops.length === 0) {
+        pushStop(fromCity, currentDate, { id: 'home', label: 'Departure', emoji: '🛫' }, `Departed ${fromCity} (${legMatch[1]}).`, line.slice(0, 120));
+      }
+      pushStop(toCity, currentDate, { id: 'flight', label: 'Flight', emoji: '✈️' }, `Flew ${legMatch[1]} → ${legMatch[2]} to ${toCity}.`, line.slice(0, 120));
+      continue;
+    }
+
+    // 2. Train / Rail / Amtrak / Eurostar lines
+    if (/\b(train|amtrak|rail|eurostar|shinkansen|tgv)\b/i.test(line)) {
+      const geo = geocodePlace(line);
+      if (geo && !geo.fictional) {
+        pushStop(geo.label, currentDate, { id: 'train', label: 'Train', emoji: '🚂' }, line.slice(0, 200), 'Rail Confirmation');
+        continue;
+      }
+    }
+
+    // 3. Hotel / Airbnb / Check-in lines
+    if (/\b(hotel|resort|inn|marriott|hilton|hyatt|airbnb|vrbo|check-?in|stay|lodge|suites?)\b/i.test(line)) {
+      const geo = geocodePlace(line);
+      if (geo && !geo.fictional) {
+        pushStop(geo.label, currentDate, { id: 'stay', label: 'Stay', emoji: '🏨' }, line.slice(0, 200), 'Lodging Confirmation');
+        continue;
+      }
+    }
+
+    // 4. Rental car / Drive lines or standalone city lines with dates
+    if (/\b(rental|avis|hertz|national|enterprise|drive|road\s*trip|ferry|cruise)\b/i.test(line) || dm) {
+      const geo = geocodePlace(line);
+      if (geo && !geo.fictional) {
+        const isBoat = /\b(ferry|cruise|sail|boat)\b/i.test(line);
+        const modeObj = isBoat
+          ? { id: 'boat', label: 'Ferry / Cruise', emoji: '⛵' }
+          : { id: 'drive', label: 'Road Trip', emoji: '🚗' };
+        pushStop(geo.label, currentDate, modeObj, line.slice(0, 200), '');
+      }
+    }
+  }
+
+  if (rawStops.length === 0) return null;
+  const stops = finalizeGeoTripStops(rawStops).map((s, idx) => ({
+    ...s,
+    mode: rawStops[idx]?.modeOverride || s.mode,
+  }));
+  const totalMiles = stops.reduce((sum, s) => sum + (s.milesFromPrev || 0), 0);
+  const autoTitle = opts.title?.trim() || `${stops[0].title.split(',')[0]} → ${stops[stops.length - 1].title.split(',')[0]} Trip`;
+
+  return {
+    id: `trip-email-${Date.now()}`,
+    kind: 'trip',
+    showTransport: true,
+    title: autoTitle,
+    subtitle: `${stops.length} stops · ~${totalMiles.toLocaleString()} miles · parsed from travel confirmations`,
+    mapTheme: 'atlas',
+    geoBounds: computeGeoBounds(stops),
+    totalMiles,
+    participants: opts.participantIds || [],
+    stops,
+    _generated: 'email',
+  };
+}
+
+/* ---------- Auto-Generator 6: Google Maps URL or Timeline JSON -> Animated Trip ---------- */
+
+/**
+ * Accepts EITHER:
+ *  - A Google Maps Directions URL (`https://www.google.com/maps/dir/Denver,+CO/Moab,+UT/...`), OR
+ *  - A Google Takeout / Google Maps Timeline JSON (`timelineObjects` with `placeVisit`/`activitySegment` or `semanticSegments`)
+ * and builds a playable 3D trip with exact coordinates & transport modes.
+ */
+export function buildTripFromGoogleMapsInput(input, opts = {}) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  const rawStops = [];
+
+  // Branch 1: Google Maps Directions URL (/maps/dir/stop1/stop2/...)
+  if (/google\.com\/maps\/dir\//i.test(raw)) {
+    const afterDir = raw.split(/\/maps\/dir\//i)[1] || '';
+    const pathOnly = afterDir.split(/[?#]/)[0];
+    const parts = pathOnly
+      .split('/')
+      .map(seg => decodeURIComponent(seg.replace(/\+/g, ' ')).trim())
+      .filter(seg => seg && !seg.startsWith('@') && !seg.startsWith('data='));
+
+    for (const part of parts) {
+      const geo = geocodePlace(part);
+      if (!geo || geo.fictional) continue;
+      rawStops.push({
+        id: `gmaps_${rawStops.length + 1}`,
+        title: part,
+        date: `Stop ${rawStops.length + 1}`,
+        lat: geo.lat,
+        lng: geo.lng,
+        story: `Route stop from Google Maps: ${part}.`,
+        highlight: 'Google Maps Route',
+      });
+    }
+  } else if (raw.startsWith('{') || raw.startsWith('[')) {
+    // Branch 2: Google Maps Timeline / Takeout JSON
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+
+    const objs = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed.timelineObjects)
+          ? parsed.timelineObjects
+          : (Array.isArray(parsed.semanticSegments) ? parsed.semanticSegments : []));
+
+    const parseE7 = (v) => (typeof v === 'number' ? (Math.abs(v) > 180 ? v / 1e7 : v) : null);
+    const parseLatLngStr = (s) => {
+      const m = String(s || '').match(/(-?\d+(?:\.\d+)?)°?,\s*(-?\d+(?:\.\d+)?)°?/);
+      return m ? { lat: parseFloat(m[1]), lng: parseFloat(m[2]) } : null;
+    };
+
+    for (const item of objs) {
+      if (item.placeVisit?.location) {
+        const loc = item.placeVisit.location;
+        const lat = parseE7(loc.latitudeE7);
+        const lng = parseE7(loc.longitudeE7);
+        if (lat == null || lng == null) continue;
+        const ts = item.placeVisit.duration?.startTimestamp || '';
+        const dateStr = ts ? ts.slice(0, 10) : `Stop ${rawStops.length + 1}`;
+        const label = loc.name || loc.address || `${lat.toFixed(2)}, ${lng.toFixed(2)}`;
+        rawStops.push({
+          id: `gm_${rawStops.length + 1}`,
+          title: label,
+          date: dateStr,
+          lat,
+          lng,
+          story: loc.address ? `Visited ${loc.name || 'stop'} (${loc.address}).` : `Visited ${label}.`,
+          highlight: loc.name || '',
+        });
+      } else if (item.visit?.topCandidate?.placeLocation?.latLng) {
+        const ll = parseLatLngStr(item.visit.topCandidate.placeLocation.latLng);
+        if (!ll) continue;
+        const dateStr = (item.startTime || '').slice(0, 10) || `Stop ${rawStops.length + 1}`;
+        const label = item.visit.topCandidate.name
+          || nearestKnownPlace(ll.lat, ll.lng)
+          || item.visit.topCandidate.semanticType
+          || `${ll.lat.toFixed(2)}, ${ll.lng.toFixed(2)}`;
+        rawStops.push({
+          id: `gm_${rawStops.length + 1}`,
+          title: label,
+          date: dateStr,
+          lat: ll.lat,
+          lng: ll.lng,
+          story: `Timeline stop recorded on ${dateStr}.`,
+          highlight: '',
+        });
+      } else if (item.activitySegment?.endLocation) {
+        const loc = item.activitySegment.endLocation;
+        const lat = parseE7(loc.latitudeE7);
+        const lng = parseE7(loc.longitudeE7);
+        if (lat == null || lng == null) continue;
+        const act = String(item.activitySegment.activityType || '').toUpperCase();
+        const modeOverride = act.includes('FLY') ? { id: 'flight', label: 'Flight', emoji: '✈️' }
+          : act.includes('TRAIN') || act.includes('RAIL') ? { id: 'train', label: 'Train', emoji: '🚂' }
+            : act.includes('WALK') || act.includes('HIK') ? { id: 'walk', label: 'Walk / Hike', emoji: '🥾' }
+              : act.includes('FERRY') || act.includes('BOAT') ? { id: 'boat', label: 'Boat / Ferry', emoji: '⛵' }
+                : { id: 'drive', label: 'Drive', emoji: '🚗' };
+        const dateStr = (item.activitySegment.duration?.startTimestamp || '').slice(0, 10) || `Leg ${rawStops.length + 1}`;
+        rawStops.push({
+          id: `gm_${rawStops.length + 1}`,
+          title: loc.name || loc.address || `${lat.toFixed(2)}, ${lng.toFixed(2)}`,
+          date: dateStr,
+          lat,
+          lng,
+          modeOverride,
+          story: `Traveled via ${modeOverride.label.toLowerCase()} on ${dateStr}.`,
+          highlight: modeOverride.label,
+        });
+      }
+    }
+  } else {
+    return null;
+  }
+
+  // Cluster stops within 2 miles to avoid noisy adjacent pins from Timeline exports
+  const compact = [];
+  for (const st of rawStops) {
+    const prev = compact[compact.length - 1];
+    if (prev && haversineMiles(prev.lat, prev.lng, st.lat, st.lng) < 2) {
+      if (st.modeOverride) prev.modeOverride = st.modeOverride;
+      continue;
+    }
+    compact.push(st);
+  }
+
+  if (compact.length === 0) return null;
+  const stops = finalizeGeoTripStops(compact).map((s, idx) => ({
+    ...s,
+    mode: compact[idx]?.modeOverride || s.mode,
+  }));
+  const totalMiles = stops.reduce((sum, s) => sum + (s.milesFromPrev || 0), 0);
+  const autoTitle = opts.title?.trim() || `${stops[0].title.split(',')[0]} → ${stops[stops.length - 1].title.split(',')[0]} Map Trip`;
+
+  return {
+    id: `trip-gmaps-${Date.now()}`,
+    kind: 'trip',
+    showTransport: true,
+    title: autoTitle,
+    subtitle: `${stops.length} stops · ~${totalMiles.toLocaleString()} miles · imported from Google Maps`,
+    mapTheme: 'atlas',
+    geoBounds: computeGeoBounds(stops),
+    totalMiles,
+    participants: opts.participantIds || [],
+    stops,
+    _generated: 'google_maps',
+  };
+}
+

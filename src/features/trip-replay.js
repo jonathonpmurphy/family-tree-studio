@@ -11,6 +11,7 @@
  * - Save any generated or edited trip cleanly into the Draft Basket (trips/<id>.json)!
  */
 
+import { displayName } from '../core/gedcom-parser.js';
 import { buildTripFromPerson } from '../core/analytics.js';
 import {
   geocodePlace,
@@ -21,10 +22,14 @@ import {
   buildTripFromExifPhotos,
   buildTripFromIcsCalendar,
   buildTripFromItineraryText,
+  buildTripFromEmailText,
+  buildTripFromGoogleMapsInput,
   buildConvergenceHomesFromEvent,
 } from '../core/geo-atlas.js';
+import { renderMiddleEarthAtlasSvg } from '../renderers/middle-earth-atlas.js';
 import { ensureMapLibreLoaded, mountTripFlyoverMapLibre } from '../renderers/live-map-engine.js';
 import { parseExifFromJpegBuffer } from '../integrations/family-utilities.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,6 +38,7 @@ function esc(s) {
 function buildMapSvg(trip, activeIdx, showConvergence) {
   const stops = trip.stops || [];
   const isME = trip.mapTheme === 'middle-earth';
+  const showTransport = trip.showTransport !== false && trip.kind !== 'life_journey';
   const W = 720, H = 330;
 
   // Project stops cleanly: real lat/lng uses shared geographic bounds so landmasses & pins align 100%!
@@ -50,23 +56,9 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
     return { x: ((pt.x ?? 50) / 100) * W, y: ((pt.y ?? 50) / 100) * H };
   };
 
-  // Stylized cartographic terrain silhouettes (Middle-earth OR True Natural Earth World/US Atlas)
+  // Illustrated Tolkien Middle-earth parchment OR True Natural Earth World/US Atlas
   const terrain = isME
-    ? `<g opacity="0.28" fill="none" stroke="#8C7A5B" stroke-width="1.2">
-        <path d="M 35 165 Q 85 135 135 165 Q 175 182 215 162" stroke-width="1.3"/>
-        <path d="M 342 40 L 356 82 L 346 118 L 368 158 L 355 215 L 372 285" stroke="#5A4F3C" stroke-width="2.2" stroke-dasharray="3 2"/>
-        <path d="M 332 76 L 346 52 L 360 76 M 345 128 L 360 98 L 374 128 M 348 184 L 364 152 L 380 184" stroke="#6E5F47" stroke-width="1.3"/>
-        <ellipse cx="508" cy="138" rx="68" ry="48" fill="#5D755A" fill-opacity="0.26" stroke="#4D664A" stroke-dasharray="4 3"/>
-        <polygon points="612,92 628,58 644,92" fill="#8C7A5B" fill-opacity="0.3" stroke="#5A4F3C" stroke-width="1.6"/>
-        <path d="M 548 104 Q 572 114 590 120" stroke="#4D788D" stroke-width="2.2"/>
-        <ellipse cx="594" cy="124" rx="14" ry="8" fill="#4D788D" fill-opacity="0.35" stroke="#4D788D"/>
-      </g>
-      <g font-family="Newsreader, Georgia, serif" font-style="italic" font-size="11" fill="#5A4E3B" opacity="0.88">
-        <text x="64" y="198">The Shire</text>
-        <text x="304" y="256">Misty Mountains</text>
-        <text x="480" y="198">Mirkwood</text>
-        <text x="598" y="48">Erebor</text>
-      </g>`
+    ? renderMiddleEarthAtlasSvg(W, H, { isDark: false, rx: 13 })
     : useRealAtlas
       ? renderWorldAtlasSvgLayer(W, H, bounds, {
           isDark: false,
@@ -123,7 +115,7 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
       dots += `<g class="trip-stop-dot" data-stop-idx="${idx}" style="cursor:pointer">
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="rgba(30,66,55,0.18)"/>
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10.5" fill="#1E4237" stroke="#F9F6EE" stroke-width="2.2"/>
-        <text x="${cx.toFixed(1)}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" font-size="11">${st.mode?.emoji || '📍'}</text>
+        <text x="${cx.toFixed(1)}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" font-size="11">${showTransport ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '🏠')}</text>
       </g>`;
     } else {
       dots += `<g class="trip-stop-dot" data-stop-idx="${idx}" style="cursor:pointer">
@@ -161,20 +153,37 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
   </svg>`;
 }
 
-function buildStoryCardHtml(stop) {
+function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
   if (!stop) return '';
+  const isLife = trip?.kind === 'life_journey' || trip?.showTransport === false;
   const photosStrip = stop?.photos?.length
     ? `<div class="trip-photo-strip">${stop.photos.slice(0, 8).map(ph => ph.previewUrl
         ? `<figure class="trip-thumb"><img src="${ph.previewUrl}" alt="${esc(ph.fileName)}" /><figcaption>${esc(ph.dateTaken || ph.fileName)}</figcaption></figure>`
         : '').join('')}</div>`
     : '';
+  const eyebrowParts = [
+    stop.date,
+    stop.chapter || stop.subtitle,
+    stop.region,
+    (!isLife && stop.milesFromPrev > 0) ? `~${stop.milesFromPrev.toLocaleString()} mi` : '',
+  ].filter(Boolean);
+  const badgeHtml = isLife
+    ? `<span class="sev-pill sev-info">${stop.mode?.emoji || '📍'} ${esc(stop.mode?.label || 'Life Chapter')}</span>`
+    : `<span class="sev-pill sev-info">${stop.mode?.emoji || '🧭'} ${esc(stop.mode?.label || 'Journey')}</span>`;
+  const removeBtnHtml = (trip?.stops?.length || 0) > 1
+    ? `<button type="button" class="aka-edit-link" data-remove-stop-idx="${activeIdx}" title="Remove this stop if inaccurate or unneeded">✕ Remove stop</button>`
+    : '';
+
   return `<div class="trip-story-card">
     <div class="trip-card-head">
       <div>
-        <div class="trip-eyebrow">${esc([stop.date, stop.chapter || stop.subtitle, stop.region, stop.milesFromPrev > 0 ? `~${stop.milesFromPrev.toLocaleString()} mi` : ''].filter(Boolean).join(' · '))}</div>
+        <div class="trip-eyebrow">${esc(eyebrowParts.join(' · '))}</div>
         <h3 class="trip-stop-title">${esc(stop.title)}</h3>
       </div>
-      <span class="sev-pill sev-info">${stop.mode?.emoji || '🧭'} ${esc(stop.mode?.label || 'Journey')}</span>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        ${badgeHtml}
+        ${removeBtnHtml}
+      </div>
     </div>
     <p class="trip-stop-body">${esc(stop.story)}</p>
     ${stop.highlight ? `<div class="trip-highlight"><strong>Highlight:</strong> ${esc(stop.highlight)}</div>` : ''}
@@ -275,7 +284,7 @@ export function renderTripReplayModal({
 
     // Update story card slot
     const storySlot = container.querySelector('#trip-story-slot');
-    if (storySlot) storySlot.innerHTML = buildStoryCardHtml(stop);
+    if (storySlot) storySlot.innerHTML = buildStoryCardHtml(stop, trip, activeStop);
 
     // Either fly the live 3D MapLibre camera OR re-render the SVG fallback / Middle-earth parchment
     if (activeTripMap) {
@@ -330,6 +339,7 @@ export function renderTripReplayModal({
     const trip = trips[selectedTripIdx] || null;
     const stop = trip?.stops?.[activeStop] || trip?.stops?.[0] || null;
     const eventsCatalog = tree.eventsCatalog || [];
+    const isLife = trip?.kind === 'life_journey' || trip?.showTransport === false;
 
     const tripSelectHtml = trips.length > 0
       ? `<select id="trip-picker" class="studio-input" style="max-width:300px">
@@ -340,22 +350,43 @@ export function renderTripReplayModal({
     const creatorHtml = showCreator ? `
       <div class="util-card" style="margin-bottom:10px;border-color:var(--glass-border-strong)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <h3>✨ Auto-Generate an Animated Trip</h3>
+          <h3>✨ Create Custom Trip or Auto-Import</h3>
           <button id="tc-close" class="icon-close" type="button" aria-label="Close generator">✕</button>
         </div>
-        <div class="seg-control seg-4" style="margin-top:2px">
-          <button class="seg-btn ${creatorMode === 'itinerary' ? 'active' : ''}" data-cmode="itinerary" type="button">Itinerary</button>
-          <button class="seg-btn ${creatorMode === 'photos' ? 'active' : ''}" data-cmode="photos" type="button">GPS Photos</button>
-          <button class="seg-btn ${creatorMode === 'calendar' ? 'active' : ''}" data-cmode="calendar" type="button">Calendar</button>
-          <button class="seg-btn ${creatorMode === 'event' ? 'active' : ''}" data-cmode="event" type="button">Event Map</button>
+        <div class="seg-control" style="margin-top:2px;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px">
+          <button class="seg-btn ${creatorMode === 'itinerary' ? 'active' : ''}" data-cmode="itinerary" type="button">✏️ Itinerary</button>
+          <button class="seg-btn ${creatorMode === 'email' ? 'active' : ''}" data-cmode="email" type="button">📧 Travel Emails</button>
+          <button class="seg-btn ${creatorMode === 'gmaps' ? 'active' : ''}" data-cmode="gmaps" type="button">🗺️ Google Maps</button>
+          <button class="seg-btn ${creatorMode === 'photos' ? 'active' : ''}" data-cmode="photos" type="button">📷 GPS Photos</button>
+          <button class="seg-btn ${creatorMode === 'calendar' ? 'active' : ''}" data-cmode="calendar" type="button">📅 Calendar</button>
+          <button class="seg-btn ${creatorMode === 'event' ? 'active' : ''}" data-cmode="event" type="button">🎉 Event Map</button>
         </div>
         ${creatorMode === 'itinerary' ? `
-          <input id="tc-itin-title" class="studio-input" type="text" placeholder="Trip title (optional, e.g. Southwest Family Road Trip 2025)" />
+          <input id="tc-itin-title" class="studio-input" type="text" placeholder="Custom trip title (e.g. Southwest Family Road Trip 2025)" />
           <textarea id="tc-itin-text" class="studio-input" rows="3" placeholder="Denver, CO (Jun 10) -> Moab, UT (Jun 12): Arches hike -> Bryce Canyon, UT (Jun 14) -> Las Vegas, NV (Jun 16)"></textarea>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <button id="tc-itin-go" class="btn-pill btn-pill-primary" type="button">Generate Map Trip</button>
+            <button id="tc-itin-go" class="btn-pill btn-pill-primary" type="button">Generate Custom Trip</button>
             <button id="tc-sample-us" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try U.S. Road Trip</button>
             <button id="tc-sample-world" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try Ireland → Chicago</button>
+          </div>
+        ` : creatorMode === 'email' ? `
+          <p>Paste flight, hotel, train, or rental car confirmation snippets (from Gmail or airline emails). Extracts airport codes (<code>DEN → MCO</code>), cities, dates &amp; exact transport modes 100% locally!</p>
+          <input id="tc-email-title" class="studio-input" type="text" placeholder="Trip title (e.g. Florida Family Visit 2026)" />
+          <textarea id="tc-email-text" class="studio-input" rows="4" placeholder="Jun 12, 2026 · Flight UA 412 DEN -> MCO&#10;Jun 12, 2026 · Hotel Check-in Orlando, Florida&#10;Jun 16, 2026 · Rental car drive to DeBary, Florida&#10;Jun 19, 2026 · Flight UA 918 MCO -> DEN"></textarea>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button id="tc-email-go" class="btn-pill btn-pill-primary" type="button">Parse Email Confirmations</button>
+            <button id="tc-email-sample" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try Sample Confirmation</button>
+          </div>
+        ` : creatorMode === 'gmaps' ? `
+          <p>Paste a <strong>Google Maps Directions URL</strong> (<code>google.com/maps/dir/Denver,+CO/Moab,+UT/...</code>) OR upload a <strong>Google Maps Timeline / Takeout JSON</strong> file to auto-build a playable 3D trip!</p>
+          <input id="tc-gm-title" class="studio-input" type="text" placeholder="Trip title (optional)" />
+          <input id="tc-gm-url" class="studio-input" type="url" placeholder="https://www.google.com/maps/dir/Denver,+CO/Moab,+UT/Bryce+Canyon,+UT" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button id="tc-gm-go" class="btn-pill btn-pill-primary" type="button">Import Maps Route</button>
+            <label class="btn-pill btn-pill-secondary" style="cursor:pointer;display:inline-flex;align-items:center">
+              Upload Timeline .JSON
+              <input id="tc-gm-file" type="file" accept=".json,application/json" class="sr-only" />
+            </label>
           </div>
         ` : creatorMode === 'photos' ? `
           <p>Drop or select multiple JPEG photos taken on a trip. Reads EXIF capture date &amp; GPS coordinates locally, clusters stops, infers 🚶/🚗/✈️ modes, and attaches thumbnails automatically!</p>
@@ -382,18 +413,41 @@ export function renderTripReplayModal({
       </div>
     ` : '';
 
+    // Tagged Family Travelers bar (so custom trips & journeys link directly to every traveler's profile!)
+    const taggedIds = Array.isArray(trip?.participants) ? trip.participants : [];
+    const taggedHtml = trip ? `
+      <div class="util-card" style="padding:8px 11px;margin-top:2px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span style="font-size:11.5px;font-weight:700;color:var(--ink-secondary)">👥 Tagged Family Travelers (${taggedIds.length})</span>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:210px;flex:1;justify-content:flex-end">
+            <select id="trip-tag-person" class="studio-input" style="max-width:230px;height:30px;font-size:12px">
+              <option value="">+ Tag a family member on this trip…</option>
+            </select>
+          </div>
+        </div>
+        <div class="rel-chips" style="margin-top:6px">
+          ${taggedIds.map(pid => {
+            const p = tree.individuals.get(pid);
+            const nm = p ? displayName(p, maskLiving) : pid;
+            return `<span class="rel-chip">${esc(nm)} <button type="button" data-untag-pid="${esc(pid)}" style="border:none;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;font-weight:700" title="Remove traveler tag">×</button></span>`;
+          }).join('') || '<span style="font-size:11.5px;color:var(--ink-muted)">Tag family members so this journey appears on each person’s profile.</span>'}
+        </div>
+      </div>
+    ` : '';
+
     const viewerHtml = trip ? `
       <div id="trip-map-wrap" class="trip-map-wrap">
         ${buildMapSvg(trip, activeStop, showConvergence)}
       </div>
 
       <div class="trip-scrubber-row">
-        ${trip.stops.map((st, idx) => `<button class="trip-pill ${idx === activeStop ? 'active' : idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${st.mode?.emoji || '•'} ${idx + 1}</button>`).join('')}
+        ${trip.stops.map((st, idx) => `<button class="trip-pill ${idx === activeStop ? 'active' : idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${isLife ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '•')} ${idx + 1}</button>`).join('')}
       </div>
 
-      <div id="trip-story-slot">${buildStoryCardHtml(stop)}</div>
+      <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop)}</div>
+      ${taggedHtml}
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:4px">
         <details class="trip-add-details" style="flex:1;min-width:240px">
           <summary>+ Add a custom memory or travel stop to this trip</summary>
           <div class="trip-add-form">
@@ -404,27 +458,28 @@ export function renderTripReplayModal({
             <div class="kinship-grid">
               <select id="ts-mode" class="studio-input">
                 <option value="auto|Auto-Detect|🧭">🧭 Auto-Detect from Distance</option>
-                <option value="walk|On Foot|🚶">🚶 On Foot</option>
+                <option value="walk|On Foot|🚶">🚶 On Foot / Hike</option>
                 <option value="drive|Road Trip|🚗">🚗 Road Trip</option>
                 <option value="flight|Flight|✈️">✈️ Flight</option>
-                <option value="pony|By Pony|🐴">🐴 By Pony</option>
-                <option value="boat|By Boat|⛵">⛵ By Boat</option>
                 <option value="train|By Train|🚂">🚂 By Train</option>
+                <option value="boat|By Boat|⛵">⛵ By Boat / Ferry</option>
+                <option value="stay|Stay|🏨">🏨 Stay / Lodging</option>
+                <option value="pony|By Pony|🐴">🐴 By Pony</option>
               </select>
               <input id="ts-highlight" class="studio-input" type="text" placeholder="Short highlight / memory…" />
             </div>
             <button id="ts-add-btn" class="btn-pill btn-pill-primary" type="button">Add Stop to Replay</button>
           </div>
         </details>
-        ${registry ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Draft</button>` : ''}
+        ${registry ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
       </div>
-    ` : '<p style="color:var(--ink-secondary)">Use the auto-generator above to turn GPS photos, calendars, or a 1-line itinerary into an animated trip!</p>';
+    ` : '<p style="color:var(--ink-secondary)">Use the auto-generator above to turn travel emails, Google Maps routes, GPS photos, calendars, or a 1-line itinerary into an animated trip!</p>';
 
     container.innerHTML = `
       <div class="trip-topbar">
         ${tripSelectHtml}
         <div class="trip-controls">
-          <button id="trip-toggle-creator" class="btn-pill ${showCreator ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button">✨ Auto-Generate</button>
+          <button id="trip-toggle-creator" class="btn-pill ${showCreator ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button">✨ New / Import Trip</button>
           ${trip ? `
             <button id="trip-prev" class="btn-pill btn-pill-secondary" type="button" ${activeStop === 0 ? 'disabled' : ''}>←</button>
             <button id="trip-play" class="btn-pill btn-pill-primary" type="button">${playing ? 'Pause' : '▶ Play'}</button>
@@ -439,6 +494,41 @@ export function renderTripReplayModal({
 
     // Upgrade real-world trips to interactive 3D MapLibre GL flyovers!
     if (trip) mountRealWorldTripMap(trip);
+
+    // Searchable Family Traveler Tagger!
+    const tagSel = container.querySelector('#trip-tag-person');
+    if (tagSel && trip && tree?.list?.length) {
+      enhancePersonSelect(tagSel, tree.list, {
+        placeholder: '+ Tag a family member on this trip…',
+        allowClear: true,
+        onSelect: (pid) => {
+          if (!pid) return;
+          trip.participants = Array.from(new Set([...(trip.participants || []), pid]));
+          draw();
+          const p = tree.individuals.get(pid);
+          showToast(`Tagged ${p ? displayName(p, maskLiving) : pid} on "${trip.title}"!`);
+        },
+      });
+    }
+    container.querySelectorAll('[data-untag-pid]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!trip) return;
+        trip.participants = (trip.participants || []).filter(id => id !== btn.dataset.untagPid);
+        draw();
+      });
+    });
+
+    // Remove inaccurate stop (delegated on #trip-story-slot so it works across syncActiveStopOnly updates too!)
+    container.querySelector('#trip-story-slot')?.addEventListener('click', e => {
+      const rmBtn = e.target.closest('[data-remove-stop-idx]');
+      if (!rmBtn || !trip || trip.stops.length <= 1) return;
+      const idx = parseInt(rmBtn.dataset.removeStopIdx, 10);
+      const removed = trip.stops.splice(idx, 1)[0];
+      activeStop = Math.max(0, Math.min(activeStop, trip.stops.length - 1));
+      if (trip.mapTheme !== 'middle-earth') trip.geoBounds = computeGeoBounds(trip.stops);
+      draw();
+      showToast(`Removed "${removed?.title || 'stop'}" from this journey.`);
+    });
 
     // Topbar controls
     container.querySelector('#trip-toggle-creator')?.addEventListener('click', () => {
@@ -465,16 +555,61 @@ export function renderTripReplayModal({
     container.querySelector('#tc-itin-go')?.addEventListener('click', () => {
       const txt = container.querySelector('#tc-itin-text')?.value || '';
       const title = container.querySelector('#tc-itin-title')?.value || '';
-      const built = buildTripFromItineraryText(txt, { title });
+      const built = buildTripFromItineraryText(txt, { title, participantIds: rootId ? [rootId] : [] });
       if (!built || built.stops.length < 2) {
         showToast('Enter at least 2 recognizable cities or states separated by "->".');
         return;
       }
+      built.kind = 'trip';
+      built.showTransport = true;
       activateNewTrip(built);
       showToast(`Generated "${built.title}" (${built.stops.length} stops, ~${built.totalMiles.toLocaleString()} mi)!`);
     });
 
-    // Generator 2: EXIF GPS Photos
+    // Generator 2: Travel Email Confirmations
+    container.querySelector('#tc-email-sample')?.addEventListener('click', () => {
+      container.querySelector('#tc-email-title').value = 'Summer Family Vacation';
+      container.querySelector('#tc-email-text').value = 'Jul 10, 2026 · Flight UA 412 DEN -> MCO\nJul 10, 2026 · Hotel Check-in Orlando, Florida\nJul 14, 2026 · Rental car drive to DeBary, Florida\nJul 18, 2026 · Flight UA 815 MCO -> DEN';
+    });
+    container.querySelector('#tc-email-go')?.addEventListener('click', () => {
+      const txt = container.querySelector('#tc-email-text')?.value || '';
+      const title = container.querySelector('#tc-email-title')?.value || '';
+      const built = buildTripFromEmailText(txt, { title, participantIds: rootId ? [rootId] : [] });
+      if (!built || built.stops.length < 2) {
+        showToast('Paste flight legs (e.g. DEN -> MCO), train, or hotel confirmation lines with cities.');
+        return;
+      }
+      activateNewTrip(built);
+      showToast(`Parsed ${built.stops.length} stops from email confirmations (~${built.totalMiles.toLocaleString()} mi)!`);
+    });
+
+    // Generator 3: Google Maps Directions URL or Timeline JSON
+    container.querySelector('#tc-gm-go')?.addEventListener('click', () => {
+      const url = container.querySelector('#tc-gm-url')?.value || '';
+      const title = container.querySelector('#tc-gm-title')?.value || '';
+      const built = buildTripFromGoogleMapsInput(url, { title, participantIds: rootId ? [rootId] : [] });
+      if (!built || built.stops.length < 2) {
+        showToast('Paste a Google Maps Directions URL containing at least 2 stops (e.g. /maps/dir/Denver,+CO/Moab,+UT).');
+        return;
+      }
+      activateNewTrip(built);
+      showToast(`Imported ${built.stops.length} Google Maps route stops (~${built.totalMiles.toLocaleString()} mi)!`);
+    });
+    container.querySelector('#tc-gm-file')?.addEventListener('change', async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      const title = container.querySelector('#tc-gm-title')?.value || f.name.replace(/\.json$/i, '');
+      const built = buildTripFromGoogleMapsInput(txt, { title, participantIds: rootId ? [rootId] : [] });
+      if (!built) {
+        showToast('No Google Maps Timeline visits or travel segments found in that JSON file.');
+        return;
+      }
+      activateNewTrip(built);
+      showToast(`Imported ${built.stops.length} stops from Google Maps Timeline!`);
+    });
+
+    // Generator 4: EXIF GPS Photos
     container.querySelector('#tc-exif-files')?.addEventListener('change', async e => {
       const files = Array.from(e.target.files || []).slice(0, 30);
       if (files.length === 0) return;
@@ -491,26 +626,30 @@ export function renderTripReplayModal({
         items.push({ fileName: f.name, exif, previewUrl });
       }
       const title = container.querySelector('#tc-exif-title')?.value || '';
-      const built = buildTripFromExifPhotos(items, { title });
+      const built = buildTripFromExifPhotos(items, { title, participantIds: rootId ? [rootId] : [] });
       if (!built) {
         showToast('None of those photos contained EXIF GPS coordinates.');
         return;
       }
+      built.kind = 'trip';
+      built.showTransport = true;
       activateNewTrip(built);
       showToast(`Auto-generated ${built.stops.length} stops from ${files.length} geotagged photo(s)!`);
     });
 
-    // Generator 3: Calendar .ics or Google Calendar
+    // Generator 5: Calendar .ics or Google Calendar
     container.querySelector('#tc-ics-file')?.addEventListener('change', async e => {
       const f = e.target.files?.[0];
       if (!f) return;
       const txt = await f.text();
       const title = container.querySelector('#tc-ics-title')?.value || f.name.replace(/\.ics$/i, '');
-      const built = buildTripFromIcsCalendar(txt, { title });
+      const built = buildTripFromIcsCalendar(txt, { title, participantIds: rootId ? [rootId] : [] });
       if (!built) {
         showToast('No calendar events with recognizable cities or locations found in that .ics file.');
         return;
       }
+      built.kind = 'trip';
+      built.showTransport = true;
       activateNewTrip(built);
       showToast(`Imported ${built.stops.length} travel stops from ${f.name}!`);
     });
@@ -518,7 +657,7 @@ export function renderTripReplayModal({
       if (onOpenGoogleCalendarImport) onOpenGoogleCalendarImport();
     });
 
-    // Generator 4: Family Event Convergence
+    // Generator 6: Family Event Convergence
     container.querySelector('#tc-evt-go')?.addEventListener('click', () => {
       const idx = parseInt(container.querySelector('#tc-evt-sel')?.value || '0', 10);
       const ev = eventsCatalog[idx];

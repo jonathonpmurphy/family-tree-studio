@@ -1170,14 +1170,22 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
   let totalMiles = 0;
   const stops = rawStops.map((st, idx) => {
     let miles = 0;
-    let mode = idx === 0
-      ? { id: 'home', label: 'Origin', emoji: '🏡' }
-      : (isShire ? { id: 'pony', label: 'Journey', emoji: '🐴' } : { id: 'drive', label: 'Journey', emoji: '🧭' });
+    const lblLow = String(st.subtitle || '').toLowerCase();
+    const milestoneBadge = idx === 0 || lblLow.includes('birth')
+      ? { id: 'birth', label: 'Birthplace', emoji: '🏡' }
+      : lblLow.includes('residen') || lblLow.includes('census') || lblLow.includes('address')
+        ? { id: 'residence', label: 'Residence', emoji: '🏠' }
+        : lblLow.includes('educat') || lblLow.includes('graduat') || lblLow.includes('school')
+          ? { id: 'education', label: 'Education', emoji: '🎓' }
+          : lblLow.includes('marri') || lblLow.includes('wedding')
+            ? { id: 'marriage', label: 'Marriage', emoji: '💍' }
+            : lblLow.includes('militar') || lblLow.includes('draft') || lblLow.includes('service')
+              ? { id: 'service', label: 'Service', emoji: '🎖️' }
+              : { id: 'milestone', label: st.subtitle || 'Chapter', emoji: '📍' };
 
     if (idx > 0 && typeof st.lat === 'number' && typeof rawStops[idx - 1].lat === 'number' && geoHelpers?.haversineMiles) {
       miles = Math.round(geoHelpers.haversineMiles(rawStops[idx - 1].lat, rawStops[idx - 1].lng, st.lat, st.lng));
       totalMiles += miles;
-      mode = inferTransportMode(miles);
     }
 
     let x = 14 + (idx * 72) / Math.max(1, rawStops.length - 1);
@@ -1200,7 +1208,7 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
       lat: st.lat,
       lng: st.lng,
       milesFromPrev: miles,
-      mode,
+      mode: milestoneBadge,
       x,
       y,
     };
@@ -1208,8 +1216,10 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
 
   return {
     id: `life-journey-${person.id}`,
-    title: `Life Journey of ${story.name}`,
-    subtitle: `${stops.length} documented places${totalMiles > 0 ? ` · ~${totalMiles.toLocaleString()} miles` : ''} · ${formatLifespan(person, maskLiving) || 'recorded history'}`,
+    kind: 'life_journey',
+    showTransport: false,
+    title: `Life Chapters of ${story.name}`,
+    subtitle: `${stops.length} documented places · ${formatLifespan(person, maskLiving) || 'recorded history'}`,
     mapTheme: isShire ? 'middle-earth' : 'atlas',
     geoBounds: bounds,
     totalMiles,

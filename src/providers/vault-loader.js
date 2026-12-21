@@ -199,8 +199,14 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
       }
     }),
     loadList(files.pets, d => {
-      if (Array.isArray(d)) sidecars.pets.push(...d);
-      else sidecars.pets.push(d);
+      const list = Array.isArray(d) ? d : [d];
+      for (const pt of list) {
+        if (!pt || typeof pt !== 'object') continue;
+        sidecars.pets.push({
+          ...pt,
+          photoUrl: pt.photoUrl || (pt.photoPath ? joinUrl(base, pt.photoPath) : ''),
+        });
+      }
     }),
     loadList(files.heirlooms, d => {
       if (Array.isArray(d)) sidecars.heirlooms.push(...d);
@@ -259,6 +265,26 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
       await Promise.all(workers);
     })(),
   ]);
+
+  // Inline pet thumbnails (typically small set of 1-20 pets) so SVG tree pet badges & exports show real photos!
+  if (inlinePortraits && sidecars.pets.length > 0) {
+    const petsNeedingPhotos = sidecars.pets.filter(pt => !pt.photoDataUrl && pt.photoUrl);
+    await Promise.all(petsNeedingPhotos.map(async pt => {
+      if (/^data:image\//i.test(pt.photoUrl)) {
+        pt.photoDataUrl = pt.photoUrl;
+        return;
+      }
+      try {
+        const res = await fetcher(pt.photoUrl);
+        if (!res || !res.ok) return;
+        const buf = await res.arrayBuffer();
+        const mime = guessImageMime(pt.photoPath || pt.photoUrl, res.headers?.get?.('content-type') || '');
+        pt.photoDataUrl = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+      } catch {
+        // Non-fatal fallback to paw badge
+      }
+    }));
+  }
 
   return loadVaultFromBundle({ manifest, gedcom, sidecars, faviconDataUrl }, base);
 }

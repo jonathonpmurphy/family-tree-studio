@@ -1,0 +1,402 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+
+import { parseGedcom } from '../src/core/gedcom-parser.js';
+import { extractSubtreeVaultBundle, previewSubtreeExtraction } from '../src/core/subtree-extractor.js';
+import { resolvePortraitPermission, isDescendantOf } from '../src/core/portrait-policy.js';
+import {
+  geocodePlace,
+  buildTripFromEmailText,
+  buildTripFromGoogleMapsInput,
+} from '../src/core/geo-atlas.js';
+import { buildTripFromPerson } from '../src/core/analytics.js';
+import { renderMiddleEarthAtlasSvg } from '../src/renderers/middle-earth-atlas.js';
+import { VaultRegistry } from '../src/providers/vault-registry.js';
+import { createBridgeHandler } from '../backend/bridge-app.mjs';
+import { createMemoryStore } from '../backend/firestore-store.mjs';
+import { buildPrPlanFromDraft } from '../backend/github-client.mjs';
+
+const TWO_SIDES_GED = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Mom /OConnor/
+1 SEX F
+1 BIRT
+2 DATE 1962
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F_MOM_PARENTS@
+1 FAMS @F_NUCLEAR@
+0 @I2@ INDI
+1 NAME Dad /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 1960
+2 PLAC Boston, Massachusetts, USA
+1 FAMC @F_DAD_PARENTS@
+1 FAMS @F_NUCLEAR@
+0 @I3@ INDI
+1 NAME Child /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 1990
+2 PLAC Denver, Colorado, USA
+1 RESI
+2 DATE 2012-2017
+2 PLAC Aurora, Colorado, USA
+1 RESI
+2 DATE 2022
+2 PLAC Denver, Colorado, USA
+1 FAMC @F_NUCLEAR@
+1 FAMS @F_CHILD@
+0 @I4@ INDI
+1 NAME Grandchild /Sullivan/
+1 SEX F
+1 BIRT
+2 DATE 2021
+2 PLAC Denver, Colorado, USA
+1 FAMC @F_CHILD@
+0 @I5@ INDI
+1 NAME Maternal Grandpa /OConnor/
+1 SEX M
+1 BIRT
+2 DATE 1935
+1 FAMS @F_MOM_PARENTS@
+0 @I6@ INDI
+1 NAME Maternal Aunt /OConnor/
+1 SEX F
+1 BIRT
+2 DATE 1965
+1 FAMC @F_MOM_PARENTS@
+0 @I7@ INDI
+1 NAME Paternal Grandpa /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 1932
+1 FAMS @F_DAD_PARENTS@
+0 @I8@ INDI
+1 NAME Paternal Uncle /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 1958
+1 FAMC @F_DAD_PARENTS@
+0 @F_MOM_PARENTS@ FAM
+1 HUSB @I5@
+1 CHIL @I1@
+1 CHIL @I6@
+0 @F_DAD_PARENTS@ FAM
+1 HUSB @I7@
+1 CHIL @I2@
+1 CHIL @I8@
+0 @F_NUCLEAR@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 CHIL @I3@
+0 @F_CHILD@ FAM
+1 HUSB @I3@
+1 CHIL @I4@
+0 TRLR`;
+
+test('Subtree extractor carves Mom’s hermetic lineage without Dad’s extended tree, leaves zero dangling GEDCOM pointers, and auto-bridges in VaultRegistry', () => {
+  const tree = parseGedcom(TWO_SIDES_GED, 'combined.ged');
+  tree.individuals.get('@I1@').photoDataUrl = 'data:image/jpeg;base64,MOM_JPG';
+  tree.individuals.get('@I1@').stories = [{ id: 's1', title: 'Mom Story', body: 'Her roots.' }];
+  tree.individuals.get('@I7@').stories = [{ id: 's_dad_gp', title: 'Paternal Grandpa Secret', body: 'Should never leak!' }];
+  tree.individuals.get('@I3@').pets = [{ id: 'pet1', name: 'Scout', species: 'Dog', owners: ['@I3@'] }];
+
+  const preview = previewSubtreeExtraction(tree, '@I1@', {
+    mode: 'own_lineage',
+    includeAncestorSiblings: true,
+    includeCoParentsAsStubs: true,
+  });
+  assert.equal(preview.people, 6, 'Keeps Mom, Maternal Grandpa, Maternal Aunt, Child, Grandchild, plus Dad as leaf stub');
+  assert.equal(preview.excludedPeople, 2, 'Excludes Paternal Grandpa and Paternal Uncle');
+  assert.equal(preview.stubs, 1);
+
+  const bundle = extractSubtreeVaultBundle(tree, '@I1@', {
+    mode: 'own_lineage',
+    includeAncestorSiblings: true,
+    includeCoParentsAsStubs: true,
+    title: 'OConnor Family Archive',
+    vaultId: 'oconnor-family-archive',
+    sourceVaultId: 'sullivan-family-archive',
+    admins: ['mom@example.com'],
+    invites: [{ email: 'child@example.com', role: 'contributor' }],
+  });
+
+  // Re-parse emitted GEDCOM and assert zero dangling pointers & clean isolation
+  const carved = parseGedcom(bundle.gedcom, 'tree.ged');
+  assert.equal(carved.individuals.has('@I1@'), true);
+  assert.equal(carved.individuals.has('@I5@'), true, 'Maternal Grandpa kept');
+  assert.equal(carved.individuals.has('@I6@'), true, 'Maternal Aunt kept');
+  assert.equal(carved.individuals.has('@I3@'), true, 'Child kept');
+  assert.equal(carved.individuals.has('@I4@'), true, 'Grandchild kept');
+  assert.equal(carved.individuals.has('@I2@'), true, 'Dad kept as leaf co-parent stub');
+  assert.equal(carved.individuals.has('@I7@'), false, 'Paternal Grandpa MUST be excluded');
+  assert.equal(carved.individuals.has('@I8@'), false, 'Paternal Uncle MUST be excluded');
+
+  // Verify zero dangling family/individual references
+  for (const ind of carved.individuals.values()) {
+    for (const fid of ind.famc) assert.ok(carved.families.has(fid), `No dangling FAMC ${fid}`);
+    for (const fid of ind.fams) assert.ok(carved.families.has(fid), `No dangling FAMS ${fid}`);
+  }
+  for (const fam of carved.families.values()) {
+    if (fam.husb) assert.ok(carved.individuals.has(fam.husb), `No dangling HUSB ${fam.husb}`);
+    if (fam.wife) assert.ok(carved.individuals.has(fam.wife), `No dangling WIFE ${fam.wife}`);
+    for (const cid of fam.children) assert.ok(carved.individuals.has(cid), `No dangling CHIL ${cid}`);
+  }
+
+  // Verify repoFiles have zero leaked paternal stories
+  const storiesFile = bundle.repoFiles.find(f => f.path.includes('stories/'));
+  assert.ok(storiesFile, 'Kept Mom story included');
+  assert.equal(storiesFile.contentUtf8.includes('Paternal Grandpa Secret'), false, 'Excluded relative story must not leak');
+  assert.ok(bundle.repoFiles.some(f => f.path === 'tree.manifest.json'));
+  assert.ok(bundle.repoFiles.some(f => f.path === 'media/portraits-bundle.json'));
+  assert.equal(bundle.suggestedBridge.left, 'sullivan-family-archive:@I1@');
+  assert.equal(bundle.suggestedBridge.right, 'oconnor-family-archive:@I1@');
+
+  // Verify immediate_seed mode starts cleanly with Mom + immediate family only
+  const seedBundle = extractSubtreeVaultBundle(tree, '@I1@', { mode: 'immediate_seed' });
+  const carvedSeed = parseGedcom(seedBundle.gedcom, 'seed.ged');
+  assert.equal(carvedSeed.individuals.has('@I4@'), false, 'immediate_seed omits grandchildren');
+  assert.equal(carvedSeed.individuals.has('@I1@'), true);
+
+  // Verify VaultRegistry.addBranchedVault registers vault & auto-bridge for federation
+  const reg = new VaultRegistry();
+  reg.addLocalGedcom(TWO_SIDES_GED, 'sullivan.ged');
+  const sourceId = reg.getActive().id;
+  bundle.suggestedBridge.left = `${sourceId}:@I1@`;
+  const added = reg.addBranchedVault(bundle, { activate: false, autoBridge: true });
+  assert.equal(added.id, 'oconnor-family-archive');
+  assert.equal(reg.getBridges().length, 1);
+});
+
+test('Portrait ownership policy enforces Admin direct, Contributor self & descendants suggest, unlinked prompt, and Viewer read-only', () => {
+  const tree = parseGedcom(TWO_SIDES_GED, 'combined.ged');
+
+  assert.equal(isDescendantOf(tree, '@I1@', '@I3@'), true, 'Child is descendant of Mom');
+  assert.equal(isDescendantOf(tree, '@I1@', '@I4@'), true, 'Grandchild is descendant of Mom');
+  assert.equal(isDescendantOf(tree, '@I1@', '@I5@'), false, 'Parent is NOT descendant');
+  assert.equal(isDescendantOf(tree, '@I1@', '@I6@'), false, 'Sibling is NOT descendant');
+  assert.equal(isDescendantOf(tree, '@I1@', '@I1@'), false, 'Self is not own descendant');
+
+  assert.equal(resolvePortraitPermission(tree, '@I7@', { role: 'admin', selfPersonId: '@I3@' }).mode, 'direct');
+  assert.equal(resolvePortraitPermission(tree, '@I7@', { role: 'local', selfPersonId: null }).mode, 'direct');
+
+  const selfPerm = resolvePortraitPermission(tree, '@I1@', { role: 'contributor', selfPersonId: '@I1@' });
+  assert.equal(selfPerm.mode, 'suggest');
+  assert.equal(selfPerm.isSelf, true);
+
+  const childPerm = resolvePortraitPermission(tree, '@I3@', { role: 'contributor', selfPersonId: '@I1@' });
+  assert.equal(childPerm.mode, 'suggest');
+  assert.equal(childPerm.isDescendant, true);
+
+  const grandPerm = resolvePortraitPermission(tree, '@I4@', { role: 'contributor', selfPersonId: '@I1@' });
+  assert.equal(grandPerm.mode, 'suggest');
+  assert.equal(grandPerm.isDescendant, true);
+
+  const siblingPerm = resolvePortraitPermission(tree, '@I6@', { role: 'contributor', selfPersonId: '@I1@' });
+  assert.equal(siblingPerm.mode, 'view_only');
+
+  const unlinkedPerm = resolvePortraitPermission(tree, '@I1@', { role: 'contributor', selfPersonId: null });
+  assert.equal(unlinkedPerm.mode, 'needs_identity');
+
+  const viewerPerm = resolvePortraitPermission(tree, '@I1@', { role: 'viewer', selfPersonId: '@I1@' });
+  assert.equal(viewerPerm.mode, 'view_only');
+});
+
+test('Backend API supports POST /api/vaults/create, Admin-only POST /api/vaults/:id/direct-portrait, and role-preserving member personId updates', async () => {
+  const createdRepos = [];
+  const committedFiles = [];
+  const fileMap = new Map([
+    ['tree.manifest.json', Buffer.from(JSON.stringify({ schemaVersion: '3.0', files: { portraits: {}, portraitBundle: 'media/portraits-bundle.json' } }))],
+    ['media/portraits-bundle.json', Buffer.from('{}')],
+  ]);
+
+  const mockGitHub = {
+    async getCapabilities() { return { tokenConfigured: true, canCreatePrivateRepos: true, login: 'family-bot' }; },
+    async createPrivateRepo({ name, description }) {
+      createdRepos.push({ name, description });
+      return { fullName: `family-bot/${name}`, htmlUrl: `https://github.com/family-bot/${name}`, defaultBranch: 'main' };
+    },
+    async getRawFile(repo, filePath) {
+      if (fileMap.has(filePath)) return { buffer: fileMap.get(filePath), contentType: 'application/json' };
+      const err = new Error('Not found');
+      err.status = 404;
+      throw err;
+    },
+    async putFile(repo, branch, filePath, { contentUtf8, contentBase64, message }) {
+      const buf = contentBase64 ? Buffer.from(contentBase64, 'base64') : Buffer.from(contentUtf8 || '', 'utf8');
+      fileMap.set(filePath, buf);
+      committedFiles.push({ repo, branch, filePath, message });
+      return { commit: { sha: `sha_${committedFiles.length}` } };
+    },
+  };
+
+  const store = createMemoryStore([
+    {
+      vaultId: 'demo-private',
+      title: 'Existing Family Vault',
+      repo: 'family-bot/existing-vault',
+      members: [
+        { email: 'admin@example.com', role: 'admin', personId: '@I1@', status: 'active' },
+        { email: 'contrib@example.com', role: 'contributor', personId: '@I3@', status: 'active' },
+      ],
+    },
+  ]);
+
+  const handler = createBridgeHandler({
+    store,
+    github: mockGitHub,
+    verifyToken: async (tok) => {
+      if (tok === 'tok-admin') return { email: 'admin@example.com', name: 'Vault Admin' };
+      if (tok === 'tok-contrib') return { email: 'contrib@example.com', name: 'Family Contrib' };
+      throw new Error('Bad token');
+    },
+  });
+
+  const server = http.createServer(handler);
+  await new Promise(res => server.listen(0, '127.0.0.1', res));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Non-admin gets 403 on direct-portrait
+    const contribPortrait = await fetch(`${baseUrl}/api/vaults/demo-private/direct-portrait`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-contrib', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ personId: '@I3@', dataUrl: 'data:image/jpeg;base64,/9j/4AAQ' }),
+    });
+    assert.equal(contribPortrait.status, 403, 'Non-admin must be blocked from direct-portrait');
+
+    // 2. Admin can directly update any portrait on main + updates portraits-bundle.json & tree.manifest.json
+    const adminPortrait = await fetch(`${baseUrl}/api/vaults/demo-private/direct-portrait`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ personId: '@I3@', dataUrl: 'data:image/jpeg;base64,/9j/4AAQ' }),
+    });
+    assert.equal(adminPortrait.status, 200);
+    const adminPortraitJson = await adminPortrait.json();
+    assert.equal(adminPortraitJson.ok, true);
+    assert.equal(adminPortraitJson.path, 'media/portraits/I3.jpg');
+    assert.ok(committedFiles.some(c => c.filePath === 'media/portraits/I3.jpg' && c.branch === 'main'));
+    assert.ok(committedFiles.some(c => c.filePath === 'media/portraits-bundle.json' && c.branch === 'main'));
+    assert.ok(committedFiles.some(c => c.filePath === 'tree.manifest.json' && c.branch === 'main'));
+
+    // 3. Updating member personId without role preserves contributor role
+    await store.upsertMember('demo-private', { email: 'contrib@example.com', personId: '@I4@' });
+    const updatedMember = await store.getMembership('demo-private', 'contrib@example.com');
+    assert.equal(updatedMember.role, 'contributor', 'Updating only personId must not overwrite role');
+    assert.equal(updatedMember.personId, '@I4@');
+
+    // 4. POST /api/vaults/create creates private GitHub repo, seeds files, and registers members
+    const createRes = await fetch(`${baseUrl}/api/vaults/create`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vaultId: 'moms-side-archive',
+        title: 'Mom Side Archive',
+        admins: ['mom@example.com'],
+        invites: [{ email: 'contrib@example.com', role: 'contributor' }],
+        repoFiles: [
+          { path: 'tree.ged', contentUtf8: '0 HEAD\n0 TRLR\n' },
+          { path: 'tree.manifest.json', contentUtf8: '{"schemaVersion":"3.0"}' },
+        ],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    assert.equal(createJson.ok, true);
+    assert.equal(createJson.repo, 'family-bot/moms-side-archive');
+    assert.equal(createJson.committedFiles, 2);
+    assert.equal(createdRepos.length, 1);
+
+    // Creator & specified admin are both registered as active admins in store
+    const newVault = await store.getVault('moms-side-archive');
+    assert.ok(newVault);
+    assert.equal((await store.getMembership('moms-side-archive', 'admin@example.com'))?.role, 'admin');
+    assert.equal((await store.getMembership('moms-side-archive', 'mom@example.com'))?.role, 'admin');
+    assert.equal((await store.getMembership('moms-side-archive', 'contrib@example.com'))?.role, 'contributor');
+  } finally {
+    server.close();
+  }
+});
+
+test('Aurora CO geocodes accurately (not Colorado Springs), Life Chapters suppress transport modes, and Travel Email + Google Maps importers build rich trips', () => {
+  const auroraCo = geocodePlace('Aurora, Colorado, USA');
+  assert.equal(auroraCo.label, 'Aurora, CO');
+  assert.ok(auroraCo.lat > 39.65 && auroraCo.lat < 39.85, 'Aurora CO latitude must sit in Denver metro, not Colorado centroid');
+  const auroraIl = geocodePlace('Aurora, Illinois, USA');
+  assert.equal(auroraIl.label, 'Aurora, IL');
+
+  const tree = parseGedcom(TWO_SIDES_GED, 'combined.ged');
+  const lifeTrip = buildTripFromPerson(tree, '@I3@', false, { geocodePlace });
+  assert.ok(lifeTrip, 'Life Chapters trip generated');
+  assert.equal(lifeTrip.kind, 'life_journey');
+  assert.equal(lifeTrip.showTransport, false, 'Auto Life Chapters should not force transport modes');
+  assert.match(lifeTrip.title, /^Life Chapters of /);
+  const auroraStop = lifeTrip.stops.find(s => /Aurora/i.test(s.title));
+  assert.ok(auroraStop, 'Aurora, CO stop preserved accurately');
+  assert.ok(auroraStop.lat > 39.65 && auroraStop.lat < 39.85, 'Aurora stop sits in Denver metro, not Colorado Springs');
+
+  const emailTrip = buildTripFromEmailText(
+    'United Airlines Confirmation #ABC123\nJun 14, 2025: DEN -> MCO\nJun 21, 2025: MCO -> DEN',
+    { title: 'Florida Family Trip', participantIds: ['@I3@', '@I4@'] }
+  );
+  assert.ok(emailTrip && emailTrip.stops.length >= 2);
+  assert.equal(emailTrip.kind, 'trip');
+  assert.equal(emailTrip.showTransport, true);
+  assert.deepEqual(emailTrip.participants, ['@I3@', '@I4@']);
+  assert.equal(emailTrip.stops[0].title, 'Denver, CO');
+  assert.equal(emailTrip.stops[1].title, 'Orlando, FL');
+  assert.equal(emailTrip.stops[1].mode.id, 'flight');
+
+  const mapsUrlTrip = buildTripFromGoogleMapsInput(
+    'https://www.google.com/maps/dir/Denver,+CO/Salt+Lake+City,+UT/Seattle,+WA/@43.5,-112.0,5z',
+    { title: 'Pacific Northwest Road Trip' }
+  );
+  assert.ok(mapsUrlTrip && mapsUrlTrip.stops.length === 3);
+  assert.equal(mapsUrlTrip.stops[0].title, 'Denver, CO');
+  assert.equal(mapsUrlTrip.stops[1].title, 'Salt Lake City, UT');
+  assert.equal(mapsUrlTrip.stops[2].title, 'Seattle, WA');
+
+  const timelineJson = JSON.stringify({
+    semanticSegments: [
+      { startTime: '2025-07-01T14:00:00Z', visit: { topCandidate: { placeLocation: { latLng: '39.7392°, -104.9903°' }, name: 'Denver Union Station' } } },
+      { startTime: '2025-07-04T16:00:00Z', visit: { topCandidate: { placeLocation: { latLng: '41.8781°, -87.6298°' }, name: 'Chicago Lakefront' } } },
+    ],
+  });
+  const timelineTrip = buildTripFromGoogleMapsInput(timelineJson, { title: 'July 4th Trip' });
+  assert.ok(timelineTrip && timelineTrip.stops.length === 2);
+  assert.equal(timelineTrip.stops[0].title, 'Denver Union Station');
+  assert.equal(timelineTrip.stops[1].title, 'Chicago Lakefront');
+});
+
+test('Upgraded Tolkien Middle-earth Atlas renders illustrated cartography & Pet PR plan commits pet photos cleanly to media/pets/', () => {
+  const svg = renderMiddleEarthAtlasSvg(1120, 620, { isDark: false, rx: 12 });
+  assert.match(svg, /THE SHIRE/);
+  assert.match(svg, /Misty Mountains/);
+  assert.match(svg, /EREBOR/);
+  assert.match(svg, /MIRKWOOD/);
+  assert.match(svg, /BELEGAER/);
+  assert.match(svg, /Great East Road/);
+
+  const plan = buildPrPlanFromDraft({
+    pets: [{
+      id: 'pet_barnaby',
+      name: 'Barnaby',
+      species: 'Dog',
+      owners: ['@I3@'],
+      photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+    }],
+  }, { name: 'Claire', email: 'claire@example.com' });
+
+  const photoCommit = plan.commits.find(c => c.path.startsWith('media/pets/barnaby-') && c.path.endsWith('.jpg'));
+  const petJsonCommit = plan.commits.find(c => c.kind === 'pets');
+  assert.ok(photoCommit, 'Pet photo must be committed to media/pets/');
+  assert.ok(petJsonCommit);
+  const parsedPets = JSON.parse(petJsonCommit.contentUtf8);
+  assert.equal(parsedPets[0].photoPath, photoCommit.path);
+  assert.equal(parsedPets[0].photoDataUrl, undefined, 'Must strip bulky base64 from pets JSON sidecar');
+});

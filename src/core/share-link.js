@@ -31,6 +31,8 @@ export const DEFAULT_USER_PREFS = {
   showSources: false,
   maskLiving: false,
   hiddenVaultIds: [],
+  bridges: [],
+  selfPersonByVault: {},
   tourWelcomeVersion: 0,
   tourSigninVersion: 0,
 };
@@ -44,6 +46,8 @@ export function loadUserPreferences() {
       ...DEFAULT_USER_PREFS,
       ...parsed,
       hiddenVaultIds: Array.isArray(parsed.hiddenVaultIds) ? parsed.hiddenVaultIds : [],
+      bridges: Array.isArray(parsed.bridges) ? parsed.bridges : [],
+      selfPersonByVault: (parsed.selfPersonByVault && typeof parsed.selfPersonByVault === 'object') ? parsed.selfPersonByVault : {},
       tourWelcomeVersion: Number(parsed.tourWelcomeVersion) || 0,
       tourSigninVersion: Number(parsed.tourSigninVersion) || 0,
       _hasSaved: true,
@@ -69,6 +73,8 @@ export function saveUserPreferences(prefs) {
     showSources: Boolean(prefs.showSources),
     maskLiving: Boolean(prefs.maskLiving),
     hiddenVaultIds: Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [],
+    bridges: Array.isArray(prefs.bridges) ? prefs.bridges.slice(0, 60) : [],
+    selfPersonByVault: (prefs.selfPersonByVault && typeof prefs.selfPersonByVault === 'object') ? prefs.selfPersonByVault : {},
     tourWelcomeVersion: Number(prefs.tourWelcomeVersion) || 0,
     tourSigninVersion: Number(prefs.tourSigninVersion) || 0,
   };

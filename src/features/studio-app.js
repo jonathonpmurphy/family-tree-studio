@@ -63,9 +63,11 @@ import {
 import { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng } from '../core/geo-atlas.js';
 import {
   renderTreeSwitcherModal,
+  renderBranchVaultWizard,
   renderDraftBasketModal,
   renderAddContributionModal,
 } from './vault-modals.js';
+import { resolvePortraitPermission } from '../core/portrait-policy.js';
 import {
   showTreeHealthModal,
   showKinshipModal,
@@ -78,7 +80,7 @@ import {
   shouldAutoStartTour,
   saveLocalTourState,
 } from './onboarding-tour.js';
-import { renderSettingsModal } from './settings-modal.js';
+import { renderSettingsModal, resolveVaultRole } from './settings-modal.js';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -123,6 +125,7 @@ const state = {
   maskLiving: false,
   customTitle: '',
   hiddenVaultIds: [],
+  selfPersonByVault: {},
   tourWelcomeVersion: 0,
   tourSigninVersion: 0,
   timeMachineActive: false,
@@ -221,6 +224,7 @@ const els = {
   dockGenMinus: document.getElementById('dock-gen-minus'),
   dockGenPlus: document.getElementById('dock-gen-plus'),
   dockGenLabel: document.getElementById('dock-gen-label'),
+  quickPetsToggleBtn: document.getElementById('quick-pets-toggle-btn'),
   toggleStyleBtn: document.getElementById('toggle-style-btn'),
   closeStyleBtn: document.getElementById('close-style-btn'),
   stylePanel: document.getElementById('style-panel'),
@@ -288,6 +292,7 @@ const els = {
   inspLifespan: document.getElementById('insp-lifespan'),
   inspMakeRootBtn: document.getElementById('insp-make-root-btn'),
   inspAddContribBtn: document.getElementById('insp-add-contrib-btn'),
+  inspBranchTreeBtn: document.getElementById('insp-branch-tree-btn'),
   inspMedicalBtn: document.getElementById('insp-medical-btn'),
   inspCopyStoryBtn: document.getElementById('insp-copy-story-btn'),
   inspectorBody: document.getElementById('inspector-body'),
@@ -886,6 +891,110 @@ function preloadAdjacentLightboxSlides(slides, idx) {
   }
 }
 
+function getActiveVaultRole() {
+  return resolveVaultRole({ activeVault: registry.getActive(), bridgeClient });
+}
+
+function getSelfPersonIdForActiveVault() {
+  const active = registry.getActive();
+  const vid = active?.id || state.tree?.meta?.vaultId || '';
+  if (!vid) return null;
+  const memberships = bridgeClient?.profile?.vaults || [];
+  const rec = memberships.find(v => v.vaultId === vid);
+  if (rec?.personId && state.tree?.individuals?.has(rec.personId)) {
+    return rec.personId;
+  }
+  const localSelf = state.selfPersonByVault?.[vid];
+  if (localSelf && state.tree?.individuals?.has(localSelf)) {
+    return localSelf;
+  }
+  return null;
+}
+
+function getPortraitPermissionFor(personId) {
+  return resolvePortraitPermission(state.tree, personId, {
+    role: getActiveVaultRole(),
+    selfPersonId: getSelfPersonIdForActiveVault(),
+  });
+}
+
+async function applyPortraitUpdate(person, dataUrl) {
+  if (!person || !dataUrl) return false;
+  const perm = getPortraitPermissionFor(person.id);
+  if (perm.mode !== 'direct' && perm.mode !== 'suggest') {
+    showToast(perm.reason);
+    return false;
+  }
+
+  const pName = fmtPersonName(person, state.maskLiving);
+  const activeVault = registry.getActive();
+  const vaultRole = getActiveVaultRole();
+  const isPrivateSignedIn = Boolean(
+    bridgeClient?.isConfigured?.() &&
+    bridgeClient?.idToken &&
+    activeVault?.kind === 'private'
+  );
+
+  if (perm.mode === 'direct' && vaultRole === 'admin' && isPrivateSignedIn) {
+    try {
+      showToast(`Publishing portrait for ${pName}…`);
+      await bridgeClient.publishDirectPortrait(activeVault.id, person.id, dataUrl);
+      registry.setDraftPortrait(person.id, dataUrl, { stageInDraft: false });
+      syncDraftBadge();
+      renderDiagram(true);
+      if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+        openInspector(person.id);
+      }
+      showToast(`✓ Updated portrait for ${pName} directly in ${activeVault.label}!`);
+      return true;
+    } catch {
+      registry.setDraftPortrait(person.id, dataUrl, { stageInDraft: true });
+      syncDraftBadge();
+      renderDiagram(true);
+      if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+        openInspector(person.id);
+      }
+      showToast(`Updated portrait for ${pName} locally (tap Pending Shares to sync).`);
+      return true;
+    }
+  }
+
+  if (perm.mode === 'suggest' && isPrivateSignedIn) {
+    try {
+      showToast(`Sending portrait suggestion for ${pName}…`);
+      await bridgeClient.submitDraftPr(activeVault.id, { portraits: { [person.id]: dataUrl } });
+      registry.setDraftPortrait(person.id, dataUrl, { stageInDraft: false });
+      syncDraftBadge();
+      renderDiagram(true);
+      if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+        openInspector(person.id);
+      }
+      showToast(`💌 Portrait suggestion for ${pName} submitted for vault admin review!`);
+      return true;
+    } catch {
+      registry.setDraftPortrait(person.id, dataUrl, { stageInDraft: true });
+      syncDraftBadge();
+      renderDiagram(true);
+      if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+        openInspector(person.id);
+      }
+      showToast(`Saved portrait suggestion for ${pName} on this device — tap Pending Shares to send.`);
+      return true;
+    }
+  }
+
+  registry.setDraftPortrait(person.id, dataUrl);
+  syncDraftBadge();
+  renderDiagram(true);
+  if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+    openInspector(person.id);
+  }
+  showToast(perm.mode === 'suggest'
+    ? `Staged portrait suggestion for ${pName}!`
+    : `Updated portrait for ${pName}!`);
+  return true;
+}
+
 async function showLightboxSlide(targetIdx) {
   if (!activeLightbox || !activeLightbox.slides?.length || !els.lightboxImg) return;
   const slides = activeLightbox.slides;
@@ -908,10 +1017,24 @@ async function showLightboxSlide(targetIdx) {
   els.lightboxPrevBtn?.classList.toggle('hidden', !hasMultiple);
   els.lightboxNextBtn?.classList.toggle('hidden', !hasMultiple);
 
-  // Action buttons: allow "Set as Portrait" on alternate photos, and "Change Photo" on the active portrait
-  const canSetPortrait = !slide.isCurrentPortrait && slide.mediaIdx >= 0;
-  els.lightboxSetPortraitBtn?.classList.toggle('hidden', !canSetPortrait);
-  els.lightboxChangePhotoBtn?.classList.toggle('hidden', !slide.isCurrentPortrait);
+  // Action buttons: respect portrait ownership policy & hide for pet slides
+  if (activeLightbox.isPet) {
+    els.lightboxSetPortraitBtn?.classList.add('hidden');
+    els.lightboxChangePhotoBtn?.classList.add('hidden');
+  } else {
+    const perm = getPortraitPermissionFor(activeLightbox.personId);
+    const canModify = perm.mode === 'direct' || perm.mode === 'suggest';
+    const canSetPortrait = canModify && !slide.isCurrentPortrait && slide.mediaIdx >= 0;
+    const canChangePhoto = canModify && Boolean(slide.isCurrentPortrait);
+    if (els.lightboxSetPortraitBtn) {
+      els.lightboxSetPortraitBtn.textContent = perm.lightboxSetLabel || 'Set as Portrait';
+      els.lightboxSetPortraitBtn.classList.toggle('hidden', !canSetPortrait);
+    }
+    if (els.lightboxChangePhotoBtn) {
+      els.lightboxChangePhotoBtn.textContent = perm.mode === 'suggest' ? '📷 Suggest Photo' : '📷 Change Photo';
+      els.lightboxChangePhotoBtn.classList.toggle('hidden', !canChangePhoto);
+    }
+  }
 
   // Sync active thumbnail highlight
   if (els.lightboxStrip && hasMultiple) {
@@ -1016,7 +1139,63 @@ async function openPersonGalleryLightbox(personId, opts = {}) {
 
   activeLightbox = {
     personId: person.id,
+    isPet: false,
     mediaIdx: slides[startIdx].mediaIdx,
+    slideIdx: startIdx,
+    slides,
+    loadToken: 0,
+  };
+
+  renderLightboxFilmstrip(slides, startIdx);
+  els.mediaLightbox.classList.remove('hidden');
+  await showLightboxSlide(startIdx);
+}
+
+async function openPetLightbox(personId, petKeyOrIdx = 0) {
+  if (!els.mediaLightbox || !state.tree) return;
+  const person = state.tree.individuals.get(personId);
+  if (!person || !person.pets?.length) return;
+  if (state.maskLiving && person.isLiving) {
+    showToast('Disable Mask Living People to view family pet photos.');
+    return;
+  }
+
+  const pName = fmtPersonName(person, state.maskLiving);
+  const photoPets = person.pets
+    .map((pt, origIdx) => ({ pt, origIdx }))
+    .filter(({ pt }) => Boolean(pt.photoUrl || pt.photoDataUrl));
+  if (photoPets.length === 0) return;
+
+  const slides = photoPets.map(({ pt, origIdx }) => ({
+    url: pt.photoUrl || pt.photoDataUrl,
+    fallbackUrl: pt.photoDataUrl || '',
+    thumbUrl: pt.photoDataUrl || pt.photoUrl,
+    title: `🐾 ${pt.name}`,
+    subtitle: [
+      [pt.species, pt.breed].filter(Boolean).join(' · '),
+      pt.dates,
+      `${pName}'s companion`,
+      pt.story,
+    ].filter(Boolean).join(' — '),
+    mediaIdx: -1,
+    petOrigIdx: origIdx,
+    petId: pt.id || pt.name || '',
+    isCurrentPortrait: false,
+  }));
+
+  let startIdx = 0;
+  if (typeof petKeyOrIdx === 'number') {
+    const found = slides.findIndex(s => s.petOrigIdx === petKeyOrIdx);
+    if (found >= 0) startIdx = found;
+  } else if (typeof petKeyOrIdx === 'string' && petKeyOrIdx) {
+    const found = slides.findIndex(s => s.petId === petKeyOrIdx);
+    if (found >= 0) startIdx = found;
+  }
+
+  activeLightbox = {
+    personId: person.id,
+    isPet: true,
+    mediaIdx: -1,
     slideIdx: startIdx,
     slides,
     loadToken: 0,
@@ -1043,8 +1222,15 @@ function promptProfilePhotoUpload(person) {
     showToast('Disable Mask Living People to add or change portraits.');
     return;
   }
+  const perm = getPortraitPermissionFor(person.id);
+  if (perm.mode !== 'direct' && perm.mode !== 'suggest') {
+    showToast(perm.reason);
+    return;
+  }
   const pName = fmtPersonName(person, false);
-  const verb = person.photoDataUrl ? 'Choose a new profile photo' : 'Add a profile photo';
+  const verb = perm.mode === 'suggest'
+    ? 'Choose a suggested profile photo'
+    : (person.photoDataUrl ? 'Choose a new profile photo' : 'Add a profile photo');
   showToast(`${verb} for ${pName}…`);
   els.personPhotoInput?.click();
 }
@@ -1065,11 +1251,17 @@ function closeMediaLightbox() {
 }
 
 async function setActiveLightboxAsPortrait() {
-  if (!activeLightbox || !state.tree) return;
+  if (!activeLightbox || activeLightbox.isPet || !state.tree) return;
   const person = state.tree.individuals.get(activeLightbox.personId);
   const slide = activeLightbox.slides?.[activeLightbox.slideIdx];
   const item = slide && slide.mediaIdx >= 0 ? person?.media?.[slide.mediaIdx] : null;
   if (!person || !item) return;
+
+  const perm = getPortraitPermissionFor(person.id);
+  if (perm.mode !== 'direct' && perm.mode !== 'suggest') {
+    showToast(perm.reason);
+    return;
+  }
 
   const srcForResize = item._localFile || await resolvePrivateMediaUrl(item.previewUrl);
   if (!srcForResize) {
@@ -1081,14 +1273,8 @@ async function setActiveLightboxAsPortrait() {
     showToast('Could not convert this image into a portrait.');
     return;
   }
-  registry.setDraftPortrait(person.id, dataUrl);
-  syncDraftBadge();
-  renderDiagram(true);
-  if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
-    openInspector(person.id);
-  }
   closeMediaLightbox();
-  showToast(`Updated portrait for ${displayName(person, state.maskLiving)}!`);
+  await applyPortraitUpdate(person, dataUrl);
 }
 
 function handleFileObject(file, companionImages = []) {
@@ -1523,6 +1709,11 @@ function openInspector(personId) {
 
   const story = generateLifeStory(person, state.tree, state.maskLiving, { usePreferredNames: state.showNicknames });
   const masked = state.maskLiving && person.isLiving;
+  const portraitPerm = getPortraitPermissionFor(person.id);
+  const canEditPortrait = portraitPerm.mode === 'direct' || portraitPerm.mode === 'suggest';
+  const activeVaultId = registry.getActive()?.id || state.tree?.meta?.vaultId || '';
+  const selfId = getSelfPersonIdForActiveVault();
+  const isMe = Boolean(selfId && selfId === person.id);
 
   if (!masked && person.photoDataUrl) {
     const slideCount = buildPersonLightboxSlides(person, { personName: story.name }).length;
@@ -1536,8 +1727,10 @@ function openInspector(personId) {
     els.inspAvatar.classList.remove('has-photo');
     els.inspAvatar.title = masked
       ? 'Living person masked in Privacy Mode'
-      : `Add a profile photo for ${story.name}`;
-    els.inspAvatar.setAttribute('aria-label', masked ? 'Portrait hidden in Privacy Mode' : `Add a profile photo for ${story.name}`);
+      : (canEditPortrait
+        ? `${portraitPerm.mode === 'suggest' ? 'Suggest' : 'Add'} a profile photo for ${story.name}`
+        : portraitPerm.reason);
+    els.inspAvatar.setAttribute('aria-label', masked ? 'Portrait hidden in Privacy Mode' : els.inspAvatar.title);
   }
 
   const flagHtml = !masked && person.origin.countryCode
@@ -1546,7 +1739,7 @@ function openInspector(personId) {
   els.inspFlagWrap.innerHTML = flagHtml;
   els.inspName.textContent = story.name;
 
-  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap Nickname & Add Photo buttons
+  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap Nickname, Role-Aware Portrait Action & "That's Me" identity link
   if (els.inspAkaLine) {
     if (masked) {
       els.inspAkaLine.innerHTML = '';
@@ -1564,7 +1757,15 @@ function openInspector(personId) {
       }
       const hasAnyNick = Boolean(person.preferredName || (person.nicknames && person.nicknames.length > 0));
       akaBits.push(`<button id="insp-edit-nick-btn" class="aka-edit-link" type="button" title="Set preferred name or nickname">${hasAnyNick ? '✏️ Edit nickname' : '+ Nickname'}</button>`);
-      akaBits.push(`<button id="insp-add-photo-btn" class="aka-edit-link" type="button" title="${person.photoDataUrl ? 'Change or upload a new profile photo' : 'Add a profile photo for this person'}">📷 ${person.photoDataUrl ? 'Change photo' : 'Add photo'}</button>`);
+      if (canEditPortrait) {
+        const photoBtnLabel = portraitPerm.mode === 'suggest'
+          ? '📷 Suggest photo'
+          : (person.photoDataUrl ? '📷 Change photo' : '📷 Add photo');
+        akaBits.push(`<button id="insp-add-photo-btn" class="aka-edit-link" type="button" title="${escHtml(portraitPerm.reason)}">${photoBtnLabel}</button>`);
+      }
+      if (activeVaultId) {
+        akaBits.push(`<button id="insp-self-link-btn" class="self-link-pill ${isMe ? 'is-me' : ''}" type="button" title="${isMe ? 'Linked as your profile in this tree (enables portrait suggestions for you & your descendants)' : 'Mark this node as your own profile so you can suggest portraits for yourself and your descendants'}">${isMe ? '✓ That’s Me' : '🙋 That’s Me'}</button>`);
+      }
       els.inspAkaLine.innerHTML = akaBits.join('');
       els.inspAkaLine.classList.remove('hidden');
       els.inspAkaLine.querySelector('#insp-edit-nick-btn')?.addEventListener('click', () => {
@@ -1573,6 +1774,7 @@ function openInspector(personId) {
           registry,
           bridgeClient,
           activeVault: registry.getActive(),
+          selfPersonId: getSelfPersonIdForActiveVault(),
           initialTab: 'fact',
           initialFactTag: 'NAME|Preferred Name / Nickname',
           openModal,
@@ -1587,6 +1789,20 @@ function openInspector(personId) {
       });
       els.inspAkaLine.querySelector('#insp-add-photo-btn')?.addEventListener('click', () => {
         promptProfilePhotoUpload(person);
+      });
+      els.inspAkaLine.querySelector('#insp-self-link-btn')?.addEventListener('click', () => {
+        if (!activeVaultId) return;
+        const nextMap = { ...(state.selfPersonByVault || {}) };
+        if (isMe) {
+          delete nextMap[activeVaultId];
+          showToast('Cleared your "That’s Me" profile link for this tree.');
+        } else {
+          nextMap[activeVaultId] = person.id;
+          showToast(`Linked ${story.name} as your profile — you can now suggest portraits for yourself & your descendants!`);
+        }
+        state.selfPersonByVault = nextMap;
+        persistCurrentPrefs();
+        openInspector(person.id);
       });
     }
   }
@@ -1680,19 +1896,39 @@ function openInspector(personId) {
     <p class="story-lead">${escHtml(story.summary)}</p>
   </div>`;
 
-  // Family Pets
+  // Family Pets (with clickable Pet Photos & Lightbox!)
   if (!masked && person.pets?.length > 0) {
     html += `<div class="insp-section">
-      <h3>Family Pets 🐾 (${person.pets.length})</h3>
+      <div class="insp-section-head">
+        <h3>Family Pets 🐾 (${person.pets.length})</h3>
+        <button class="map-pin-link" type="button" data-add-pet-for="${escHtml(person.id)}">+ Add Pet</button>
+      </div>
       <div class="rich-card-list">
-        ${person.pets.map(pt => `<div class="rich-card">
-          <div class="rich-card-head">
-            <strong>🐾 ${escHtml(pt.name)}</strong>
-            <span class="sev-pill sev-info">${escHtml([pt.species, pt.breed].filter(Boolean).join(' · ') || 'Pet')}</span>
-          </div>
-          ${pt.dates ? `<div class="rich-card-sub">${escHtml(pt.dates)}</div>` : ''}
-          ${pt.story ? `<p class="rich-card-body">${escHtml(pt.story)}</p>` : ''}
-        </div>`).join('')}
+        ${person.pets.map((pt, idx) => {
+          const hasPhoto = Boolean(pt.photoDataUrl || pt.photoUrl);
+          let thumbHtml = '<span aria-hidden="true">🐾</span>';
+          if (pt.photoDataUrl) {
+            thumbHtml = `<img src="${pt.photoDataUrl}" alt="${escHtml(pt.name)}" />`;
+          } else if (pt.photoUrl) {
+            const needsAuth = isPrivateVaultFileUrl(pt.photoUrl);
+            thumbHtml = needsAuth
+              ? `<img src="${TRANSPARENT_PIXEL}" data-auth-src="${escHtml(pt.photoUrl)}" alt="${escHtml(pt.name)}" />`
+              : `<img src="${escHtml(pt.photoUrl)}" alt="${escHtml(pt.name)}" />`;
+          }
+          return `<div class="rich-card pet-rich-card">
+            ${hasPhoto
+              ? `<button class="pet-thumb-btn" type="button" data-pet-photo-idx="${idx}" title="Click to view ${escHtml(pt.name)} larger">${thumbHtml}</button>`
+              : `<div class="pet-thumb-btn" aria-hidden="true">${thumbHtml}</div>`}
+            <div class="pet-card-content">
+              <div class="rich-card-head">
+                <strong>🐾 ${escHtml(pt.name)}</strong>
+                <span class="sev-pill sev-info">${escHtml([pt.species, pt.breed].filter(Boolean).join(' · ') || 'Pet')}</span>
+              </div>
+              ${pt.dates ? `<div class="rich-card-sub">${escHtml(pt.dates)}</div>` : ''}
+              ${pt.story ? `<p class="rich-card-body">${escHtml(pt.story)}</p>` : ''}
+            </div>
+          </div>`;
+        }).join('')}
       </div>
     </div>`;
   }
@@ -1844,6 +2080,19 @@ function openInspector(personId) {
     </li>`;
   };
 
+  // Tagged Family Trips & Custom Journeys (1-tap replay!)
+  const taggedTrips = !masked
+    ? (state.tree.trips || []).filter(t => (t.participants || []).includes(personId))
+    : [];
+  if (taggedTrips.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Tagged Trips &amp; Journeys (${taggedTrips.length})</h3>
+      <div class="rel-chips">
+        ${taggedTrips.map(t => `<button class="rel-chip rel-chip-accent" type="button" data-replay-trip-id="${escHtml(t.id)}" title="Replay ${escHtml(t.title)}"><span>🗺️ ${escHtml(t.title)}</span><small>${(t.stops || []).length} stops</small></button>`).join('')}
+      </div>
+    </div>`;
+  }
+
   // Chronological Timeline (dated events + Birth/Death/Burial) + Maps + Street View + Trip Replay trigger
   if (story.timeline.length > 0) {
     const uniqueRealPlaces = [];
@@ -1853,14 +2102,14 @@ function openInspector(personId) {
         uniqueRealPlaces.push(pl);
       }
     }
-    const hasVaultTrip = (state.tree.trips || []).some(t => (t.participants || []).includes(personId));
+    const hasVaultTrip = taggedTrips.length > 0;
     const personTrip = buildTripFromPerson(state.tree, personId, state.maskLiving, GEO_HELPERS);
     const canReplayTrip = hasVaultTrip || (personTrip && personTrip.stops.length >= 2);
     const journeyLink = uniqueRealPlaces.length >= 2
       ? `<a class="map-pin-link" href="https://www.google.com/maps/dir/${uniqueRealPlaces.slice(0, 8).map(p => encodeURIComponent(p)).join('/')}" target="_blank" rel="noopener noreferrer" title="Open chronological life journey route in Google Maps">Journey (${Math.min(8, uniqueRealPlaces.length)}) ↗</a>`
       : '';
     const replayBtn = canReplayTrip
-      ? `<button class="map-pin-link" type="button" data-replay-person="${escHtml(personId)}">▶ Replay Trip</button>`
+      ? `<button class="map-pin-link" type="button" data-replay-person="${escHtml(personId)}">▶ Life Chapters</button>`
       : '';
 
     html += `<div class="insp-section">
@@ -1926,7 +2175,7 @@ function attachLocalPhotoToSelected(file) {
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
       const size = 360;
       const canvas = document.createElement('canvas');
       canvas.width = size;
@@ -1937,11 +2186,7 @@ function attachLocalPhotoToSelected(file) {
       const sy = Math.max(0, (img.height - minSide) * 0.25);
       ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-      registry.setDraftPortrait(person.id, dataUrl);
-      syncDraftBadge();
-      renderDiagram(true);
-      openInspector(person.id);
-      showToast(`Attached profile photo for ${fmtPersonName(person, state.maskLiving)}!`);
+      await applyPortraitUpdate(person, dataUrl);
     };
     img.src = String(reader.result || '');
   };
@@ -2405,6 +2650,17 @@ function toggleVaultLayer(vaultId) {
   }
 }
 
+function syncQuickPetsToggleUI() {
+  if (els.optPets) els.optPets.checked = state.showPets;
+  if (els.quickPetsToggleBtn) {
+    els.quickPetsToggleBtn.classList.toggle('active', Boolean(state.showPets));
+    els.quickPetsToggleBtn.setAttribute('aria-pressed', String(Boolean(state.showPets)));
+    els.quickPetsToggleBtn.title = state.showPets
+      ? 'Showing family pet photos on the tree — click to hide'
+      : 'Family pet photos hidden on the tree — click to show';
+  }
+}
+
 let remotePrefTimer = null;
 function persistCurrentPrefs() {
   const prefs = {
@@ -2422,6 +2678,8 @@ function persistCurrentPrefs() {
     showSources: state.showSources,
     maskLiving: state.maskLiving,
     hiddenVaultIds: state.hiddenVaultIds || [],
+    bridges: registry.getBridges(),
+    selfPersonByVault: state.selfPersonByVault || {},
     tourWelcomeVersion: state.tourWelcomeVersion || 0,
     tourSigninVersion: state.tourSigninVersion || 0,
   };
@@ -2448,6 +2706,32 @@ function activateFederatedTree(joinedTree) {
 
 let pendingFaviconDoneCb = null;
 
+function openBranchWizard(anchorPersonId = null) {
+  renderBranchVaultWizard({
+    registry,
+    bridgeClient,
+    anchorPersonId: anchorPersonId || state.selectedId || state.rootId,
+    openModal,
+    closeModal,
+    showToast,
+    onActivatedNewVault: (entry) => {
+      if (!entry) return;
+      registry.setActive(entry.id);
+      activateVaultEntry(entry, false);
+      renderVaultLayersPill();
+      syncDraftBadge();
+    },
+    onActivateFederatedTree: (joined) => {
+      activateFederatedTree(joined);
+      renderVaultLayersPill();
+    },
+    onBridgesChanged: () => {
+      persistCurrentPrefs();
+      renderVaultLayersPill();
+    },
+  });
+}
+
 function openTreeSwitcher(initialTab = 'vaults') {
   renderTreeSwitcherModal({
     registry,
@@ -2473,6 +2757,11 @@ function openTreeSwitcher(initialTab = 'vaults') {
     onActivateFederatedTree: activateFederatedTree,
     onLoadedRemoteVault: (entry) => {
       activateVaultEntry(entry, false);
+    },
+    onOpenBranchWizard: (pid) => openBranchWizard(pid || state.selectedId || state.rootId),
+    onBridgesChanged: () => {
+      persistCurrentPrefs();
+      renderVaultLayersPill();
     },
   });
 }
@@ -2540,6 +2829,7 @@ function openSettingsHub(initialTab = 'branding') {
     onToggleOption: (key, checked) => {
       state[key] = Boolean(checked);
       if (optInputMap[key]) optInputMap[key].checked = Boolean(checked);
+      if (key === 'showPets') syncQuickPetsToggleUI();
       persistCurrentPrefs();
       const refit = key === 'showHeaders';
       renderDiagram(!refit, refit);
@@ -2876,6 +3166,7 @@ function bindEvents() {
     if (!el) return;
     el.addEventListener('change', () => {
       state[key] = el.checked;
+      if (key === 'showPets') syncQuickPetsToggleUI();
       persistCurrentPrefs();
       renderDiagram(!refit, refit);
       if (state.selectedId && !els.inspector.classList.contains('hidden')) {
@@ -2892,6 +3183,14 @@ function bindEvents() {
   wireSwitch(els.optNicknames, 'showNicknames');
   wireSwitch(els.optPosterFrame, 'posterFrame');
   wireSwitch(els.optMaskLiving, 'maskLiving');
+
+  els.quickPetsToggleBtn?.addEventListener('click', () => {
+    state.showPets = !state.showPets;
+    syncQuickPetsToggleUI();
+    persistCurrentPrefs();
+    renderDiagram(true);
+    showToast(state.showPets ? 'Showing family pet photos on the tree 🐾' : 'Hidden family pets from the tree');
+  });
 
   els.optCustomTitle.addEventListener('input', () => {
     state.customTitle = els.optCustomTitle.value;
@@ -3222,6 +3521,7 @@ function bindEvents() {
       registry,
       bridgeClient,
       activeVault: registry.getActive(),
+      selfPersonId: getSelfPersonIdForActiveVault(),
       openModal,
       closeModal,
       showToast,
@@ -3231,6 +3531,10 @@ function bindEvents() {
         openInspector(person.id);
       },
     });
+  });
+
+  els.inspBranchTreeBtn?.addEventListener('click', () => {
+    openBranchWizard(state.selectedId || state.rootId);
   });
 
   els.inspMedicalBtn?.addEventListener('click', () => {
@@ -3250,8 +3554,42 @@ function bindEvents() {
   els.inspectorBody.addEventListener('click', async e => {
     const jump = e.target.closest('[data-jump-id]');
     if (jump) { openInspector(jump.dataset.jumpId); return; }
+    const replayTrip = e.target.closest('[data-replay-trip-id]');
+    if (replayTrip) {
+      const trip = (state.tree?.trips || []).find(t => t.id === replayTrip.dataset.replayTripId);
+      if (trip) openTripReplay(state.selectedId, trip);
+      return;
+    }
     const replay = e.target.closest('[data-replay-person]');
     if (replay) { openTripReplay(replay.dataset.replayPerson); return; }
+    const petThumb = e.target.closest('[data-pet-photo-idx]');
+    if (petThumb && state.selectedId) {
+      openPetLightbox(state.selectedId, parseInt(petThumb.dataset.petPhotoIdx, 10));
+      return;
+    }
+    const addPet = e.target.closest('[data-add-pet-for]');
+    if (addPet) {
+      const person = state.tree?.individuals.get(addPet.dataset.addPetFor);
+      if (person) {
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          selfPersonId: getSelfPersonIdForActiveVault(),
+          initialTab: 'pet',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            openInspector(person.id);
+          },
+        });
+      }
+      return;
+    }
     const loadFolder = e.target.closest('[data-load-media-folder]');
     if (loadFolder) { els.mediaFolderInput?.click(); return; }
     const addWork = e.target.closest('[data-add-work-for]');
@@ -3263,6 +3601,7 @@ function bindEvents() {
           registry,
           bridgeClient,
           activeVault: registry.getActive(),
+          selfPersonId: getSelfPersonIdForActiveVault(),
           initialTab: 'work',
           openModal,
           closeModal,
@@ -3425,6 +3764,16 @@ function bindEvents() {
 
     if (wasSingle && !gestureDragged) {
       const target = document.elementFromPoint(e.clientX, e.clientY);
+      const petEl = target?.closest?.('[data-pet-id]');
+      if (petEl?.dataset.petOwner) {
+        const ownerId = petEl.dataset.petOwner;
+        const petId = petEl.dataset.petId || '';
+        openInspector(ownerId);
+        const owner = state.tree?.individuals.get(ownerId);
+        const hasPetPhoto = owner?.pets?.some(pt => Boolean(pt.photoUrl || pt.photoDataUrl));
+        if (hasPetPhoto) openPetLightbox(ownerId, petId);
+        return;
+      }
       const nodeEl = target?.closest?.('[data-person-id]');
       if (nodeEl?.dataset.personId) {
         openInspector(nodeEl.dataset.personId);
@@ -3523,6 +3872,12 @@ function applyResolvedPrefsToState(prefs) {
   state.showSources = Boolean(prefs.showSources);
   state.maskLiving = Boolean(prefs.maskLiving);
   state.hiddenVaultIds = Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [];
+  if (Array.isArray(prefs.bridges) && prefs.bridges.length > 0) {
+    registry.setBridges(prefs.bridges);
+  }
+  if (prefs.selfPersonByVault && typeof prefs.selfPersonByVault === 'object') {
+    state.selfPersonByVault = { ...(state.selfPersonByVault || {}), ...prefs.selfPersonByVault };
+  }
   state.tourWelcomeVersion = Math.max(state.tourWelcomeVersion || 0, Number(prefs.tourWelcomeVersion) || 0);
   state.tourSigninVersion = Math.max(state.tourSigninVersion || 0, Number(prefs.tourSigninVersion) || 0);
   if (state.tourWelcomeVersion > 0 || state.tourSigninVersion > 0) {
@@ -3536,7 +3891,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optDates) els.optDates.checked = state.showDates;
   if (els.optPlaces) els.optPlaces.checked = state.showPlaces;
   if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
-  if (els.optPets) els.optPets.checked = state.showPets;
+  syncQuickPetsToggleUI();
   if (els.optNicknames) els.optNicknames.checked = state.showNicknames;
   if (els.optSources) els.optSources.checked = state.showSources;
   if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;

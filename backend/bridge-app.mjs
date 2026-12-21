@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPrPlanFromDraft } from './github-client.mjs';
+import { buildPrPlanFromDraft, createGitHubClient } from './github-client.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -27,7 +27,7 @@ function sendJson(res, status, data, corsOrigin) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': corsOrigin || '*',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-GitHub-Token',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Cache-Control': 'no-store',
   });
@@ -205,6 +205,105 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         }
       }
 
+      if (method === 'GET' && pathname === '/api/vaults/capabilities') {
+        const caps = typeof github?.getCapabilities === 'function'
+          ? await github.getCapabilities()
+          : { hasToken: Boolean(github?.hasToken), ownerLogin: '', canCreateRepo: false };
+        sendJson(res, 200, { ok: true, ...caps }, corsOrigin);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/vaults/create') {
+        const body = await readJsonBody(req, 18 * 1024 * 1024);
+        const vaultId = String(body.vaultId || body.repoName || '')
+          .trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+        const title = String(body.title || vaultId || 'Family Archive').trim();
+        const repoName = String(body.repoName || vaultId || '').trim();
+        const existingRepo = String(body.existingRepo || '').trim();
+        const organization = String(body.organization || '').trim();
+        const repoFiles = Array.isArray(body.repoFiles) ? body.repoFiles : [];
+
+        if (!vaultId) { sendJson(res, 400, { error: 'Valid vaultId / repository name is required.' }, corsOrigin); return; }
+        if (repoFiles.length === 0) { sendJson(res, 400, { error: 'Initial vault files (tree.manifest.json & tree.ged) are required.' }, corsOrigin); return; }
+
+        const existingVault = await store.getVault(vaultId);
+        if (existingVault) {
+          sendJson(res, 409, { error: `Vault "${vaultId}" is already registered. Pick a unique repository name.` }, corsOrigin);
+          return;
+        }
+
+        // Use optional per-request token strictly in memory (never stored/logged) or fall back to server GitHub client
+        const userGhToken = String(req.headers['x-github-token'] || '').trim();
+        const gh = userGhToken ? createGitHubClient({ token: userGhToken }) : github;
+        if (!gh || gh.hasToken === false) {
+          sendJson(res, 503, { error: 'No GitHub token available to create a private repository. Connect a token or create locally.' }, corsOrigin);
+          return;
+        }
+
+        let targetRepo = existingRepo;
+        let defaultBranch = 'main';
+        let repoUrl = existingRepo ? `https://github.com/${existingRepo}` : '';
+
+        if (!targetRepo) {
+          try {
+            const created = await gh.createPrivateRepo({
+              name: repoName,
+              description: `Private hermetic family archive for ${title} (Family Tree Studio)`,
+              organization,
+            });
+            targetRepo = created.fullName;
+            defaultBranch = created.defaultBranch || 'main';
+            repoUrl = created.htmlUrl || `https://github.com/${targetRepo}`;
+          } catch (err) {
+            const scopeHint = err.status === 403 || err.status === 404
+              ? ' The attached GitHub token is scoped to existing repositories only (lacks repository creation permission). You can either link an empty private repo you created on GitHub, supply a repo-creation token, or open this branched tree locally now!'
+              : '';
+            sendJson(res, err.status === 422 ? 422 : 403, {
+              error: `Could not create private GitHub repo "${repoName}": ${err.message}.${scopeHint}`,
+              code: 'REPO_CREATE_FAILED',
+            }, corsOrigin);
+            return;
+          }
+        }
+
+        // Commit initial vault files safely (manifest, tree.ged, portraits-bundle, sidecars, README)
+        let committed = 0;
+        for (const f of repoFiles) {
+          const safe = safeVaultPath(f?.path);
+          if (!safe) continue;
+          await gh.putFile(targetRepo, defaultBranch, safe, {
+            contentUtf8: f.contentUtf8,
+            contentBase64: f.contentBase64,
+            message: `init(${vaultId}): seed ${safe} via Family Tree Studio`,
+          });
+          committed++;
+        }
+
+        const admins = Array.isArray(body.admins) ? body.admins : [];
+        const invites = Array.isArray(body.invites) ? body.invites : [];
+        const createdVault = await store.createVault({
+          vaultId,
+          title,
+          repo: targetRepo,
+          defaultBranch,
+          admins,
+          invites,
+          createdBy: user.email,
+        });
+
+        sendJson(res, 201, {
+          ok: true,
+          vaultId: createdVault.vaultId,
+          title: createdVault.title,
+          repo: createdVault.repo,
+          repoUrl,
+          defaultBranch,
+          committedFiles: committed,
+          members: createdVault.members,
+        }, corsOrigin);
+        return;
+      }
+
       // Vault-scoped routes: /api/vaults/:vaultId/...
       const m = pathname.match(/^\/api\/vaults\/([^/]+)\/(.+)$/);
       if (!m) { sendJson(res, 404, { error: 'Not found' }, corsOrigin); return; }
@@ -278,6 +377,57 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
       if (membership.role !== 'admin') {
         sendJson(res, 403, { error: 'Admin privileges required for this action.' }, corsOrigin);
+        return;
+      }
+
+      if (method === 'POST' && subPath === 'direct-portrait') {
+        if (github?.hasToken === false) {
+          sendJson(res, 503, { error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet.' }, corsOrigin);
+          return;
+        }
+        const body = await readJsonBody(req, 6 * 1024 * 1024);
+        const personId = String(body.personId || '').trim();
+        const dataUrl = String(body.dataUrl || '').trim();
+        const dm = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i);
+        if (!personId || !dm) {
+          sendJson(res, 400, { error: 'Valid personId and base64 image dataUrl are required.' }, corsOrigin);
+          return;
+        }
+        const ext = dm[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+        const cid = personId.replace(/[^a-zA-Z0-9_-]/g, '');
+        const relPath = `media/portraits/${cid}.${ext}`;
+        const baseBranch = vault.defaultBranch || 'main';
+        const actorName = user.name || user.email.split('@')[0];
+
+        await github.putFile(vault.repo, baseBranch, relPath, {
+          contentBase64: dm[2],
+          message: `media(${personId}): admin updated profile portrait (${actorName})\n\nCo-authored-by: ${actorName} <${user.email}>`,
+        });
+
+        try {
+          const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', baseBranch);
+          const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
+          manifest.files = manifest.files || {};
+          manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
+          // Also keep portraitBundle in sync if present so instant reload shows the new portrait immediately!
+          if (manifest.files.portraitBundle) {
+            try {
+              const pbRaw = await github.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
+              const pb = JSON.parse(pbRaw.buffer.toString('utf8'));
+              pb[personId] = dataUrl;
+              await github.putFile(vault.repo, baseBranch, manifest.files.portraitBundle, {
+                contentUtf8: JSON.stringify(pb, null, 2) + '\n',
+                message: `media(${personId}): sync portrait bundle thumbnail`,
+              });
+            } catch {}
+          }
+          await github.putFile(vault.repo, baseBranch, 'tree.manifest.json', {
+            contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
+            message: `manifest: update portrait reference for ${personId}`,
+          });
+        } catch {}
+
+        sendJson(res, 200, { ok: true, personId, path: relPath }, corsOrigin);
         return;
       }
 

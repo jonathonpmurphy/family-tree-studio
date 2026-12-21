@@ -54,6 +54,22 @@ export class VaultRegistry {
     return this.bridges;
   }
 
+  removeBridge(left, right) {
+    this.bridges = this.bridges.filter(b =>
+      !((b.left === left && b.right === right) || (b.left === right && b.right === left))
+    );
+    this._saveBridges();
+    return this.bridges;
+  }
+
+  setBridges(list = []) {
+    if (!Array.isArray(list)) return this.bridges;
+    for (const br of list) {
+      if (br?.left && br?.right) this.addBridge(br);
+    }
+    return this.bridges;
+  }
+
   getBridges() {
     return this.bridges;
   }
@@ -87,6 +103,21 @@ export class VaultRegistry {
   async loadRemoteVault(baseUrl, options = {}) {
     const loaded = await loadVaultFromBaseUrl(baseUrl, options);
     return this._registerLoadedVault(loaded, true);
+  }
+
+  addBranchedVault(bundle, { activate = true, autoBridge = true } = {}) {
+    if (!bundle?.gedcom || !bundle?.manifest) return null;
+    const loaded = loadVaultFromBundle({
+      manifest: bundle.manifest,
+      gedcom: bundle.gedcom,
+      sidecars: bundle.sidecars || {},
+    }, '');
+    loaded.kind = 'local';
+    const entry = this._registerLoadedVault(loaded, activate);
+    if (autoBridge && bundle.suggestedBridge?.left && bundle.suggestedBridge?.right) {
+      this.addBridge(bundle.suggestedBridge);
+    }
+    return entry;
   }
 
   addLocalGedcom(text, fileName, customLabel = null) {
@@ -221,6 +252,7 @@ export class VaultRegistry {
       dates: pet.dates?.trim() || '',
       owners: [personId],
       story: pet.story?.trim() || '',
+      ...(pet.photoDataUrl ? { photoDataUrl: pet.photoDataUrl } : {}),
       _draft: stageInDraft,
     };
     if (stageInDraft) cur.draft.pets.push(rec);

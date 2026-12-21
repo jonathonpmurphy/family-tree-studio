@@ -129,4 +129,24 @@ export class CloudBridgeClient {
       method: 'DELETE',
     });
   }
+
+  async getVaultCapabilities() {
+    return this._apiJson('/api/vaults/capabilities');
+  }
+
+  async createPrivateVault(payload, optionalGithubToken = '') {
+    const extraHeaders = optionalGithubToken ? { 'X-GitHub-Token': optionalGithubToken } : {};
+    return this._apiJson('/api/vaults/create', {
+      method: 'POST',
+      headers: extraHeaders,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async publishDirectPortrait(vaultId, personId, dataUrl) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/direct-portrait`, {
+      method: 'POST',
+      body: JSON.stringify({ personId, dataUrl }),
+    });
+  }
 }

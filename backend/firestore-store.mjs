@@ -47,6 +47,26 @@ export function createMemoryStore(initialVaults = []) {
       return out;
     },
     async getVault(vaultId) { return vaults.get(vaultId) || null; },
+    async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+      const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+      if (!vid) throw new Error('Valid vaultId required');
+      if (!repo || !String(repo).includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const members = new Map();
+      const now = new Date().toISOString();
+      const adminList = Array.from(new Set([createdBy, ...(admins || [])].map(normalizeEmail).filter(e => e && e.includes('@'))));
+      for (const em of adminList) {
+        members.set(em, { email: em, role: 'admin', personId: null, status: em === normalizeEmail(createdBy) ? 'active' : 'invited', invitedBy: normalizeEmail(createdBy), invitedAt: now });
+      }
+      for (const inv of invites || []) {
+        const em = normalizeEmail(typeof inv === 'string' ? inv : inv?.email);
+        if (!em || !em.includes('@') || members.has(em)) continue;
+        const role = ['admin', 'contributor', 'viewer'].includes(inv?.role) ? inv.role : 'contributor';
+        members.set(em, { email: em, role, personId: inv?.personId || null, status: 'invited', invitedBy: normalizeEmail(createdBy), invitedAt: now });
+      }
+      const rec = { vaultId: vid, title: title || vid, repo: String(repo).trim(), defaultBranch, createdBy: normalizeEmail(createdBy), createdAt: now, members };
+      vaults.set(vid, rec);
+      return { vaultId: vid, title: rec.title, repo: rec.repo, defaultBranch, members: Array.from(members.values()) };
+    },
     async getMembership(vaultId, email) {
       const v = vaults.get(vaultId);
       return v ? (v.members.get(normalizeEmail(email)) || null) : null;
@@ -55,16 +75,20 @@ export function createMemoryStore(initialVaults = []) {
       const v = vaults.get(vaultId);
       return v ? Array.from(v.members.values()) : [];
     },
-    async upsertMember(vaultId, { email, role = 'contributor', personId = null, invitedBy = '', status = 'invited' }) {
+    async upsertMember(vaultId, { email, role, personId, invitedBy = '', status = 'invited' }) {
       const v = vaults.get(vaultId);
       if (!v) throw new Error('Vault not found');
       const em = normalizeEmail(email);
       if (!em || !em.includes('@')) throw new Error('Valid email required');
       const existing = v.members.get(em);
+      const nextRole = role && ['admin', 'contributor', 'viewer'].includes(role)
+        ? role
+        : (existing?.role || 'contributor');
+      const nextPersonId = personId !== undefined ? (personId || null) : (existing?.personId ?? null);
       const rec = {
         email: em,
-        role: ['admin', 'contributor', 'viewer'].includes(role) ? role : 'contributor',
-        personId: personId ?? existing?.personId ?? null,
+        role: nextRole,
+        personId: nextPersonId,
         status: existing?.status === 'active' ? 'active' : status,
         invitedBy: invitedBy || existing?.invitedBy || '',
         invitedAt: existing?.invitedAt || new Date().toISOString(),
@@ -182,6 +206,43 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
       const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}`);
       return doc ? { vaultId, ...decodeFields(doc.fields) } : null;
     },
+    async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+      const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+      if (!vid) throw new Error('Valid vaultId required');
+      if (!repo || !String(repo).includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const now = new Date().toISOString();
+      const vaultRec = { vaultId: vid, title: title || vid, repo: String(repo).trim(), defaultBranch, createdBy: normalizeEmail(createdBy), createdAt: now };
+      await fsReq(`/vaults/${encodeURIComponent(vid)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(vaultRec)),
+      });
+      const addedMembers = [];
+      const seen = new Set();
+      const adminList = Array.from(new Set([createdBy, ...(admins || [])].map(normalizeEmail).filter(e => e && e.includes('@'))));
+      for (const em of adminList) {
+        seen.add(em);
+        addedMembers.push(await this.upsertMember(vid, {
+          email: em,
+          role: 'admin',
+          personId: null,
+          invitedBy: normalizeEmail(createdBy),
+          status: em === normalizeEmail(createdBy) ? 'active' : 'invited',
+        }));
+      }
+      for (const inv of invites || []) {
+        const em = normalizeEmail(typeof inv === 'string' ? inv : inv?.email);
+        if (!em || !em.includes('@') || seen.has(em)) continue;
+        seen.add(em);
+        addedMembers.push(await this.upsertMember(vid, {
+          email: em,
+          role: ['admin', 'contributor', 'viewer'].includes(inv?.role) ? inv.role : 'contributor',
+          personId: inv?.personId || null,
+          invitedBy: normalizeEmail(createdBy),
+          status: 'invited',
+        }));
+      }
+      return { ...vaultRec, members: addedMembers };
+    },
     async getMembership(vaultId, email) {
       const em = normalizeEmail(email);
       const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(em)}`);
@@ -203,16 +264,21 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
       }
       return out;
     },
-    async upsertMember(vaultId, { email, role = 'contributor', personId = null, invitedBy = '', status = 'invited' }) {
+    async upsertMember(vaultId, { email, role, personId, invitedBy = '', status = 'invited' }) {
       const em = normalizeEmail(email);
       if (!em || !em.includes('@')) throw new Error('Valid email required');
+      const existing = await this.getMembership(vaultId, em);
+      const nextRole = role && ['admin', 'contributor', 'viewer'].includes(role)
+        ? role
+        : (existing?.role || 'contributor');
+      const nextPersonId = personId !== undefined ? (personId || null) : (existing?.personId ?? null);
       const rec = {
         email: em,
-        role: ['admin', 'contributor', 'viewer'].includes(role) ? role : 'contributor',
-        personId: personId || null,
-        status,
-        invitedBy,
-        invitedAt: new Date().toISOString(),
+        role: nextRole,
+        personId: nextPersonId,
+        status: existing?.status === 'active' ? 'active' : status,
+        invitedBy: invitedBy || existing?.invitedBy || '',
+        invitedAt: existing?.invitedAt || new Date().toISOString(),
       };
       await fsReq(`/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(em)}`, {
         method: 'PATCH',

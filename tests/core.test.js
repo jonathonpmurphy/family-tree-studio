@@ -143,7 +143,17 @@ test('renderChart embeds circular portrait images, pet badges, and Time Machine 
     showPets: true,
   });
   assert.match(normal.svg, /<image href="data:image\/jpeg;base64,/, 'Pedigree SVG must render circular portrait thumbnails');
-  assert.match(normal.svg, /🐾1/, 'Frodo card should display pet badge for Bill the Pony');
+  assert.match(normal.svg, /class="pet-tree-node"[^>]*data-pet-owner="@I1@"/, 'Frodo card should display clickable pet companion badge');
+  assert.match(normal.svg, /Bill the Pony/, 'Frodo pet badge should name Bill the Pony');
+  assert.match(normal.svg, /petClip_\d+/, 'Pet badge should embed circular pet photo thumbnail');
+  const hiddenPets = renderChart(tree, '@I1@', {
+    view: 'pedigree',
+    generations: 3,
+    theme: 'parchment',
+    crestPack: 'shire',
+    showPets: false,
+  });
+  assert.doesNotMatch(hiddenPets.svg, /class="pet-tree-node"/, 'Setting showPets:false must hide pet badges from tree SVG');
   assert.equal(Object.keys(CREST_PACKS).length, 5);
 
   const scrubbed = renderChart(tree, '@I21@', {

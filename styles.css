@@ -5227,6 +5227,112 @@ body[data-theme="midnight"] .live-map-badge {
   }
 }
 
+/* ---------- v3.13: Tree Pets Filter Toggle, Pet Photo Cards & Self-Link Pill ---------- */
+.dock-pets-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.dock-pets-btn:hover {
+  background: var(--forest-tint);
+  color: var(--ink-primary);
+}
+
+.dock-pets-btn.active {
+  background: var(--forest-tint);
+  border-color: var(--forest);
+  color: var(--forest);
+}
+
+.pet-tree-node {
+  transition: opacity 120ms ease, filter 120ms ease;
+}
+
+.pet-tree-node:hover {
+  filter: drop-shadow(0 2px 5px rgba(24, 34, 28, 0.22));
+}
+
+.pet-rich-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.pet-thumb-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  border: 1.5px solid var(--glass-border-strong);
+  padding: 0;
+  overflow: hidden;
+  background: var(--forest-tint);
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  transition: transform 110ms ease, border-color 130ms ease;
+}
+
+.pet-thumb-btn:hover {
+  transform: scale(1.05);
+  border-color: var(--forest);
+}
+
+.pet-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pet-card-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.self-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-subtle);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.self-link-pill:hover {
+  border-color: var(--forest);
+  color: var(--forest);
+  background: var(--forest-tint);
+}
+
+.self-link-pill.is-me {
+  background: var(--forest);
+  border-color: var(--forest);
+  color: #ffffff;
+}
+
 @media print {
   .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast, .live-map-layer {
     display: none !important;

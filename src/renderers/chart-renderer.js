@@ -19,6 +19,7 @@ import {
   renderWorldAtlasSvgLayer,
   haversineMiles,
 } from '../core/geo-atlas.js';
+import { renderMiddleEarthAtlasSvg } from './middle-earth-atlas.js';
 
 export const CREST_PACKS = {
   classic: {
@@ -599,11 +600,55 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         content += `<rect x="${bx}" y="${by}" width="46" height="16" rx="8" fill="#1E4237"/>
         <text x="${bx + 23}" y="${by + 11}" text-anchor="middle" class="poster-mono" font-size="8.5" font-weight="700" fill="#F9F6EE">${label}</text>`;
       }
-    } else if (opts.showPets !== false && !masked && person.pets?.length > 0 && h >= 68 && !opts.showSources) {
-      const bx = x + w - 40;
-      const by = y + h - 22;
-      content += `<rect x="${bx}" y="${by}" width="32" height="15" rx="7.5" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="0.7"/>
-      <text x="${bx + 16}" y="${by + 10.5}" text-anchor="middle" class="poster-ui" font-size="8.5" font-weight="700" fill="${theme.headerText}">🐾${person.pets.length}</text>`;
+    } else if (opts.showPets !== false && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources) {
+      const petsToDraw = person.pets.slice(0, 2);
+      const extraCount = person.pets.length - petsToDraw.length;
+      const firstPet = petsToDraw[0];
+      const hasAnyPetPhoto = petsToDraw.some(pt => Boolean(pt.photoDataUrl));
+      const pillLabel = petsToDraw.length === 1
+        ? truncate(firstPet.name || 'Pet', 11)
+        : (extraCount > 0 ? `${truncate(firstPet.name || 'Pet', 7)} +${petsToDraw.length - 1 + extraCount}` : `${petsToDraw.length} pets`);
+
+      if (hasAnyPetPhoto) {
+        const avR = 11.5;
+        const avStackW = petsToDraw.length === 1 ? avR * 2 : avR * 2 + 14;
+        const labelW = Math.min(72, Math.max(38, pillLabel.length * 5.2 + 12));
+        const chipW = avStackW + labelW + 6;
+        const chipH = 22;
+        const bx = x + w - chipW - 5;
+        const by = y + h - 14;
+
+        let petAvs = '';
+        petsToDraw.forEach((pt, pidx) => {
+          const pcx = bx + avR + pidx * 14;
+          const pcy = by + chipH / 2;
+          if (pt.photoDataUrl) {
+            const pClip = `petClip_${++avatarClipSeq}`;
+            petAvs += `<defs><clipPath id="${pClip}"><circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(avR - 1).toFixed(1)}"/></clipPath></defs>
+              <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.3"/>
+              <image href="${esc(pt.photoDataUrl)}" x="${(pcx - avR + 1).toFixed(1)}" y="${(pcy - avR + 1).toFixed(1)}" width="${((avR - 1) * 2).toFixed(1)}" height="${((avR - 1) * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pClip})"/>`;
+          } else {
+            petAvs += `<circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.2"/>
+              <text x="${pcx.toFixed(1)}" y="${(pcy + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5">🐾</text>`;
+          }
+        });
+
+        content += `<g class="pet-tree-node" data-pet-id="${esc(firstPet.id || firstPet.name || '')}" data-pet-owner="${esc(person.id)}" style="cursor:pointer">
+          <title>🐾 ${esc(person.pets.map(pt => `${pt.name}${pt.species ? ` (${pt.species})` : ''}`).join(', '))} — Click to view pet photos &amp; story</title>
+          <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${chipW.toFixed(1)}" height="${chipH}" rx="11" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.15"/>
+          ${petAvs}
+          <text x="${(bx + avStackW + 4).toFixed(1)}" y="${(by + 14.2).toFixed(1)}" class="poster-ui" font-size="8.6" font-weight="700" fill="${theme.textPrimary}">🐾 ${esc(pillLabel)}</text>
+        </g>`;
+      } else {
+        const chipW = Math.min(92, Math.max(40, pillLabel.length * 5.2 + 24));
+        const bx = x + w - chipW - 6;
+        const by = y + h - 20;
+        content += `<g class="pet-tree-node" data-pet-id="${esc(firstPet.id || firstPet.name || '')}" data-pet-owner="${esc(person.id)}" style="cursor:pointer">
+          <title>🐾 ${esc(person.pets.map(pt => `${pt.name}${pt.species ? ` (${pt.species})` : ''}`).join(', '))}</title>
+          <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${chipW.toFixed(1)}" height="16" rx="8" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="0.9"/>
+          <text x="${(bx + chipW / 2).toFixed(1)}" y="${(by + 11).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.5" font-weight="700" fill="${theme.headerText}">🐾 ${esc(pillLabel)}</text>
+        </g>`;
+      }
     }
 
     // Subtle FOCUS indicator dot on root card (or DNA confirmed badge)
@@ -1805,18 +1850,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
       <rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" rx="18" fill="${oceanFill}" stroke="${theme.cardStroke}" stroke-width="1.5" filter="url(#cardShadow)"/>
       ${isShire
         ? `<g transform="translate(${mapX}, ${mapY})">
-            <path d="M 48 310 Q 170 250 280 315 Q 370 350 455 305" fill="none" stroke="${theme.lineColor}" stroke-width="1.6" opacity="0.5"/>
-            <path d="M 555 72 L 580 150 L 560 220 L 602 300 L 582 415 L 615 555" fill="none" stroke="${theme.lineColor}" stroke-width="2.6" stroke-dasharray="4 3" opacity="0.55"/>
-            <ellipse cx="842" cy="255" rx="120" ry="86" fill="${theme.maleTint}" stroke="${theme.lineColor}" stroke-dasharray="5 4" opacity="0.5"/>
-            <polygon points="1015,172 1046,105 1078,172" fill="${theme.headerBg}" stroke="${theme.lineColor}" stroke-width="1.8"/>
-            <path d="M 290 120 Q 305 290 295 540" fill="none" stroke="#5B8FA3" stroke-width="2.4" opacity="0.45"/>
-            <g font-family="Newsreader, Georgia, serif" font-style="italic" font-size="15" fill="${theme.textMuted}" opacity="0.82">
-              <text x="145" y="425">The Shire (Westfarthing &amp; Buckland)</text>
-              <text x="485" y="490">Misty Mountains</text>
-              <text x="795" y="370">Mirkwood</text>
-              <text x="995" y="92">Erebor</text>
-              <text x="845" y="555">Gondor</text>
-            </g>
+            ${renderMiddleEarthAtlasSvg(mapW, mapH, { isDark, rx: 17 })}
           </g>`
         : `<g transform="translate(${mapX}, ${mapY})">
             ${renderWorldAtlasSvgLayer(mapW, mapH, bounds, {
