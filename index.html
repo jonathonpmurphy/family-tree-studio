@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Family Tree Studio — Local-First GEDCOM Visualizer &amp; Poster Builder</title>
+  <meta name="description" content="Privacy-first, 100% browser-local interactive GEDCOM family tree viewer, pedigree and radial fan poster builder, Life Story generator, and Tree Health auditor. Zero cloud upload." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%23214238'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <button id="toggle-sidebar-btn" class="icon-btn" type="button" title="Toggle style panel" aria-label="Toggle style panel" aria-expanded="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="brand">
+          <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="10.5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="7.2" cy="6.4" r="1.4" fill="currentColor"/>
+            <circle cx="16.8" cy="6.4" r="1.4" fill="currentColor"/>
+            <circle cx="12" cy="5.2" r="1.4" fill="currentColor"/>
+          </svg>
+          <div>
+            <h1 class="brand-title">Family Tree Studio</h1>
+          </div>
+        </div>
+        <button id="privacy-badge-btn" class="privacy-pill" type="button" title="Your file never leaves your browser">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <span>100% Local · Zero Upload</span>
+        </button>
+      </div>
+
+      <!-- Instant Search Jump-to-Person -->
+      <div class="search-wrap" role="search">
+        <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+        <input id="person-search" type="search" autocomplete="off" placeholder="Jump to any person by name, year, or place..." aria-label="Search people in family tree" />
+        <div id="search-results" class="search-dropdown hidden" role="listbox"></div>
+      </div>
+
+      <!-- Primary Actions -->
+      <div class="topbar-right">
+        <input id="ged-file-input" type="file" accept=".ged,.gedcom,text/plain" class="sr-only" />
+        <button id="open-ged-btn" class="btn btn-primary" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Open .GED File</span>
+        </button>
+
+        <div class="export-menu-wrap">
+          <button id="export-btn" class="btn btn-secondary" type="button" aria-haspopup="true" aria-expanded="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export Poster</span>
+          </button>
+          <div id="export-dropdown" class="popover-menu hidden" role="menu">
+            <button id="export-svg-btn" class="menu-item" type="button" role="menuitem">
+              <strong>Vector Poster (.SVG)</strong>
+              <span>Infinite resolution for print shops (24×36"+)</span>
+            </button>
+            <button id="export-png-btn" class="menu-item" type="button" role="menuitem">
+              <strong>High-Res Image (.PNG)</strong>
+              <span>Crisp print-ready image for framing or sharing</span>
+            </button>
+            <button id="export-pdf-btn" class="menu-item" type="button" role="menuitem">
+              <strong>Print / Save as PDF</strong>
+              <span>Clean full-page print layout</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Sub-bar: View Switcher + Tree Stats + Research Tools -->
+    <nav class="subbar" aria-label="Diagram views and research tools">
+      <div class="view-tabs" role="tablist" aria-label="Chart layout modes">
+        <button class="view-tab active" data-view="pedigree" role="tab" aria-selected="true" type="button">Pedigree</button>
+        <button class="view-tab" data-view="fan" role="tab" aria-selected="false" type="button">Radial Fan</button>
+        <button class="view-tab" data-view="hourglass" role="tab" aria-selected="false" type="button">Hourglass</button>
+        <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" type="button">Descendants</button>
+      </div>
+
+      <div id="tree-status-pill" class="tree-meta-strip">
+        <span id="tree-name-label" class="tree-name-label">The Shire — Baggins &amp; Took Lineage</span>
+        <span class="meta-dot" aria-hidden="true">·</span>
+        <span id="tree-counts-label" class="tree-counts-label">38 people</span>
+      </div>
+
+      <div class="tool-buttons">
+        <button id="open-health-btn" class="tool-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>Tree Health</span>
+          <span id="health-score-chip" class="mini-chip"></span>
+        </button>
+        <button id="open-kinship-btn" class="tool-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 8.5L15.5 15.5"/><circle cx="18" cy="6" r="3"/><path d="M8.5 6H15"/></svg>
+          <span>Kinship</span>
+        </button>
+        <button id="open-origins-btn" class="tool-btn" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>Origins</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Demo Notice Banner (auto-hides when user loads their own .ged file) -->
+    <div id="demo-banner" class="demo-banner">
+      <div class="demo-banner-copy">
+        <strong>Shire Demo Loaded:</strong> Click any Hobbit to read their Life Story or double-click to re-center the chart. Drop your own Ancestry or Family Tree Maker <code>.ged</code> file anywhere to load your family 100% locally.
+      </div>
+      <div class="demo-banner-actions">
+        <button id="banner-upload-btn" class="btn-link" type="button">Load my .ged file →</button>
+        <button id="dismiss-banner-btn" class="icon-btn-sm" type="button" aria-label="Dismiss banner">✕</button>
+      </div>
+    </div>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Collapsible Style & Customization Rail -->
+      <aside id="style-sidebar" class="sidebar" aria-label="Diagram style and options">
+        <div class="sidebar-scroll">
+          <section class="control-group">
+            <h2 class="group-title">Focus Person</h2>
+            <div class="focus-box">
+              <div id="focus-person-name" class="focus-name">Frodo Baggins</div>
+              <div id="focus-person-meta" class="focus-meta">1368 – · The Shire</div>
+              <div class="focus-hint">Tip: Double-click any person in the chart to re-center on them.</div>
+            </div>
+          </section>
+
+          <section class="control-group">
+            <div class="range-header">
+              <h2 class="group-title">Generations</h2>
+              <span id="gen-value-label" class="range-val">5</span>
+            </div>
+            <input id="gen-slider" type="range" min="2" max="6" step="1" value="4" />
+            <div class="range-ticks">
+              <span id="gen-min-tick">3 gen</span>
+              <span id="gen-max-tick">7 gen</span>
+            </div>
+          </section>
+
+          <section id="fan-angle-group" class="control-group hidden">
+            <h2 class="group-title">Fan Span</h2>
+            <div class="segmented" role="radiogroup" aria-label="Fan chart angle">
+              <button class="seg-btn" data-angle="180" type="button">180°</button>
+              <button class="seg-btn active" data-angle="240" type="button">240°</button>
+              <button class="seg-btn" data-angle="360" type="button">360°</button>
+            </div>
+          </section>
+
+          <section class="control-group">
+            <h2 class="group-title">Poster Theme</h2>
+            <div class="theme-grid" id="theme-picker">
+              <button class="theme-swatch active" data-theme="parchment" type="button">
+                <span class="swatch-preview" style="background:#FAF6EE; border-color:#9A7B3E"><i style="background:#3D5F73"></i><i style="background:#9E5A58"></i></span>
+                <span>Parchment</span>
+              </button>
+              <button class="theme-swatch" data-theme="archival" type="button">
+                <span class="swatch-preview" style="background:#FFFFFF; border-color:#2B6CB0"><i style="background:#2B6CB0"></i><i style="background:#C55A7A"></i></span>
+                <span>Archival</span>
+              </button>
+              <button class="theme-swatch" data-theme="emerald" type="button">
+                <span class="swatch-preview" style="background:#13241F; border-color:#D4B263"><i style="background:#D4B263"></i><i style="background:#F9F5EB"></i></span>
+                <span>Emerald</span>
+              </button>
+              <button class="theme-swatch" data-theme="ink" type="button">
+                <span class="swatch-preview" style="background:#FFFFFF; border-color:#18181B"><i style="background:#18181B"></i><i style="background:#71717A"></i></span>
+                <span>Print Ink</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="control-group">
+            <h2 class="group-title">Display Details</h2>
+            <label class="toggle-row">
+              <span>Country-of-origin flags</span>
+              <input id="opt-flags" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>Birth &amp; death dates</span>
+              <input id="opt-dates" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>Birthplaces</span>
+              <input id="opt-places" type="checkbox" checked />
+            </label>
+            <label class="toggle-row" id="opt-headers-row">
+              <span>Generation headers</span>
+              <input id="opt-headers" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span>Source citation badges</span>
+              <input id="opt-sources" type="checkbox" />
+            </label>
+            <label class="toggle-row toggle-highlight">
+              <span><strong>Mask living people</strong></span>
+              <input id="opt-mask-living" type="checkbox" />
+            </label>
+          </section>
+
+          <section class="control-group">
+            <h2 class="group-title">Custom Poster Title</h2>
+            <input id="opt-custom-title" class="text-input" type="text" placeholder="Auto (e.g. Ancestors of …)" />
+          </section>
+
+          <section class="control-group sidebar-footer-group">
+            <button id="load-demo-btn" class="btn-subtle-full" type="button">Reload Shire Demo Tree</button>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Interactive SVG Viewport -->
+      <section class="canvas-stage" id="canvas-stage" aria-label="Interactive family tree diagram">
+        <div id="svg-viewport" class="svg-viewport">
+          <div id="svg-transform-layer" class="svg-transform-layer"></div>
+        </div>
+
+        <!-- Floating Canvas Controls -->
+        <div class="zoom-controls" aria-label="Canvas zoom controls">
+          <button id="zoom-in-btn" class="zoom-btn" type="button" title="Zoom in (+)">+</button>
+          <span id="zoom-pct-label" class="zoom-pct">100%</span>
+          <button id="zoom-out-btn" class="zoom-btn" type="button" title="Zoom out (-)">−</button>
+          <button id="zoom-fit-btn" class="zoom-btn zoom-fit" type="button" title="Fit chart to screen (0)">Fit</button>
+        </div>
+      </section>
+
+      <!-- Right Slide-Over Person Inspector & Auto "Life Story" Drawer -->
+      <aside id="inspector-drawer" class="inspector hidden" aria-label="Selected person details and Life Story">
+        <div class="inspector-header">
+          <div>
+            <div id="insp-flag-wrap" class="insp-eyebrow"></div>
+            <h2 id="insp-name" class="insp-title">Person Name</h2>
+            <div id="insp-lifespan" class="insp-sub"></div>
+          </div>
+          <button id="close-inspector-btn" class="icon-btn-sm" type="button" aria-label="Close inspector">✕</button>
+        </div>
+
+        <div class="inspector-actions">
+          <button id="insp-make-root-btn" class="btn btn-primary btn-sm" type="button">Center Tree Here</button>
+          <button id="insp-copy-story-btn" class="btn btn-secondary btn-sm" type="button">Copy Life Story</button>
+        </div>
+
+        <div id="inspector-body" class="inspector-scroll"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Full-Window Drag-and-Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-box">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <h2>Drop your <code>.ged</code> family tree file</h2>
+      <p>Parsed 100% locally in your browser — never uploaded to any server.</p>
+    </div>
+  </div>
+
+  <!-- Clean Modal Shell (Tree Health, Kinship, Origins, Privacy) -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title" class="modal-title">Modal</h2>
+          <p id="modal-subtitle" class="modal-subtitle"></p>
+        </div>
+        <button id="close-modal-btn" class="icon-btn-sm" type="button" aria-label="Close dialog">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
