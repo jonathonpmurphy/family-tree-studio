@@ -8,12 +8,12 @@
  * - Life Story drawer, GEDCOM media viewer, Tree Health, Kinship & Origins tools
  */
 
-import { parseGedcom, getParentPair, getSpousesAndChildren, getSiblings, displayName, formatLifespan } from './gedcom.js';
-import { SHIRE_DEMO_GEDCOM } from './demo-shire.js';
-import { renderChart, THEMES, buildCustomTheme } from './renderer.js';
-import { generateLifeStory, auditTreeHealth, findKinship, computeAncestralOrigins } from './analytics.js';
-import { renderInlineFlagHtml } from './places.js';
-import { exportSvg, exportPng, exportPrintPdf } from './exporter.js';
+import { parseGedcom, getParentPair, getSpousesAndChildren, getSiblings, displayName, formatLifespan } from './gedcom.js?v=2.2';
+import { SHIRE_DEMO_GEDCOM } from './demo-shire.js?v=2.2';
+import { renderChart, THEMES, buildCustomTheme } from './renderer.js?v=2.2';
+import { generateLifeStory, auditTreeHealth, findKinship, computeAncestralOrigins } from './analytics.js?v=2.2';
+import { renderInlineFlagHtml } from './places.js?v=2.2';
+import { exportSvg, exportPng, exportPrintPdf } from './exporter.js?v=2.2';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';

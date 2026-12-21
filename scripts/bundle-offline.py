@@ -35,9 +35,9 @@ def bundle(out_path: str):
             js_parts.append(f"// ===== {rel} =====\n" + strip_module_syntax(f.read()))
     combined_js = "(function() {\n'use strict';\n" + "\n\n".join(js_parts) + "\n})();"
 
-    # Inline CSS and combined JS cleanly
-    html = html.replace('<link rel="stylesheet" href="./styles.css" />', f"<style>\n{css}\n</style>")
-    html = html.replace('<script type="module" src="./src/app.js"></script>', f"<script>\n{combined_js}\n</script>")
+    # Inline CSS and combined JS cleanly (tolerating optional ?v=... cache-busters)
+    html = re.sub(r'<link rel="stylesheet" href="\./styles\.css(?:\?[^"]*)?"\s*/?>', lambda _: f"<style>\n{css}\n</style>", html)
+    html = re.sub(r'<script type="module" src="\./src/app\.js(?:\?[^"]*)?"></script>', lambda _: f"<script>\n{combined_js}\n</script>", html)
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
