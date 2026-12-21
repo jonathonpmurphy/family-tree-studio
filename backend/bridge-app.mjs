@@ -128,7 +128,12 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
     }
 
     if (method === 'GET' && pathname === '/api/config') {
-      sendJson(res, 200, { ok: true, firebase: publicConfig.firebase || null, googleClientId: publicConfig.googleClientId || '' }, corsOrigin);
+      sendJson(res, 200, {
+        ok: true,
+        firebase: publicConfig.firebase || null,
+        googleClientId: publicConfig.googleClientId || '',
+        emailNotificationsEnabled: Boolean(publicConfig.emailNotificationsEnabled),
+      }, corsOrigin);
       return;
     }
 

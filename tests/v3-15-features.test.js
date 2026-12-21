@@ -585,10 +585,16 @@ test('Zero-conflict concurrent PR manifest merge & optional email notifications 
     github: { hasToken: false },
     verifyToken: async () => ({ email: 'admin@example.com', name: 'Admin', uid: 'u1' }),
     sendEmail: async (payload) => { sentEmails.push(payload); return { sent: true }; },
+    publicConfig: { emailNotificationsEnabled: true },
   });
   const srv = http.createServer(handler);
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   try {
+    const cfgRes = await fetch(`http://127.0.0.1:${srv.address().port}/api/config`);
+    const cfgBody = await cfgRes.json();
+    assert.equal(cfgRes.status, 200);
+    assert.equal(cfgBody.emailNotificationsEnabled, true);
+
     const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/vaults/mail-v/invites`, {
       method: 'POST',
       headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
