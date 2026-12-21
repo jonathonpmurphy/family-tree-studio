@@ -283,6 +283,19 @@ export async function initFirebaseFromServer(apiBase = '') {
   return getFirebaseAuthState();
 }
 
+export async function refreshFirebaseIdToken(forceRefresh = true) {
+  const user = firebaseState.auth?.currentUser;
+  if (!user || typeof user.getIdToken !== 'function') return null;
+  try {
+    const token = await user.getIdToken(Boolean(forceRefresh));
+    firebaseState.idToken = token || null;
+    notifyFirebaseListeners();
+    return firebaseState.idToken;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithFirebaseGoogle() {
   if (typeof window !== 'undefined') {
     const standaloneUrl = new URL(window.location.href);

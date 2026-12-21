@@ -54,6 +54,7 @@ import { renderIntegrationsModal } from './integrations-modal.js';
 import { renderMedicalHistoryModal } from './medical-modal.js';
 import {
   initFirebaseFromServer,
+  refreshFirebaseIdToken,
   onFirebaseUserChange,
   getFirebaseAuthState,
   signInWithFirebaseGoogle,
@@ -101,6 +102,7 @@ const VIEW_BOUNDS = {
 
 const registry = new VaultRegistry();
 const bridgeClient = new CloudBridgeClient();
+bridgeClient.setTokenRefresher(() => refreshFirebaseIdToken(true));
 
 const state = {
   tree: null,
@@ -825,6 +827,21 @@ function isPrivateVaultFileUrl(url) {
   return typeof url === 'string' && /\/api\/vaults\/[^/]+\/file\//.test(url);
 }
 
+function inferMediaMimeFromUrl(url, serverType = '') {
+  const cleanType = String(serverType || '').split(';')[0].trim().toLowerCase();
+  if (cleanType && (cleanType.startsWith('image/') || cleanType === 'application/pdf' || cleanType.startsWith('audio/'))) {
+    return cleanType;
+  }
+  const ext = String(url || '').toLowerCase().split('?')[0].split('#')[0].split('.').pop();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  return cleanType && !cleanType.includes('vnd.github') ? cleanType : 'image/jpeg';
+}
+
 async function resolvePrivateMediaUrl(url) {
   if (!url) return '';
   if (!isPrivateVaultFileUrl(url)) return url;
@@ -838,7 +855,10 @@ async function resolvePrivateMediaUrl(url) {
     try {
       const res = await fetcher(url);
       if (!res || !res.ok) return '';
-      const blobUrl = URL.createObjectURL(await res.blob());
+      const rawBuf = await res.arrayBuffer();
+      if (!rawBuf || rawBuf.byteLength === 0) return '';
+      const mime = inferMediaMimeFromUrl(url, res.headers?.get?.('content-type') || '');
+      const blobUrl = URL.createObjectURL(new Blob([rawBuf], { type: mime }));
       privateMediaBlobCache.set(url, blobUrl);
       return blobUrl;
     } catch {
@@ -2100,12 +2120,14 @@ function openInspector(personId) {
           const isDoc = m.isDocument ?? isLikelyDocumentScan(m, m.file);
           const badge = m.isPrimary ? 'Primary' : (isDoc ? 'Scan' : 'Photo');
           const needsAuth = isPrivateVaultFileUrl(m.previewUrl);
+          const fallbackAttr = (m.isPrimary && person.photoDataUrl) ? ` data-fallback-src="${escHtml(person.photoDataUrl)}"` : '';
+          const initialSrc = (needsAuth && m.isPrimary && person.photoDataUrl) ? escHtml(person.photoDataUrl) : TRANSPARENT_PIXEL;
           const imgAttrs = needsAuth
-            ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${escHtml(m.previewUrl)}"`
-            : `src="${escHtml(m.previewUrl)}"`;
+            ? `src="${initialSrc}" data-auth-src="${escHtml(m.previewUrl)}"${fallbackAttr}`
+            : `src="${escHtml(m.previewUrl)}" loading="lazy"`;
           return `<button class="media-thumb-card" type="button" data-lightbox-idx="${idx}" title="Click to inspect full-size or set as portrait">
             <div class="media-thumb-wrap">
-              <img class="media-thumb-img" ${imgAttrs} alt="${escHtml(m.title || 'Attached Media')}" loading="lazy" />
+              <img class="media-thumb-img" ${imgAttrs} alt="${escHtml(m.title || 'Attached Media')}" />
               <span class="media-thumb-badge">${badge}</span>
             </div>
             <span class="media-thumb-caption">${escHtml(m.title || m.file || 'Attached Media')}</span>

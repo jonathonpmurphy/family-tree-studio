@@ -400,3 +400,46 @@ test('Upgraded Tolkien Middle-earth Atlas renders illustrated cartography & Pet 
   assert.equal(parsedPets[0].photoPath, photoCommit.path);
   assert.equal(parsedPets[0].photoDataUrl, undefined, 'Must strip bulky base64 from pets JSON sidecar');
 });
+
+test('Private media proxy returns real image/PDF MIME types despite GitHub vnd.github.raw+json header, and CloudBridgeClient auto-refreshes expired 401 tokens', async () => {
+  const { createGitHubClient } = await import('../backend/github-client.mjs');
+  const { CloudBridgeClient } = await import('../src/providers/cloud-bridge-client.js');
+
+  const fakeGhFetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/vnd.github.raw+json; charset=utf-8' : null) },
+    arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer,
+  });
+
+  const gh = createGitHubClient({ token: 'ghp_test', fetcher: fakeGhFetch });
+  const jpg = await gh.getRawFile('org/repo', 'media/gallery/I1_abc.jpg', 'main');
+  assert.equal(jpg.contentType, 'image/jpeg', 'JPEG must return image/jpeg, never application/vnd.github.raw+json');
+  const png = await gh.getRawFile('org/repo', 'media/gallery/I1_abc.png', 'main');
+  assert.equal(png.contentType, 'image/png');
+  const pdf = await gh.getRawFile('org/repo', 'media/documents/paper.pdf', 'main');
+  assert.equal(pdf.contentType, 'application/pdf');
+  const svg = await gh.getRawFile('org/repo', 'media/favicon.svg', 'main');
+  assert.equal(svg.contentType, 'image/svg+xml');
+
+  // Verify CloudBridgeClient refreshes token on 401 and retries once
+  const origFetch = globalThis.fetch;
+  const seenAuth = [];
+  globalThis.fetch = async (url, opts) => {
+    seenAuth.push(opts?.headers?.Authorization || '');
+    if (seenAuth.length === 1) return { ok: false, status: 401 };
+    return { ok: true, status: 200 };
+  };
+  try {
+    const client = new CloudBridgeClient();
+    client.setSession('expired-tok');
+    client.setTokenRefresher(async () => 'fresh-tok');
+    const res = await client.getAuthFetcher()('https://example.org/api/vaults/v1/file/media/gallery/a.jpg');
+    assert.equal(res.status, 200);
+    assert.deepEqual(seenAuth, ['Bearer expired-tok', 'Bearer fresh-tok']);
+    assert.equal(client.idToken, 'fresh-tok');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+

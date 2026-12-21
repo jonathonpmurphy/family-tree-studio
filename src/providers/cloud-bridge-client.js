@@ -15,6 +15,7 @@ export class CloudBridgeClient {
     this.config = this._loadConfig();
     this.idToken = null;
     this.profile = null;
+    this._tokenRefresher = null;
   }
 
   _loadConfig() {
@@ -46,14 +47,29 @@ export class CloudBridgeClient {
     this.profile = profile;
   }
 
+  setTokenRefresher(fn) {
+    this._tokenRefresher = typeof fn === 'function' ? fn : null;
+  }
+
   getAuthFetcher() {
-    return (url, opts = {}) => fetch(url, {
-      ...opts,
-      headers: {
-        ...(opts.headers || {}),
-        ...(this.idToken ? { Authorization: `Bearer ${this.idToken}` } : {}),
-      },
-    });
+    return async (url, opts = {}) => {
+      const doFetch = (tok) => fetch(url, {
+        ...opts,
+        headers: {
+          ...(opts.headers || {}),
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+      });
+      let res = await doFetch(this.idToken);
+      if (res.status === 401 && this._tokenRefresher) {
+        const fresh = await this._tokenRefresher().catch(() => null);
+        if (fresh && fresh !== this.idToken) {
+          this.idToken = fresh;
+          res = await doFetch(fresh);
+        }
+      }
+      return res;
+    };
   }
 
   async _apiJson(path, opts = {}) {

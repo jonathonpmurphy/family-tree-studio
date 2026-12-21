@@ -241,6 +241,34 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
     return res.status === 204 ? null : res.json();
   }
 
+  const inferMimeTypeFromPath = (filePath, upstream = '') => {
+    const ext = String(filePath || '').toLowerCase().split('?')[0].split('.').pop();
+    const byExt = {
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+      gif: 'image/gif',
+      svg: 'image/svg+xml',
+      pdf: 'application/pdf',
+      json: 'application/json; charset=utf-8',
+      ged: 'text/plain; charset=utf-8',
+      gedcom: 'text/plain; charset=utf-8',
+      txt: 'text/plain; charset=utf-8',
+      md: 'text/markdown; charset=utf-8',
+      csv: 'text/csv; charset=utf-8',
+      mp3: 'audio/mpeg',
+      m4a: 'audio/mp4',
+      webm: 'audio/webm',
+    };
+    if (byExt[ext]) return byExt[ext];
+    const cleanUpstream = String(upstream || '').trim();
+    if (cleanUpstream && !cleanUpstream.toLowerCase().includes('vnd.github')) {
+      return cleanUpstream;
+    }
+    return 'application/octet-stream';
+  };
+
   return {
     hasToken: Boolean(token),
     async getRawFile(repo, filePath, ref = 'main') {
@@ -263,7 +291,7 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       }
       const result = {
         buffer: Buffer.from(await res.arrayBuffer()),
-        contentType: res.headers.get('content-type') || 'application/octet-stream',
+        contentType: inferMimeTypeFromPath(filePath, res.headers.get('content-type')),
       };
       if (result.buffer.length <= 14 * 1024 * 1024) {
         if (hit) {
