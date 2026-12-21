@@ -581,7 +581,11 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
             const p = item.person;
             const nm = displayName(p, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false });
             const life = formatLifespan(p, opts.maskLiving);
-            const fallbackNote = item.locationKind === 'birth-fallback' ? ' (birthplace)' : '';
+            const fallbackNote = item.locationKind === 'birth-fallback'
+              ? ' (birthplace)'
+              : item.locationKind === 'household'
+                ? ' (with parents)'
+                : '';
             const av = (!opts.maskLiving && p.photoDataUrl)
               ? `<img src="${p.photoDataUrl}" alt="" />`
               : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
@@ -593,6 +597,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
                   <span>${esc([life, item.placeText + fallbackNote].filter(Boolean).join(' · '))}</span>
                 </div>
               </button>
+              <button type="button" class="lmr-desc-btn" data-edit-city-pid="${esc(p.id)}" title="Update current city for ${esc(nm)}">🏡</button>
               <button type="button" class="lmr-desc-btn" data-desc-pid="${esc(p.id)}" title="Map descendants of ${esc(nm)}">🌿</button>
             </div>`;
           }).join('')}
@@ -612,6 +617,12 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       }
       rosterEl.querySelectorAll('[data-roster-pid]').forEach(btn => {
         btn.addEventListener('click', () => opts.onSelectPerson?.(btn.dataset.rosterPid));
+      });
+      rosterEl.querySelectorAll('[data-edit-city-pid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          rosterEl.classList.add('hidden');
+          opts.onEditResidence?.(btn.dataset.editCityPid);
+        });
       });
       rosterEl.querySelectorAll('[data-desc-pid]').forEach(btn => {
         btn.addEventListener('click', () => {

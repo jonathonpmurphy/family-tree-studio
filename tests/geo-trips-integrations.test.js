@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parseGedcom } from '../src/core/gedcom-parser.js';
+import { parseGedcom, parseGedcomDate } from '../src/core/gedcom-parser.js';
+import { applyVaultSidecars } from '../src/core/vault-merger.js';
+import { buildPersonLightboxSlides } from '../src/core/media-matcher.js';
 import { renderChart, collectMigrationAtlasData } from '../src/renderers/chart-renderer.js';
 import { buildMapLibreStyle } from '../src/renderers/live-map-engine.js';
 import { parseStudioShareUrl } from '../src/core/share-link.js';
@@ -498,3 +500,106 @@ test('Works/Publications PR plan stores attached PDF copies in media/documents/ 
   assert.ok(ged.includes(`2 FILE ${docCommit.path}`), 'Exported .ged must contain portable relative document path');
   assert.ok(ged.includes('2 FILE media/portraits/I3.jpg'), 'Exported .ged must contain portable relative portrait path');
 });
+
+test('Where Are They Now: GEDCOM date range endYear outranks earlier single-year RESI, minor children inherit parent household, and recent RESI patch activates living status', () => {
+  const range = parseGedcomDate('2002-2020');
+  assert.equal(range.year, 2002);
+  assert.equal(range.endYear, 2020);
+  const fromTo = parseGedcomDate('FROM 1998 TO 2019');
+  assert.equal(fromTo.year, 1998);
+  assert.equal(fromTo.endYear, 2019);
+
+  // Expanded US & Mexico geocoder precision (zero state centroid or Texas collisions)
+  assert.equal(geocodePlace('DeBary, Florida, USA').label, 'DeBary, FL');
+  assert.equal(geocodePlace('Grayslake, Illinois, USA').label, 'Grayslake, IL');
+  assert.equal(geocodePlace('San Antonio Tlayapacan, Jalisco, Mexico').label, 'Lake Chapala, Mexico');
+
+  const ged = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I10@ INDI
+1 NAME Arthur /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 10 MAY 1962
+2 PLAC Chicago, Illinois, USA
+1 RESI
+2 DATE 2002-2020
+2 PLAC DeBary, Florida, USA
+1 RESI
+2 DATE 2004
+2 PLAC Des Plaines, Illinois, USA
+0 @I11@ INDI
+1 NAME Nora /Sullivan/
+1 SEX F
+1 BIRT
+2 DATE 4 JUN 1990
+2 PLAC Chicago, Illinois, USA
+1 RESI
+2 DATE 2024
+2 PLAC Denver, Colorado, USA
+1 FAMS @F10@
+0 @I12@ INDI
+1 NAME Sam /Sullivan/
+1 SEX M
+1 BIRT
+2 DATE 12 AUG 2022
+1 FAMC @F10@
+0 @I13@ INDI
+1 NAME Riley /Sullivan/
+1 SEX M
+0 @F10@ FAM
+1 WIFE @I11@
+1 CHIL @I12@
+0 TRLR`;
+
+  const tree = parseGedcom(ged, 'family.ged');
+  // Patch undated living relative @I13@ with a 2026 residence (no birth/death in GEDCOM)
+  applyVaultSidecars(tree, {
+    patches: {
+      '@I13@': { events: [{ tag: 'RESI', label: 'Current Residence', date: '2026', place: 'Grayslake, Illinois, USA' }] },
+    },
+  });
+  assert.equal(tree.individuals.get('@I13@').isLiving, true, 'Recent RESI patch on undated person without death record must mark them living');
+
+  const nowAtlas = collectMigrationAtlasData(tree, '@I11@', {
+    mapFilters: { locationMode: 'current', scope: 'all', groupBy: 'cities', era: 'all', showFlows: false },
+  });
+  const byId = new Map(nowAtlas.plotted.map(p => [p.person.id, p]));
+
+  assert.equal(byId.get('@I10@')?.geo.label, 'DeBary, FL', '2002-2020 date range (endYear 2020) must beat 2004 single-year RESI');
+  assert.equal(byId.get('@I12@')?.geo.label, 'Denver, CO', 'Living minor child with no own RESI inherits living parent city');
+  assert.equal(byId.get('@I12@')?.locationKind, 'household', 'Minor child inherited location should be tagged as household');
+  assert.equal(byId.get('@I13@')?.geo.label, 'Grayslake, IL', 'Patched undated living relative appears in Where Are They Now');
+});
+
+test('Multi-photo lightbox slide builder orders Portrait -> Photos -> Scans with fallbackUrl and studio-app uses CloudBridgeClient.getAuthFetcher()', () => {
+  const person = {
+    id: '@I3@',
+    name: 'Claire Sullivan',
+    photoDataUrl: 'data:image/jpeg;base64,AAAA',
+    media: [
+      { title: 'Birth Certificate 1990', file: 'birth_cert.jpg', isDocument: true, previewUrl: '/api/vaults/demo/file/media/gallery/doc1.jpg' },
+      { title: 'Portrait HiRes', file: 'portrait.jpg', isPrimary: true, isDocument: false, previewUrl: '/api/vaults/demo/file/media/gallery/p1.jpg' },
+      { title: 'Summer Hike 2021', file: 'hike.jpg', isPrimary: false, isDocument: false, previewUrl: '/api/vaults/demo/file/media/gallery/p2.jpg' },
+      { title: 'Duplicate Hike', file: 'hike.jpg', isPrimary: false, isDocument: false, previewUrl: '/api/vaults/demo/file/media/gallery/p2.jpg' },
+    ],
+  };
+
+  const slides = buildPersonLightboxSlides(person, { personName: 'Claire Sullivan', lifespan: '1990–Living' });
+  assert.equal(slides.length, 3, 'Duplicate URLs should be deduplicated');
+  assert.equal(slides[0].badge, 'Portrait');
+  assert.equal(slides[0].isCurrentPortrait, true);
+  assert.equal(slides[0].fallbackUrl, 'data:image/jpeg;base64,AAAA', 'Primary private slide must carry embedded photoDataUrl fallback');
+  assert.equal(slides[0].thumbUrl, 'data:image/jpeg;base64,AAAA', 'Primary thumbnail uses instant embedded portrait dataUrl');
+  assert.equal(slides[1].badge, 'Photo');
+  assert.equal(slides[1].title, 'Summer Hike 2021');
+  assert.equal(slides[2].badge, 'Scan');
+  assert.equal(slides[2].isDocument, true);
+
+  // Guard against broken private media auth fetcher typo
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/features/studio-app.js'), 'utf8');
+  assert.ok(appSrc.includes('bridgeClient?.getAuthFetcher?.()'), 'Private media resolver must call CloudBridgeClient.getAuthFetcher()');
+  assert.equal(appSrc.includes('createVaultFetcher'), false, 'Must not reference nonexistent createVaultFetcher method');
+});
+

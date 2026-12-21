@@ -1268,7 +1268,64 @@ function matchesEraFilter(year, era, person, locationMode) {
   return true;
 }
 
-function resolvePersonMapPlaces(person, locationMode, tmInfo) {
+function effectiveEventLatestYear(ev) {
+  if (!ev?.date) return null;
+  if (typeof ev.date.endYear === 'number') return ev.date.endYear;
+  if (typeof ev.date.year === 'number') return ev.date.year;
+  return null;
+}
+
+function findDirectCurrentPlace(person) {
+  const events = Array.isArray(person?.events) ? person.events : [];
+  const geoEvent = (ev, kind) => {
+    if (!ev?.place) return null;
+    const geo = geocodePlace(ev.place);
+    if (!geo) return null;
+    return { placeText: ev.place, geo, year: effectiveEventLatestYear(ev), locationKind: kind };
+  };
+  const sortLatestFirst = (list) => [...list].sort((a, b) => {
+    const ay = effectiveEventLatestYear(a) ?? -1;
+    const by = effectiveEventLatestYear(b) ?? -1;
+    if (by !== ay) return by - ay;
+    const ap = a._fromPatch ? 1 : 0;
+    const bp = b._fromPatch ? 1 : 0;
+    if (bp !== ap) return bp - ap;
+    const as = a.date?.year ?? -1;
+    const bs = b.date?.year ?? -1;
+    return bs - as;
+  });
+  const findLatest = (tags, kind) => {
+    const matching = events.filter(e => tags.includes(e.tag) && e.place);
+    if (!matching.length) return null;
+    const dated = sortLatestFirst(matching.filter(e => effectiveEventLatestYear(e) !== null));
+    const undated = matching.filter(e => effectiveEventLatestYear(e) === null).reverse();
+    for (const ev of [...dated, ...undated]) {
+      const hit = geoEvent(ev, kind);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return findLatest(['RESI', 'ADDR'], 'current') || findLatest(['OCCU', 'EDUC', 'CENS', 'MARR', 'EVEN'], 'recent');
+}
+
+function inferMinorHouseholdPlace(person, tree) {
+  if (!person?.isLiving || !tree?.families || !tree?.individuals) return null;
+  const birthYear = person.birth?.date?.year;
+  const curYear = new Date().getFullYear();
+  // Automatically infer parent household for living minor children (< 18 years old)
+  if (typeof birthYear !== 'number' || (curYear - birthYear) > 18 || (curYear - birthYear) < -1) return null;
+  const { father, mother } = getParentPair(person, tree.families, tree.individuals);
+  for (const par of [mother, father].filter(Boolean)) {
+    if (!par.isLiving) continue;
+    const parPlace = findDirectCurrentPlace(par);
+    if (parPlace) {
+      return { ...parPlace, locationKind: 'household' };
+    }
+  }
+  return null;
+}
+
+function resolvePersonMapPlaces(person, locationMode, tmInfo, tree = null) {
   if (!person) return [];
 
   // Time Machine override takes precedence when active
@@ -1282,22 +1339,27 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo) {
     if (!ev?.place) return null;
     const geo = geocodePlace(ev.place);
     if (!geo) return null;
-    return { placeText: ev.place, geo, year: ev.date?.year ?? null, locationKind: kind };
+    return { placeText: ev.place, geo, year: effectiveEventLatestYear(ev), locationKind: kind };
   };
 
   const sortLatestFirst = (list) => [...list].sort((a, b) => {
-    const ay = a.date?.year ?? -1;
-    const by = b.date?.year ?? -1;
+    const ay = effectiveEventLatestYear(a) ?? -1;
+    const by = effectiveEventLatestYear(b) ?? -1;
     if (by !== ay) return by - ay;
-    return 0;
+    const ap = a._fromPatch ? 1 : 0;
+    const bp = b._fromPatch ? 1 : 0;
+    if (bp !== ap) return bp - ap;
+    const as = a.date?.year ?? -1;
+    const bs = b.date?.year ?? -1;
+    return bs - as;
   });
 
   const findLatestFromTags = (tags, kind) => {
     const matching = events.filter(e => tags.includes(e.tag) && e.place);
     if (!matching.length) return null;
-    // Prefer explicitly dated events (latest year first); if undated, preserve last occurrence in GEDCOM
-    const dated = sortLatestFirst(matching.filter(e => typeof e.date?.year === 'number'));
-    const undated = matching.filter(e => typeof e.date?.year !== 'number').reverse();
+    // Prefer explicitly dated events (latest endYear/year first); if undated, preserve last occurrence in GEDCOM
+    const dated = sortLatestFirst(matching.filter(e => effectiveEventLatestYear(e) !== null));
+    const undated = matching.filter(e => effectiveEventLatestYear(e) === null).reverse();
     for (const ev of [...dated, ...undated]) {
       const hit = geoEvent(ev, kind);
       if (hit) return hit;
@@ -1311,6 +1373,8 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo) {
     if (resi) return [resi];
     const recent = findLatestFromTags(['OCCU', 'EDUC', 'CENS', 'MARR', 'EVEN'], 'recent');
     if (recent) return [recent];
+    const household = inferMinorHouseholdPlace(person, tree);
+    if (household) return [household];
     if (person.birth?.place) {
       const b = geoEvent(person.birth, 'birth-fallback');
       if (b) return [b];
@@ -1324,6 +1388,8 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo) {
       if (resi) return [resi];
       const recent = findLatestFromTags(['OCCU', 'EDUC', 'CENS', 'MARR', 'EVEN'], 'recent');
       if (recent) return [recent];
+      const household = inferMinorHouseholdPlace(person, tree);
+      if (household) return [household];
       if (person.birth?.place) {
         const b = geoEvent(person.birth, 'birth-fallback');
         if (b) return [b];
@@ -1512,17 +1578,15 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
     }
 
     const tmInfo = tmSnap?.byId?.get(pid);
-    const places = resolvePersonMapPlaces(p, locationMode, tmInfo);
+    const places = resolvePersonMapPlaces(p, locationMode, tmInfo, tree);
     if (!places.length) continue;
 
     // Also resolve latest residence for birthplace->residence personal path when in 'birth' mode
     let resGeo = null;
     if (locationMode === 'birth') {
-      const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
-      const latestRes = resis.length ? resis[resis.length - 1].place : '';
-      if (latestRes && latestRes !== places[0].placeText) {
-        const rg = geocodePlace(latestRes);
-        if (rg && rg.fictional === places[0].geo.fictional) resGeo = rg;
+      const latestDirect = findDirectCurrentPlace(p);
+      if (latestDirect && latestDirect.placeText !== places[0].placeText && latestDirect.geo.fictional === places[0].geo.fictional) {
+        resGeo = latestDirect.geo;
       }
     }
 

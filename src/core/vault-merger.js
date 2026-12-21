@@ -30,7 +30,13 @@ export function applyVaultSidecars(tree, sidecars = {}) {
       person.nicknames = normalizeNicknameList([...(person.nicknames || []), ...incomingNicks]);
       touchedIdentity = true;
     }
+    if (patch.isLiving === true && !person.death && !person.burial) {
+      person.isLiving = true;
+    } else if (patch.isLiving === false) {
+      person.isLiving = false;
+    }
     if (patch.events) {
+      const curYr = new Date().getFullYear();
       for (const ev of patch.events) {
         const added = {
           tag: ev.tag || 'EVEN',
@@ -47,6 +53,11 @@ export function applyVaultSidecars(tree, sidecars = {}) {
         if (added.cause && (added.tag === 'DEAT' || added.tag === 'CAUS')) {
           person.causeOfDeath = added.cause;
           if (person.death && !person.death.cause) person.death.cause = added.cause;
+        }
+        // A verified recent residence patch on someone with no death/burial confirms they are living
+        const evLatestYr = added.date?.endYear ?? added.date?.year ?? null;
+        if ((added.tag === 'RESI' || added.tag === 'ADDR') && evLatestYr && evLatestYr >= curYr - 10 && !person.death && !person.burial) {
+          person.isLiving = true;
         }
       }
       person.events.sort((a, b) => (a.date?.sortKey ?? 50000000) - (b.date?.sortKey ?? 50000000));

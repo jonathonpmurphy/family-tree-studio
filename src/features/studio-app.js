@@ -30,6 +30,7 @@ import {
   matchCompanionMediaFiles,
   isLikelyDocumentScan,
   isSupportedBrowserImage,
+  buildPersonLightboxSlides,
 } from '../core/media-matcher.js';
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
 import { ensureMapLibreLoaded, mountMigrationMapLibre } from '../renderers/live-map-engine.js';
@@ -299,8 +300,15 @@ const els = {
   closeModalBtn: document.getElementById('close-modal-btn'),
   mediaLightbox: document.getElementById('media-lightbox'),
   lightboxTitle: document.getElementById('lightbox-title'),
+  lightboxCounter: document.getElementById('lightbox-counter'),
   lightboxSubtitle: document.getElementById('lightbox-subtitle'),
+  lightboxStage: document.getElementById('lightbox-stage'),
+  lightboxPrevBtn: document.getElementById('lightbox-prev-btn'),
+  lightboxNextBtn: document.getElementById('lightbox-next-btn'),
+  lightboxLoading: document.getElementById('lightbox-loading'),
+  lightboxFallback: document.getElementById('lightbox-fallback'),
   lightboxImg: document.getElementById('lightbox-img'),
+  lightboxStrip: document.getElementById('lightbox-strip'),
   lightboxSetPortraitBtn: document.getElementById('lightbox-set-portrait-btn'),
   lightboxChangePhotoBtn: document.getElementById('lightbox-change-photo-btn'),
   lightboxCloseBtn: document.getElementById('lightbox-close-btn'),
@@ -792,6 +800,7 @@ async function handleCompanionMediaFiles(fileList) {
 }
 
 const privateMediaBlobCache = new Map();
+const privateMediaPending = new Map();
 const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 function isPrivateVaultFileUrl(url) {
@@ -799,19 +808,30 @@ function isPrivateVaultFileUrl(url) {
 }
 
 async function resolvePrivateMediaUrl(url) {
-  if (!url || !isPrivateVaultFileUrl(url)) return url;
+  if (!url) return '';
+  if (!isPrivateVaultFileUrl(url)) return url;
   if (privateMediaBlobCache.has(url)) return privateMediaBlobCache.get(url);
-  const fetcher = bridgeClient?.createVaultFetcher?.();
-  if (!fetcher) return url;
-  try {
-    const res = await fetcher(url);
-    if (!res || !res.ok) return url;
-    const blobUrl = URL.createObjectURL(await res.blob());
-    privateMediaBlobCache.set(url, blobUrl);
-    return blobUrl;
-  } catch {
-    return url;
-  }
+  if (privateMediaPending.has(url)) return privateMediaPending.get(url);
+
+  const fetcher = bridgeClient?.getAuthFetcher?.();
+  if (!fetcher) return '';
+
+  const promise = (async () => {
+    try {
+      const res = await fetcher(url);
+      if (!res || !res.ok) return '';
+      const blobUrl = URL.createObjectURL(await res.blob());
+      privateMediaBlobCache.set(url, blobUrl);
+      return blobUrl;
+    } catch {
+      return '';
+    } finally {
+      privateMediaPending.delete(url);
+    }
+  })();
+
+  privateMediaPending.set(url, promise);
+  return promise;
 }
 
 function hydratePrivateMediaImages(container) {
@@ -820,64 +840,200 @@ function hydratePrivateMediaImages(container) {
     const rawUrl = img.getAttribute('data-auth-src');
     if (!rawUrl) return;
     resolvePrivateMediaUrl(rawUrl).then(resolved => {
-      if (resolved && img.isConnected) img.src = resolved;
+      if (!img.isConnected) return;
+      if (resolved) {
+        img.src = resolved;
+      } else if (img.dataset.fallbackSrc) {
+        img.src = img.dataset.fallbackSrc;
+      }
     });
   });
 }
 
-async function openMediaLightbox(personId, mediaIdx) {
-  if (!els.mediaLightbox || !state.tree) return;
-  const person = state.tree.individuals.get(personId);
-  const item = person?.media?.[mediaIdx];
-  if (!person || !item || !item.previewUrl) return;
+function renderLightboxFilmstrip(slides, activeIdx) {
+  if (!els.lightboxStrip) return;
+  if (!slides || slides.length <= 1) {
+    els.lightboxStrip.innerHTML = '';
+    els.lightboxStrip.classList.add('hidden');
+    return;
+  }
+  els.lightboxStrip.innerHTML = slides.map((s, i) => {
+    const rawThumb = s.thumbUrl || s.url;
+    const needsAuth = isPrivateVaultFileUrl(rawThumb);
+    const imgAttrs = needsAuth
+      ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${escHtml(rawThumb)}"${s.fallbackUrl ? ` data-fallback-src="${escHtml(s.fallbackUrl)}"` : ''}`
+      : `src="${escHtml(rawThumb)}"`;
+    const activeCls = i === activeIdx ? ' active' : '';
+    return `<button class="media-lightbox-thumb${activeCls}" type="button" role="tab" aria-selected="${i === activeIdx ? 'true' : 'false'}" data-slide-idx="${i}" title="${escHtml(s.title)}">
+      <img ${imgAttrs} alt="${escHtml(s.title)}" loading="lazy" />
+      <span class="media-lightbox-thumb-tag">${escHtml(s.badge || 'Photo')}</span>
+    </button>`;
+  }).join('');
+  els.lightboxStrip.classList.remove('hidden');
+  hydratePrivateMediaImages(els.lightboxStrip);
+}
 
-  activeLightbox = { personId, mediaIdx, mode: 'media' };
-  const pName = fmtPersonName(person, state.maskLiving);
-  els.lightboxTitle.textContent = item.title || item.file || 'Attached Media';
-  els.lightboxSubtitle.textContent = [pName, item.description, item.file].filter(Boolean).join(' · ');
-  els.lightboxImg.alt = item.title || pName;
-  els.lightboxImg.src = isPrivateVaultFileUrl(item.previewUrl) ? TRANSPARENT_PIXEL : item.previewUrl;
-  els.lightboxSetPortraitBtn?.classList.remove('hidden');
-  els.lightboxChangePhotoBtn?.classList.add('hidden');
-  els.mediaLightbox.classList.remove('hidden');
-
-  if (isPrivateVaultFileUrl(item.previewUrl)) {
-    const resolved = await resolvePrivateMediaUrl(item.previewUrl);
-    if (activeLightbox?.personId === personId && activeLightbox?.mediaIdx === mediaIdx && els.lightboxImg) {
-      els.lightboxImg.src = resolved;
+function preloadAdjacentLightboxSlides(slides, idx) {
+  if (!slides || slides.length <= 1) return;
+  const neighbors = [
+    slides[(idx + 1) % slides.length],
+    slides[(idx - 1 + slides.length) % slides.length],
+  ];
+  for (const s of neighbors) {
+    if (s?.url && isPrivateVaultFileUrl(s.url) && !privateMediaBlobCache.has(s.url)) {
+      resolvePrivateMediaUrl(s.url).catch(() => {});
     }
   }
 }
 
-async function openPortraitLightbox(person) {
-  if (!els.mediaLightbox || !person) return;
-  const masked = state.maskLiving && person.isLiving;
-  if (masked) {
-    showToast('Disable Mask Living People to view portraits.');
+async function showLightboxSlide(targetIdx) {
+  if (!activeLightbox || !activeLightbox.slides?.length || !els.lightboxImg) return;
+  const slides = activeLightbox.slides;
+  const idx = ((targetIdx % slides.length) + slides.length) % slides.length;
+  const slide = slides[idx];
+  const token = (activeLightbox.loadToken || 0) + 1;
+
+  activeLightbox.slideIdx = idx;
+  activeLightbox.mediaIdx = slide.mediaIdx;
+  activeLightbox.loadToken = token;
+
+  els.lightboxTitle.textContent = slide.title || 'Photo';
+  els.lightboxSubtitle.textContent = slide.subtitle || '';
+
+  const hasMultiple = slides.length > 1;
+  if (els.lightboxCounter) {
+    els.lightboxCounter.textContent = `${idx + 1} / ${slides.length}`;
+    els.lightboxCounter.classList.toggle('hidden', !hasMultiple);
+  }
+  els.lightboxPrevBtn?.classList.toggle('hidden', !hasMultiple);
+  els.lightboxNextBtn?.classList.toggle('hidden', !hasMultiple);
+
+  // Action buttons: allow "Set as Portrait" on alternate photos, and "Change Photo" on the active portrait
+  const canSetPortrait = !slide.isCurrentPortrait && slide.mediaIdx >= 0;
+  els.lightboxSetPortraitBtn?.classList.toggle('hidden', !canSetPortrait);
+  els.lightboxChangePhotoBtn?.classList.toggle('hidden', !slide.isCurrentPortrait);
+
+  // Sync active thumbnail highlight
+  if (els.lightboxStrip && hasMultiple) {
+    els.lightboxStrip.querySelectorAll('.media-lightbox-thumb').forEach(btn => {
+      const isAct = Number(btn.dataset.slideIdx) === idx;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      if (isAct) btn.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    });
+  }
+
+  const showFallbackMsg = (msg) => {
+    if (activeLightbox?.loadToken !== token) return;
+    els.lightboxLoading?.classList.add('hidden');
+    els.lightboxImg.classList.add('hidden');
+    if (els.lightboxFallback) {
+      els.lightboxFallback.textContent = msg;
+      els.lightboxFallback.classList.remove('hidden');
+    }
+  };
+
+  els.lightboxFallback?.classList.add('hidden');
+  els.lightboxImg.classList.remove('hidden');
+  els.lightboxImg.alt = slide.title || 'Photo';
+
+  let usedFallback = false;
+  els.lightboxImg.onload = () => {
+    if (activeLightbox?.loadToken !== token) return;
+    els.lightboxImg.classList.remove('is-loading');
+    els.lightboxLoading?.classList.add('hidden');
+  };
+  els.lightboxImg.onerror = () => {
+    if (activeLightbox?.loadToken !== token) return;
+    if (!usedFallback && slide.fallbackUrl && els.lightboxImg.src !== slide.fallbackUrl) {
+      usedFallback = true;
+      els.lightboxImg.src = slide.fallbackUrl;
+      return;
+    }
+    showFallbackMsg('Photo preview unavailable right now.');
+  };
+
+  if (isPrivateVaultFileUrl(slide.url)) {
+    // Show embedded portrait immediately as instant preview if we have one while full-res loads, otherwise show spinner
+    if (slide.fallbackUrl && !privateMediaBlobCache.has(slide.url)) {
+      els.lightboxImg.classList.remove('is-loading');
+      els.lightboxImg.src = slide.fallbackUrl;
+      els.lightboxLoading?.classList.add('hidden');
+    } else if (!privateMediaBlobCache.has(slide.url)) {
+      els.lightboxImg.classList.add('is-loading');
+      els.lightboxImg.src = TRANSPARENT_PIXEL;
+      els.lightboxLoading?.classList.remove('hidden');
+    }
+
+    const resolved = await resolvePrivateMediaUrl(slide.url);
+    if (activeLightbox?.loadToken !== token || !els.lightboxImg) return;
+    if (resolved) {
+      els.lightboxImg.src = resolved;
+      els.lightboxImg.classList.remove('is-loading');
+      els.lightboxLoading?.classList.add('hidden');
+    } else if (slide.fallbackUrl) {
+      usedFallback = true;
+      els.lightboxImg.src = slide.fallbackUrl;
+      els.lightboxImg.classList.remove('is-loading');
+      els.lightboxLoading?.classList.add('hidden');
+    } else {
+      showFallbackMsg('Sign in to an allowlisted family account to view this private archive photo.');
+    }
+  } else {
+    els.lightboxLoading?.classList.add('hidden');
+    els.lightboxImg.classList.remove('is-loading');
+    els.lightboxImg.src = slide.url;
+  }
+
+  preloadAdjacentLightboxSlides(slides, idx);
+}
+
+function stepLightboxSlide(delta) {
+  if (!activeLightbox || !activeLightbox.slides || activeLightbox.slides.length <= 1) return;
+  showLightboxSlide(activeLightbox.slideIdx + delta);
+}
+
+async function openPersonGalleryLightbox(personId, opts = {}) {
+  if (!els.mediaLightbox || !state.tree) return;
+  const person = state.tree.individuals.get(personId);
+  if (!person) return;
+  if (state.maskLiving && person.isLiving) {
+    showToast('Disable Mask Living People to view portraits and photos.');
     return;
   }
-  // Prefer full-resolution primary media photo if present, otherwise use embedded portrait data URL
-  const hiResPrimary = (person.media || []).find(m => m.isPrimary && m.previewUrl);
-  const imgUrl = hiResPrimary?.previewUrl || person.photoDataUrl;
-  if (!imgUrl) return;
-
-  activeLightbox = { personId: person.id, mediaIdx: -1, mode: 'portrait' };
   const pName = fmtPersonName(person, state.maskLiving);
   const life = formatLifespan(person, state.maskLiving);
-  els.lightboxTitle.textContent = pName;
-  els.lightboxSubtitle.textContent = ['Profile Portrait', life].filter(Boolean).join(' · ');
-  els.lightboxImg.alt = `${pName} portrait`;
-  els.lightboxImg.src = isPrivateVaultFileUrl(imgUrl) ? TRANSPARENT_PIXEL : imgUrl;
-  els.lightboxSetPortraitBtn?.classList.add('hidden');
-  els.lightboxChangePhotoBtn?.classList.remove('hidden');
-  els.mediaLightbox.classList.remove('hidden');
+  const slides = buildPersonLightboxSlides(person, { personName: pName, lifespan: life });
+  if (slides.length === 0) return;
 
-  if (isPrivateVaultFileUrl(imgUrl)) {
-    const resolved = await resolvePrivateMediaUrl(imgUrl);
-    if (activeLightbox?.personId === person.id && activeLightbox?.mode === 'portrait' && els.lightboxImg) {
-      els.lightboxImg.src = resolved;
-    }
+  let startIdx = 0;
+  if (typeof opts.mediaIdx === 'number' && opts.mediaIdx >= 0) {
+    const found = slides.findIndex(s => s.mediaIdx === opts.mediaIdx);
+    if (found >= 0) startIdx = found;
+  } else if (typeof opts.startSlideIdx === 'number') {
+    startIdx = Math.max(0, Math.min(slides.length - 1, opts.startSlideIdx));
   }
+
+  activeLightbox = {
+    personId: person.id,
+    mediaIdx: slides[startIdx].mediaIdx,
+    slideIdx: startIdx,
+    slides,
+    loadToken: 0,
+  };
+
+  renderLightboxFilmstrip(slides, startIdx);
+  els.mediaLightbox.classList.remove('hidden');
+  await showLightboxSlide(startIdx);
+}
+
+async function openMediaLightbox(personId, mediaIdx) {
+  await openPersonGalleryLightbox(personId, { mediaIdx });
+}
+
+async function openPortraitLightbox(person) {
+  if (!person) return;
+  await openPersonGalleryLightbox(person.id, { startSlideIdx: 0 });
 }
 
 function promptProfilePhotoUpload(person) {
@@ -897,16 +1053,29 @@ function closeMediaLightbox() {
   activeLightbox = null;
   if (!els.mediaLightbox) return;
   els.mediaLightbox.classList.add('hidden');
-  if (els.lightboxImg) els.lightboxImg.src = '';
+  if (els.lightboxImg) {
+    els.lightboxImg.onload = null;
+    els.lightboxImg.onerror = null;
+    els.lightboxImg.src = '';
+    els.lightboxImg.classList.remove('hidden', 'is-loading');
+  }
+  els.lightboxLoading?.classList.add('hidden');
+  els.lightboxFallback?.classList.add('hidden');
+  if (els.lightboxStrip) els.lightboxStrip.innerHTML = '';
 }
 
 async function setActiveLightboxAsPortrait() {
   if (!activeLightbox || !state.tree) return;
   const person = state.tree.individuals.get(activeLightbox.personId);
-  const item = person?.media?.[activeLightbox.mediaIdx];
+  const slide = activeLightbox.slides?.[activeLightbox.slideIdx];
+  const item = slide && slide.mediaIdx >= 0 ? person?.media?.[slide.mediaIdx] : null;
   if (!person || !item) return;
 
   const srcForResize = item._localFile || await resolvePrivateMediaUrl(item.previewUrl);
+  if (!srcForResize) {
+    showToast('Could not load this image to set as portrait.');
+    return;
+  }
   const dataUrl = await resizeImageSourceToPortraitDataUrl(srcForResize, 360);
   if (!dataUrl) {
     showToast('Could not convert this image into a portrait.');
@@ -1064,6 +1233,28 @@ function syncLiveMigrationMap(rendered) {
       onFiltersChange: (patch) => {
         state.mapFilters = { ...state.mapFilters, ...patch };
         renderDiagram(true);
+      },
+      onEditResidence: (pid) => {
+        const person = state.tree?.individuals.get(pid);
+        if (!person) return;
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          initialTab: 'fact',
+          initialFactTag: 'RESI|Residence',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+              openInspector(person.id);
+            }
+          },
+        });
       },
       onSelectPerson: (pid) => openInspector(pid),
       onFocusPerson: (pid) => {
@@ -1334,10 +1525,12 @@ function openInspector(personId) {
   const masked = state.maskLiving && person.isLiving;
 
   if (!masked && person.photoDataUrl) {
+    const slideCount = buildPersonLightboxSlides(person, { personName: story.name }).length;
+    const moreHint = slideCount > 1 ? ` & browse all ${slideCount} photos` : ' larger';
     els.inspAvatar.innerHTML = `<img src="${person.photoDataUrl}" alt="${escHtml(story.name)}" />`;
     els.inspAvatar.classList.add('has-photo');
-    els.inspAvatar.title = `Click to view ${story.name}'s portrait larger`;
-    els.inspAvatar.setAttribute('aria-label', `View ${story.name}'s portrait larger`);
+    els.inspAvatar.title = `Click to view ${story.name}'s portrait${moreHint}`;
+    els.inspAvatar.setAttribute('aria-label', `View ${story.name}'s portrait${moreHint}`);
   } else {
     els.inspAvatar.textContent = getInitials(person);
     els.inspAvatar.classList.remove('has-photo');
@@ -3103,8 +3296,26 @@ function bindEvents() {
     }
   });
 
-  // Media Lightbox controls
+  // Media Lightbox controls (multi-photo gallery carousel, filmstrip & mobile swipe)
   els.lightboxCloseBtn?.addEventListener('click', closeMediaLightbox);
+  els.lightboxPrevBtn?.addEventListener('click', () => stepLightboxSlide(-1));
+  els.lightboxNextBtn?.addEventListener('click', () => stepLightboxSlide(1));
+  els.lightboxStrip?.addEventListener('click', e => {
+    const thumbBtn = e.target.closest('[data-slide-idx]');
+    if (!thumbBtn) return;
+    const idx = parseInt(thumbBtn.dataset.slideIdx, 10);
+    if (Number.isFinite(idx)) showLightboxSlide(idx);
+  });
+  let lightboxTouchStartX = null;
+  els.lightboxStage?.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) lightboxTouchStartX = e.touches[0].clientX;
+  }, { passive: true });
+  els.lightboxStage?.addEventListener('touchend', e => {
+    if (lightboxTouchStartX == null || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - lightboxTouchStartX;
+    lightboxTouchStartX = null;
+    if (Math.abs(dx) >= 42) stepLightboxSlide(dx < 0 ? 1 : -1);
+  }, { passive: true });
   els.lightboxSetPortraitBtn?.addEventListener('click', setActiveLightboxAsPortrait);
   els.lightboxChangePhotoBtn?.addEventListener('click', () => {
     const pid = activeLightbox?.personId || state.selectedId;
@@ -3257,6 +3468,12 @@ function bindEvents() {
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
     if (getGuidedTour().isActive()) return;
+    if (activeLightbox) {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightboxSlide(-1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepLightboxSlide(1); return; }
+      if (e.key === 'Escape') { closeMediaLightbox(); return; }
+      return;
+    }
     if (e.key === '+' || e.key === '=') {
       if (activeLiveMap) activeLiveMap.zoomIn();
       else zoomAt(1.22, null, null, true);

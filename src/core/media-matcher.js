@@ -225,3 +225,75 @@ export function matchCompanionMediaFiles(tree, fileEntries = []) {
     },
   };
 }
+
+/**
+ * Builds an ordered, deduplicated gallery slide list for a person's lightbox viewer:
+ *   1. Active Profile Portrait (preferring high-res primary media with photoDataUrl fallback)
+ *   2. Additional personal/family photos (non-documents)
+ *   3. Archival scans & documents (birth certificates, interment cards, census pages)
+ */
+export function buildPersonLightboxSlides(person, opts = {}) {
+  if (!person) return [];
+  const personName = opts.personName || person.preferredName || person.name || 'Person';
+  const lifespan = opts.lifespan || '';
+  const mediaList = Array.isArray(person.media) ? person.media : [];
+
+  const slides = [];
+  const seenUrls = new Set();
+
+  const primaryIdx = mediaList.findIndex(m => m && m.isPrimary && m.previewUrl);
+  const primaryMedia = primaryIdx >= 0 ? mediaList[primaryIdx] : null;
+
+  if (primaryMedia) {
+    seenUrls.add(primaryMedia.previewUrl);
+    slides.push({
+      url: primaryMedia.previewUrl,
+      fallbackUrl: person.photoDataUrl || '',
+      thumbUrl: person.photoDataUrl || primaryMedia.previewUrl,
+      title: primaryMedia.title && primaryMedia.title !== personName ? `${personName} — ${primaryMedia.title}` : personName,
+      subtitle: ['Profile Portrait', primaryMedia.description, lifespan].filter(Boolean).join(' · '),
+      badge: 'Portrait',
+      mediaIdx: primaryIdx,
+      isCurrentPortrait: true,
+      isDocument: false,
+    });
+  } else if (person.photoDataUrl) {
+    seenUrls.add(person.photoDataUrl);
+    slides.push({
+      url: person.photoDataUrl,
+      fallbackUrl: '',
+      thumbUrl: person.photoDataUrl,
+      title: personName,
+      subtitle: ['Profile Portrait', lifespan].filter(Boolean).join(' · '),
+      badge: 'Portrait',
+      mediaIdx: -1,
+      isCurrentPortrait: true,
+      isDocument: false,
+    });
+  }
+
+  const extraPhotos = [];
+  const extraDocs = [];
+  mediaList.forEach((m, idx) => {
+    if (!m || !m.previewUrl || seenUrls.has(m.previewUrl)) return;
+    seenUrls.add(m.previewUrl);
+    const isDoc = m.isDocument ?? isLikelyDocumentScan(m, m.file);
+    const slide = {
+      url: m.previewUrl,
+      fallbackUrl: '',
+      thumbUrl: m.previewUrl,
+      title: m.title || m.file || (isDoc ? 'Archival Document' : 'Family Photo'),
+      subtitle: [personName, m.description, isDoc ? 'Archival Scan' : 'Photo'].filter(Boolean).join(' · '),
+      badge: isDoc ? 'Scan' : 'Photo',
+      mediaIdx: idx,
+      isCurrentPortrait: false,
+      isDocument: Boolean(isDoc),
+    };
+    if (isDoc) extraDocs.push(slide);
+    else extraPhotos.push(slide);
+  });
+
+  slides.push(...extraPhotos, ...extraDocs);
+  return slides;
+}
+

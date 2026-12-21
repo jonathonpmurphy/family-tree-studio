@@ -51,19 +51,23 @@ const EVENT_LABELS = {
 
 export function parseGedcomDate(raw) {
   if (!raw || typeof raw !== 'string') {
-    return { raw: '', year: null, month: null, day: null, sortKey: null, approx: false, display: '' };
+    return { raw: '', year: null, endYear: null, month: null, day: null, sortKey: null, approx: false, display: '' };
   }
   const s = raw.trim();
   const approx = /^(abt|about|est|cal|bef|before|aft|after|bet|between|c\.|ca\.|~)/i.test(s);
 
   const yearMatches = s.match(/\b(\d{3,4})\b/g);
   let year = null;
+  let endYear = null;
   if (yearMatches) {
     for (const ym of yearMatches) {
       const n = parseInt(ym, 10);
       if (n >= 100 && n <= 3500) {
-        year = n;
-        break;
+        if (year === null) {
+          year = n;
+        } else if (n > year && (endYear === null || n > endYear)) {
+          endYear = n;
+        }
       }
     }
   }
@@ -88,7 +92,7 @@ export function parseGedcomDate(raw) {
     ? year * 10000 + (month || 0) * 100 + (day || 0)
     : null;
 
-  return { raw: s, year, month, day, sortKey, approx, display: s };
+  return { raw: s, year, endYear, month, day, sortKey, approx, display: s };
 }
 
 function parseName(rawName, givn, surn) {
