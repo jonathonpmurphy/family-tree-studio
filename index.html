@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.1" />
+  <link rel="stylesheet" href="./styles.css?v=3.3" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -61,6 +61,7 @@
         </button>
 
         <input id="ged-file-input" type="file" accept=".ged,.gedcom,text/plain" class="sr-only" />
+        <input id="media-folder-input" type="file" webkitdirectory directory multiple accept="image/*" class="sr-only" />
         <button id="open-ged-btn" class="btn-pill btn-pill-primary" type="button" title="Load your Ancestry or Family Tree Maker .ged file locally">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span class="btn-label-open">Open .ged</span>
@@ -249,6 +250,13 @@
       </div>
 
       <div id="vault-layers-pill" class="context-pill vault-layers-pill hidden" aria-label="Active family tree layers"></div>
+
+      <div id="media-match-pill" class="demo-pill media-pill hidden" aria-label="Companion media folder prompt">
+        <span class="media-pill-icon" aria-hidden="true">📷</span>
+        <span id="media-match-text" class="demo-text"><strong>0 media links</strong> <span class="hide-xs">— attach RootsMagic / local photos</span></span>
+        <button id="media-match-btn" class="demo-action" type="button">Load Photos Folder</button>
+        <button id="media-match-dismiss" class="demo-close" type="button" aria-label="Dismiss photos prompt">✕</button>
+      </div>
 
       <div id="demo-banner" class="demo-pill">
         <span class="demo-dot" aria-hidden="true"></span>
@@ -515,8 +523,8 @@
       <div class="drop-icon-ring">
         <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
-      <h2>Drop your <code>.ged</code> family tree file</h2>
-      <p>Parsed 100% locally in your browser — zero servers, zero uploads.</p>
+      <h2>Drop your <code>.ged</code> file or family photos</h2>
+      <p>Parsed 100% locally in your browser — drop a <code>.ged</code> alongside photos, or load a companion folder anytime.</p>
     </div>
   </div>
 
@@ -534,9 +542,28 @@
     </div>
   </div>
 
+  <!-- Full-Screen Media Lightbox Viewer (Portraits & Scanned Archival Documents) -->
+  <div id="media-lightbox" class="media-lightbox hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+    <div class="media-lightbox-card">
+      <div class="media-lightbox-header">
+        <div class="media-lightbox-meta">
+          <h3 id="lightbox-title">Photo</h3>
+          <p id="lightbox-subtitle"></p>
+        </div>
+        <div class="media-lightbox-actions">
+          <button id="lightbox-set-portrait-btn" class="btn-pill btn-pill-primary" type="button">Set as Portrait</button>
+          <button id="lightbox-close-btn" class="icon-close" type="button" aria-label="Close media viewer">✕</button>
+        </div>
+      </div>
+      <div class="media-lightbox-stage">
+        <img id="lightbox-img" class="media-lightbox-img" src="" alt="" />
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.2"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.3"></script>
 </body>
 </html>

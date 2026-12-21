@@ -32,7 +32,8 @@
     "dna": [],
     "relations": [],
     "trips": [],
-    "portraits": {}
+    "portraits": {},
+    "gallery": []
   },
   "createdAt": "2026-12-21T00:00:00Z"
 }

@@ -62,6 +62,7 @@ export function renderTreeSwitcherModal({
   onSelectVault,
   onActivateFederatedTree,
   onTriggerUpload,
+  onTriggerMediaFolder,
   onLoadedRemoteVault,
   showToast,
 }) {
@@ -112,6 +113,7 @@ export function renderTreeSwitcherModal({
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
           <button id="ts-open-ged" class="btn-pill btn-pill-primary" type="button">+ Open Local .GED File</button>
+          <button id="ts-load-media" class="btn-pill btn-pill-secondary" type="button">📷 Load Photos Folder</button>
           <button id="ts-new-vault" class="btn-pill btn-pill-secondary" type="button">Private Vault Setup Wizard</button>
         </div>
       `;
@@ -212,6 +214,7 @@ export function renderTreeSwitcherModal({
       btn.addEventListener('click', () => { closeModal(); onSelectVault(btn.dataset.pickVault); });
     });
     root.querySelector('#ts-open-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
+    root.querySelector('#ts-load-media')?.addEventListener('click', () => { closeModal(); onTriggerMediaFolder?.(); });
     root.querySelector('#fed-add-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
     root.querySelector('#ts-remote-load')?.addEventListener('click', async () => {
       const url = root.querySelector('#ts-remote-url')?.value.trim();
@@ -389,7 +392,7 @@ export function renderNewVaultWizard({ registry, openModal, showToast }) {
   });
   document.getElementById('vw-copy-cli')?.addEventListener('click', async () => {
     const m = buildManifest();
-    const cmd = `python3 scripts/provision-vault.py --out ./${m.vaultId} --ged ./my-tree.ged --vault-id "${m.vaultId}" --title "${m.title}" --admins "${m.access.admins.join(',')}"`;
+    const cmd = `python3 scripts/provision-vault.py --out ./${m.vaultId} --ged ./my-tree.ged --media-dir ./my-tree_media --include-docs --vault-id "${m.vaultId}" --title "${m.title}" --admins "${m.access.admins.join(',')}"`;
     try { await navigator.clipboard.writeText(cmd); showToast('Copied vault provisioning command!'); }
     catch { showToast('Command ready in scripts/provision-vault.py'); }
   });

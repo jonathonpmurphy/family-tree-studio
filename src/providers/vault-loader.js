@@ -132,6 +132,7 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     trips: [],
     eventsCatalog: [],
     portraits: {},
+    gallery: {},
   };
 
   const loadList = async (paths, onItem) => {
@@ -147,6 +148,17 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     loadList(files.stories, d => mergeRecordMap(sidecars.stories, d)),
     loadList(files.works, d => mergeRecordMap(sidecars.works, d)),
     loadList(files.dna, d => Object.assign(sidecars.dna, d)),
+    loadList(files.gallery, d => {
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      for (const [pid, items] of Object.entries(d)) {
+        if (!Array.isArray(items)) continue;
+        const resolved = items.map(it => ({
+          ...it,
+          previewUrl: it.previewUrl || (it.path ? joinUrl(base, it.path) : ''),
+        }));
+        sidecars.gallery[pid] = [...(sidecars.gallery[pid] || []), ...resolved];
+      }
+    }),
     loadList(files.pets, d => {
       if (Array.isArray(d)) sidecars.pets.push(...d);
       else sidecars.pets.push(d);

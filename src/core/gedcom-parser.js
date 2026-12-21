@@ -523,7 +523,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
         curObj = { id: xref, text: val || '' };
         notes.set(xref, curObj);
       } else if (tag === 'OBJE' && xref) {
-        curObj = { id: xref, file: '', form: '', title: '', description: '', mtype: '', date: '', place: '' };
+        curObj = { id: xref, file: '', form: '', title: '', description: '', mtype: '', oid: '', isPrimary: false, date: '', place: '' };
         media.set(xref, curObj);
       } else {
         curObj = null;
@@ -574,21 +574,26 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       if (lvl === 1) {
         lvl1Tag = tag;
         curNoteTarget = null;
-        if (tag === 'FILE') curObj.file = val.trim();
+        if (tag === 'FILE') { curObj.file = val.trim(); curNoteTarget = { obj: curObj, key: 'file' }; }
         else if (tag === 'TITL') { curObj.title = val.trim(); curNoteTarget = { obj: curObj, key: 'title' }; }
         else if (tag === '_DSCR' || tag === 'NOTE') { curObj.description = val.trim(); curNoteTarget = { obj: curObj, key: 'description' }; }
         else if (tag === 'DATE') curObj.date = val.trim();
         else if (tag === 'PLAC') curObj.place = val.trim();
         else if (tag === 'FORM') curObj.form = val.trim().toLowerCase();
+        else if (tag === '_OID') curObj.oid = val.trim();
+        else if (tag === '_PRIM' && /^y/i.test(val.trim())) curObj.isPrimary = true;
       } else if (lvl === 2) {
         if (tag === 'FORM') curObj.form = val.trim().toLowerCase();
         else if (tag === '_MTYPE') curObj.mtype = val.trim().toLowerCase();
+        else if (tag === '_OID') curObj.oid = val.trim();
+        else if (tag === '_PRIM' && /^y/i.test(val.trim())) curObj.isPrimary = true;
         else if (tag === 'TITL' && !curObj.title) curObj.title = val.trim();
         else if ((tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
         }
       } else if (lvl >= 3) {
         if (tag === '_MTYPE' && !curObj.mtype) curObj.mtype = val.trim().toLowerCase();
+        else if (tag === '_OID' && !curObj.oid) curObj.oid = val.trim();
         else if ((tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
         }
@@ -621,8 +626,13 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           }
         } else if (tag === 'OBJE') {
           const ref = (val || '').trim();
-          if (ref.startsWith('@')) curObj.mediaIds.push(ref);
-          else curInlineMedia = { id: `inline_${curObj.inlineMedia.length}`, file: '', form: '', title: '', description: '', mtype: 'portrait', date: '', place: '' };
+          if (ref.startsWith('@')) {
+            curObj.mediaIds.push(ref);
+            curObj.mediaRefs = curObj.mediaRefs || [];
+            curObj.mediaRefs.push({ id: ref, isPrimary: false, fromEvent: false });
+          } else {
+            curInlineMedia = { id: `inline_${curObj.inlineMedia.length}`, file: '', form: '', title: '', description: '', mtype: '', oid: '', isPrimary: false, fromEvent: false, date: '', place: '' };
+          }
         } else if (tag === 'NOTE') {
           const noteEntry = { text: val || '' };
           curObj.notes.push(noteEntry);
@@ -650,11 +660,16 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
         } else if (lvl1Tag === 'SOUR' && tag === '_APID' && val) {
           curObj.ancestryApids.push({ apid: val.trim(), sourceId: lastSourceRef });
         } else if (lvl1Tag === 'OBJE' && curInlineMedia) {
-          if (tag === 'FILE') curInlineMedia.file = val.trim();
+          if (tag === 'FILE') { curInlineMedia.file = val.trim(); curNoteTarget = { obj: curInlineMedia, key: 'file' }; }
           else if (tag === 'FORM') curInlineMedia.form = val.trim().toLowerCase();
-          else if (tag === 'TITL') curInlineMedia.title = val.trim();
-          else if (tag === '_DSCR' || tag === 'NOTE') curInlineMedia.description = val.trim();
+          else if (tag === 'TITL') { curInlineMedia.title = val.trim(); curNoteTarget = { obj: curInlineMedia, key: 'title' }; }
+          else if (tag === '_DSCR' || tag === 'NOTE') { curInlineMedia.description = val.trim(); curNoteTarget = { obj: curInlineMedia, key: 'description' }; }
           else if (tag === '_MTYPE') curInlineMedia.mtype = val.trim().toLowerCase();
+          else if (tag === '_OID') curInlineMedia.oid = val.trim();
+          else if (tag === '_PRIM' && /^y/i.test(val.trim())) curInlineMedia.isPrimary = true;
+        } else if (lvl1Tag === 'OBJE' && !curInlineMedia && curObj.mediaRefs?.length) {
+          const lastRef = curObj.mediaRefs[curObj.mediaRefs.length - 1];
+          if (tag === '_PRIM' && /^y/i.test(val.trim())) lastRef.isPrimary = true;
         } else if (lvl1Tag === 'NOTE' && (tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
         } else if (curEvent) {
@@ -664,6 +679,16 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           else if (tag === 'TYPE' && val) {
             const tv = val.trim();
             curEvent.label = /^other$/i.test(tv) ? 'Life Milestone' : tv;
+          } else if (tag === 'OBJE') {
+            const ref = (val || '').trim();
+            if (ref.startsWith('@')) {
+              curObj.mediaIds.push(ref);
+              curObj.mediaRefs = curObj.mediaRefs || [];
+              curObj.mediaRefs.push({ id: ref, isPrimary: false, fromEvent: true });
+            } else {
+              if (curInlineMedia) curObj.inlineMedia.push(curInlineMedia);
+              curInlineMedia = { id: `ev_inline_${curObj.inlineMedia.length}`, file: '', form: '', title: '', description: '', mtype: 'document', oid: '', isPrimary: false, fromEvent: true, date: '', place: '' };
+            }
           } else if (tag === 'NOTE') {
             const ne = { text: val || '' };
             curEvent.notes.push(ne);
@@ -681,6 +706,13 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       } else if (lvl >= 3) {
         if ((tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
+        } else if (curInlineMedia && (lvl2Tag === 'OBJE' || lvl1Tag === 'OBJE')) {
+          if (tag === 'FILE' && !curInlineMedia.file) { curInlineMedia.file = val.trim(); curNoteTarget = { obj: curInlineMedia, key: 'file' }; }
+          else if (tag === 'FORM' && !curInlineMedia.form) curInlineMedia.form = val.trim().toLowerCase();
+          else if (tag === 'TITL' && !curInlineMedia.title) curInlineMedia.title = val.trim();
+          else if (tag === '_MTYPE' && !curInlineMedia.mtype) curInlineMedia.mtype = val.trim().toLowerCase();
+          else if (tag === '_OID' && !curInlineMedia.oid) curInlineMedia.oid = val.trim();
+          else if (tag === '_PRIM' && /^y/i.test(val.trim())) curInlineMedia.isPrimary = true;
         } else if (tag === '_APID' && val) {
           curObj.ancestryApids.push({ apid: val.trim(), sourceId: lastSourceRef });
         } else if (tag === 'WWW' && val && /^https?:\/\//i.test(val.trim())) {
@@ -740,6 +772,8 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
     fam.divorce = fam.events.find(e => e.tag === 'DIV') || null;
   }
 
+  let totalPersonMediaLinks = 0;
+
   for (const person of individuals.values()) {
     const parsed = parseName(person.rawName, person.givn, person.surn);
     person.name = parsed.full;
@@ -755,13 +789,32 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       .filter(Boolean);
 
     const resolvedMedia = [];
-    for (const mid of person.mediaIds) {
-      if (media.has(mid)) resolvedMedia.push(media.get(mid));
+    const seenMediaKeys = new Set();
+    const refs = person.mediaRefs || person.mediaIds.map(id => ({ id, isPrimary: false, fromEvent: false }));
+    for (const ref of refs) {
+      if (!media.has(ref.id)) continue;
+      const base = media.get(ref.id);
+      const clone = {
+        ...base,
+        isPrimary: Boolean(ref.isPrimary || base.isPrimary),
+        fromEvent: Boolean(ref.fromEvent),
+      };
+      const k = `${clone.id}|${clone.file}|${clone.title}`;
+      if (!seenMediaKeys.has(k)) {
+        seenMediaKeys.add(k);
+        resolvedMedia.push(clone);
+      }
     }
     for (const im of person.inlineMedia) {
-      if (im.file || im.title) resolvedMedia.push(im);
+      if (!im.file && !im.title) continue;
+      const k = `inline|${im.file}|${im.title}`;
+      if (!seenMediaKeys.has(k)) {
+        seenMediaKeys.add(k);
+        resolvedMedia.push(im);
+      }
     }
     person.media = resolvedMedia;
+    totalPersonMediaLinks += resolvedMedia.length;
 
     // Build automatic Ancestry.com profile & record deep links when present!
     if (meta.ancestryTreeId) {
@@ -900,7 +953,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       people: individuals.size,
       families: families.size,
       sources: sources.size,
-      media: media.size,
+      media: Math.max(media.size, totalPersonMediaLinks),
       parseMs,
     },
   };

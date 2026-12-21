@@ -99,6 +99,42 @@ export function applyVaultSidecars(tree, sidecars = {}) {
     }
   }
 
+  // 8b. Vault Gallery & Document Scans sidecar (e.g. from `provision-vault.py --media-dir --include-docs`)
+  const gallery = sidecars.gallery || {};
+  for (const [pid, items] of Object.entries(gallery)) {
+    const person = tree.individuals.get(pid);
+    if (!person || !Array.isArray(items)) continue;
+    if (!Array.isArray(person.media)) person.media = [];
+    for (const item of items) {
+      const url = item.previewUrl || item.url || item.path;
+      if (!url) continue;
+      // Enrich matching existing OBJE entry if present, otherwise append
+      const existing = person.media.find(m =>
+        !m.previewUrl && (
+          (item.oid && m.oid && String(m.oid).toLowerCase() === String(item.oid).toLowerCase()) ||
+          (item.title && m.title && m.title.toLowerCase() === item.title.toLowerCase()) ||
+          (item.file && m.file && m.file.toLowerCase().endsWith(String(item.file).toLowerCase()))
+        )
+      );
+      if (existing) {
+        existing.previewUrl = url;
+        existing.isDocument = Boolean(item.isDocument);
+        if (item.isPrimary) existing.isPrimary = true;
+      } else if (!person.media.some(m => m.previewUrl === url)) {
+        person.media.push({
+          id: item.id || `vault_media_${person.media.length + 1}`,
+          title: item.title || item.file || 'Archival Media',
+          description: item.description || '',
+          file: item.file || item.path || '',
+          mtype: item.isDocument ? 'document' : 'portrait',
+          isPrimary: Boolean(item.isPrimary),
+          isDocument: Boolean(item.isDocument),
+          previewUrl: url,
+        });
+      }
+    }
+  }
+
   // 9. Trips & Events
   if (Array.isArray(sidecars.trips)) {
     tree.trips = [...(tree.trips || []), ...sidecars.trips];

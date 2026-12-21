@@ -45,6 +45,7 @@ export function renderUtilitiesModal({
   onAttachExifPhoto,
   onStageContactFacts,
   onOpenGeneratedTrip,
+  onTriggerMediaFolder,
 }) {
   let activeTab = initialTab || 'exports';
   let lastAudit = null;
@@ -132,6 +133,13 @@ export function renderUtilitiesModal({
       const sortedPeople = tree.list.slice().sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)));
       const geoPhotoCount = lastExifResults.filter(r => r.exif.lat !== null && r.exif.lng !== null).length;
       body = `
+        <div class="util-card" style="margin-bottom:10px">
+          <h3>📁 Companion Media Folder Auto-Matcher (RootsMagic / Family Tree Maker)</h3>
+          <p>Point to your exported <code>&lt;TreeName&gt;_media/</code> folder (or any folder of named family photos). Automatically matches portraits &amp; document scans to every person via <code>FILE</code>, <code>_OID</code>, <code>TITL</code>, or name — <strong>100% locally in RAM, zero uploads</strong>.</p>
+          <div class="util-actions">
+            <button id="u-load-media-folder" class="btn-pill btn-pill-primary" type="button">📷 Select Companion Photos Folder</button>
+          </div>
+        </div>
         <div class="util-card">
           <h3>📷 Smart Photo EXIF &amp; Geo-Context Scanner</h3>
           <p>Select one or more JPEG photos from your device, Apple Photos picker, or folder. Reads capture date &amp; GPS coordinates 100% locally so you can tag portraits or auto-build an Animated Trip Replay!</p>
@@ -223,6 +231,9 @@ export function renderUtilitiesModal({
       if (!lastAudit?.missingBirthdaysInTree?.length) return;
       onStageContactFacts?.(lastAudit.missingBirthdaysInTree);
       showToast(`Staged ${lastAudit.missingBirthdaysInTree.length} birthday fact(s) into your Draft Basket!`);
+    });
+    root.querySelector('#u-load-media-folder')?.addEventListener('click', () => {
+      onTriggerMediaFolder?.();
     });
     root.querySelector('#u-exif-files')?.addEventListener('change', async e => {
       const files = Array.from(e.target.files || []).slice(0, 20);

@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODULES = [
     "src/core/places.js",
     "src/core/gedcom-parser.js",
+    "src/core/media-matcher.js",
     "src/core/gedcom-compiler.js",
     "src/core/vault-merger.js",
     "src/core/analytics.js",

@@ -26,6 +26,11 @@ import {
   buildTripFromPerson,
 } from '../core/analytics.js';
 import { renderInlineFlagHtml } from '../core/places.js';
+import {
+  matchCompanionMediaFiles,
+  isLikelyDocumentScan,
+  isSupportedBrowserImage,
+} from '../core/media-matcher.js';
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme } from '../renderers/chart-renderer.js';
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
@@ -128,7 +133,12 @@ const els = {
   closeMobileSearchBtn: document.getElementById('close-mobile-search-btn'),
 
   gedFileInput: document.getElementById('ged-file-input'),
+  mediaFolderInput: document.getElementById('media-folder-input'),
   openGedBtn: document.getElementById('open-ged-btn'),
+  mediaMatchPill: document.getElementById('media-match-pill'),
+  mediaMatchText: document.getElementById('media-match-text'),
+  mediaMatchBtn: document.getElementById('media-match-btn'),
+  mediaMatchDismiss: document.getElementById('media-match-dismiss'),
   bannerUploadBtn: document.getElementById('banner-upload-btn'),
   bannerTripBtn: document.getElementById('banner-trip-btn'),
   dismissBannerBtn: document.getElementById('dismiss-banner-btn'),
@@ -249,6 +259,12 @@ const els = {
   modalSubtitle: document.getElementById('modal-subtitle'),
   modalBody: document.getElementById('modal-body'),
   closeModalBtn: document.getElementById('close-modal-btn'),
+  mediaLightbox: document.getElementById('media-lightbox'),
+  lightboxTitle: document.getElementById('lightbox-title'),
+  lightboxSubtitle: document.getElementById('lightbox-subtitle'),
+  lightboxImg: document.getElementById('lightbox-img'),
+  lightboxSetPortraitBtn: document.getElementById('lightbox-set-portrait-btn'),
+  lightboxCloseBtn: document.getElementById('lightbox-close-btn'),
   toast: document.getElementById('toast'),
 };
 
@@ -474,9 +490,11 @@ function activateVaultEntry(entry, silent = false) {
   els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people`;
   els.demoBanner.classList.toggle('hidden', !isDemo);
   closeInspector(false);
+  closeMediaLightbox();
   updateBreadcrumbs();
   syncDraftBadge();
   renderVaultLayersPill();
+  updateMediaMatchPill();
 
   state.healthCache = auditTreeHealth(tree, state.rootId, state.maskLiving);
   els.healthScoreChip.textContent = state.healthCache.score;
@@ -490,7 +508,232 @@ function activateVaultEntry(entry, silent = false) {
   }
 }
 
-function handleFileObject(file) {
+/* ---------- Companion Media Folder Auto-Matcher & Full-Screen Lightbox ---------- */
+const dismissedMediaPillVaults = new Set();
+const vaultObjectUrls = new Map();
+let activeLightbox = null;
+
+function trackVaultObjectUrl(vaultId, url) {
+  if (!vaultObjectUrls.has(vaultId)) vaultObjectUrls.set(vaultId, []);
+  vaultObjectUrls.get(vaultId).push(url);
+}
+
+function revokeVaultObjectUrls(vaultId) {
+  const list = vaultObjectUrls.get(vaultId);
+  if (!list) return;
+  for (const url of list) {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+  vaultObjectUrls.delete(vaultId);
+}
+
+function updateMediaMatchPill() {
+  if (!els.mediaMatchPill) return;
+  const tree = state.tree;
+  if (!tree || tree.meta?.isDemo || dismissedMediaPillVaults.has(tree.vaultId)) {
+    els.mediaMatchPill.classList.add('hidden');
+    return;
+  }
+  const peopleWithMedia = tree.list.filter(p => (p.media || []).length > 0).length;
+  const peopleWithPhotos = tree.list.filter(p => Boolean(p.photoDataUrl)).length;
+  const hasUnresolvedMedia = (tree.stats?.media || 0) > 0 && peopleWithPhotos < Math.max(1, Math.ceil(peopleWithMedia * 0.5));
+
+  if (!hasUnresolvedMedia) {
+    els.mediaMatchPill.classList.add('hidden');
+    return;
+  }
+  if (els.mediaMatchText) {
+    els.mediaMatchText.innerHTML = `<strong>${tree.stats.media.toLocaleString()} media links</strong> <span class="hide-xs">— attach RootsMagic / local folder</span>`;
+  }
+  els.mediaMatchPill.classList.remove('hidden');
+}
+
+function resizeImageSourceToPortraitDataUrl(fileOrUrl, size = 240) {
+  return new Promise(resolve => {
+    let tempUrl = null;
+    const finish = (val) => {
+      if (tempUrl) {
+        try { URL.revokeObjectURL(tempUrl); } catch {}
+      }
+      resolve(val);
+    };
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) { finish(null); return; }
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(w, h);
+        const sx = (w - minSide) / 2;
+        const sy = Math.max(0, (h - minSide) * 0.25); // gentle upper-portrait bias
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        finish(canvas.toDataURL('image/jpeg', 0.84));
+      } catch {
+        finish(null);
+      }
+    };
+    img.onerror = () => finish(null);
+    if (typeof fileOrUrl === 'string') {
+      img.src = fileOrUrl;
+    } else if (fileOrUrl instanceof Blob) {
+      tempUrl = URL.createObjectURL(fileOrUrl);
+      img.src = tempUrl;
+    } else {
+      finish(null);
+    }
+  });
+}
+
+async function handleCompanionMediaFiles(fileList) {
+  if (!state.tree) {
+    showToast('Load a .ged family tree first, then pick its companion photos folder.');
+    return;
+  }
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+
+  const entries = files.map(f => ({
+    name: f.name,
+    webkitRelativePath: f.webkitRelativePath || f.name,
+    type: f.type || '',
+    ref: f,
+  }));
+
+  const tree = state.tree;
+  const result = matchCompanionMediaFiles(tree, entries);
+  const { stats, matchedPeople } = result;
+
+  if (stats.totalImagesScanned === 0) {
+    showToast('No browser-readable photos (.jpg, .png, .webp) found in that folder.');
+    return;
+  }
+  if (stats.peopleMatched === 0) {
+    showToast(`Scanned ${stats.totalImagesScanned} photo(s), but none matched filenames, titles, or names in this tree.`);
+    return;
+  }
+
+  revokeVaultObjectUrls(tree.vaultId);
+  const fileUrlCache = new Map();
+  const getBlobUrl = (file) => {
+    if (fileUrlCache.has(file)) return fileUrlCache.get(file);
+    const u = URL.createObjectURL(file);
+    fileUrlCache.set(file, u);
+    trackVaultObjectUrl(tree.vaultId, u);
+    return u;
+  };
+
+  const portraitJobs = [];
+  for (const [pid, { primary, mediaMatches }] of matchedPeople.entries()) {
+    const person = tree.individuals.get(pid);
+    if (!person) continue;
+    if (!Array.isArray(person.media)) person.media = [];
+
+    for (const item of mediaMatches) {
+      const file = item.fileEntry.ref;
+      const blobUrl = getBlobUrl(file);
+      const isDoc = isLikelyDocumentScan(item.mediaObj, file.name);
+      if (item.mediaIndex >= 0 && person.media[item.mediaIndex]) {
+        person.media[item.mediaIndex].previewUrl = blobUrl;
+        person.media[item.mediaIndex]._localFile = file;
+        person.media[item.mediaIndex].isDocument = isDoc;
+      } else {
+        const exists = person.media.some(m => m.file === item.mediaObj.file && m.previewUrl);
+        if (!exists) {
+          person.media.push({
+            ...item.mediaObj,
+            previewUrl: blobUrl,
+            _localFile: file,
+            isDocument: isDoc,
+          });
+        }
+      }
+    }
+
+    if (primary && !person.photoDataUrl) {
+      portraitJobs.push({ person, file: primary.fileEntry.ref });
+    }
+  }
+
+  dismissedMediaPillVaults.add(tree.vaultId);
+  updateMediaMatchPill();
+  showToast(`Matched ${stats.portraitsMatched} portrait(s) & ${stats.documentsMatched} scan(s) across ${stats.peopleMatched} people — rendering locally…`);
+
+  // Encode circular portrait data URLs in small async batches so SVG/PNG/PDF exports embed cleanly without UI jank
+  const batchSize = 12;
+  let encoded = 0;
+  for (let i = 0; i < portraitJobs.length; i += batchSize) {
+    const chunk = portraitJobs.slice(i, i + batchSize);
+    const urls = await Promise.all(chunk.map(j => resizeImageSourceToPortraitDataUrl(j.file, 240)));
+    for (let k = 0; k < chunk.length; k++) {
+      if (urls[k]) {
+        chunk[k].person.photoDataUrl = urls[k];
+        encoded++;
+      }
+    }
+    if (state.tree === tree && (i === 0 || i + batchSize >= portraitJobs.length)) {
+      renderDiagram(true);
+    }
+  }
+
+  if (state.tree === tree) {
+    renderDiagram(true);
+    if (state.selectedId && !els.inspector.classList.contains('hidden')) {
+      openInspector(state.selectedId);
+    }
+    const extra = stats.documentsMatched > 0 ? ` & ${stats.documentsMatched} document scan(s)` : '';
+    showToast(`Loaded ${encoded} portrait(s)${extra} across ${stats.peopleMatched} people — 100% browser-local!`);
+  }
+}
+
+function openMediaLightbox(personId, mediaIdx) {
+  if (!els.mediaLightbox || !state.tree) return;
+  const person = state.tree.individuals.get(personId);
+  const item = person?.media?.[mediaIdx];
+  if (!person || !item || !item.previewUrl) return;
+
+  activeLightbox = { personId, mediaIdx };
+  const pName = displayName(person, state.maskLiving);
+  els.lightboxTitle.textContent = item.title || item.file || 'Attached Media';
+  els.lightboxSubtitle.textContent = [pName, item.description, item.file].filter(Boolean).join(' · ');
+  els.lightboxImg.src = item.previewUrl;
+  els.lightboxImg.alt = item.title || pName;
+  els.mediaLightbox.classList.remove('hidden');
+}
+
+function closeMediaLightbox() {
+  activeLightbox = null;
+  if (!els.mediaLightbox) return;
+  els.mediaLightbox.classList.add('hidden');
+  if (els.lightboxImg) els.lightboxImg.src = '';
+}
+
+async function setActiveLightboxAsPortrait() {
+  if (!activeLightbox || !state.tree) return;
+  const person = state.tree.individuals.get(activeLightbox.personId);
+  const item = person?.media?.[activeLightbox.mediaIdx];
+  if (!person || !item) return;
+
+  const dataUrl = await resizeImageSourceToPortraitDataUrl(item._localFile || item.previewUrl, 240);
+  if (!dataUrl) {
+    showToast('Could not convert this image into a portrait.');
+    return;
+  }
+  registry.setDraftPortrait(person.id, dataUrl);
+  syncDraftBadge();
+  renderDiagram(true);
+  if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
+    openInspector(person.id);
+  }
+  closeMediaLightbox();
+  showToast(`Updated portrait for ${displayName(person, state.maskLiving)}!`);
+}
+
+function handleFileObject(file, companionImages = []) {
   if (!file) return;
   if (file.name.toLowerCase().endsWith('.json')) {
     const reader = new FileReader();
@@ -524,6 +767,9 @@ function handleFileObject(file) {
       return;
     }
     activateVaultEntry(entry, false);
+    if (companionImages && companionImages.length > 0) {
+      handleCompanionMediaFiles(companionImages);
+    }
   };
   reader.onerror = () => showToast('Could not read file locally.');
   reader.readAsText(file, 'UTF-8');
@@ -921,19 +1167,44 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Linked GEDCOM Media
+  // Linked GEDCOM Media & Scanned Archival Documents (visual gallery when loaded + Load Photos trigger!)
   if (!masked && person.media?.length > 0) {
+    const visualItems = [];
+    const textOnlyItems = [];
+    person.media.forEach((m, idx) => {
+      if (m.previewUrl) visualItems.push({ m, idx });
+      else textOnlyItems.push({ m, idx });
+    });
+    const loadBtnHtml = (textOnlyItems.length > 0 || !state.tree.meta?.isDemo)
+      ? `<button class="map-pin-link" type="button" data-load-media-folder="1" title="Select your RootsMagic / Family Tree Maker media folder locally">📷 Load Photos</button>`
+      : '';
     html += `<div class="insp-section">
-      <h3>Linked GEDCOM Media (${person.media.length})</h3>
-      <div class="media-tag-list">
-        ${person.media.slice(0, 10).map(m => `<div class="media-tag-item">
+      <div class="insp-section-head">
+        <h3>Media &amp; Scans (${person.media.length})</h3>
+        ${loadBtnHtml}
+      </div>
+      ${visualItems.length > 0 ? `<div class="media-gallery-grid">
+        ${visualItems.slice(0, 12).map(({ m, idx }) => {
+          const isDoc = m.isDocument ?? isLikelyDocumentScan(m, m.file);
+          const badge = m.isPrimary ? 'Primary' : (isDoc ? 'Scan' : 'Photo');
+          return `<button class="media-thumb-card" type="button" data-lightbox-idx="${idx}" title="Click to inspect full-size or set as portrait">
+            <div class="media-thumb-wrap">
+              <img class="media-thumb-img" src="${escHtml(m.previewUrl)}" alt="${escHtml(m.title || 'Attached Media')}" loading="lazy" />
+              <span class="media-thumb-badge">${badge}</span>
+            </div>
+            <span class="media-thumb-caption">${escHtml(m.title || m.file || 'Attached Media')}</span>
+          </button>`;
+        }).join('')}
+      </div>` : ''}
+      ${textOnlyItems.length > 0 ? `<div class="media-tag-list">
+        ${textOnlyItems.slice(0, 10).map(({ m }) => `<div class="media-tag-item">
           <div>
             <strong>${escHtml(m.title || m.file || 'Attached Media')}</strong>
             ${m.description ? `<span>${escHtml(m.description)}</span>` : ''}
           </div>
           <span class="sev-pill sev-info">${escHtml(m.mtype || m.form || 'media')}</span>
         </div>`).join('')}
-      </div>
+      </div>` : ''}
     </div>`;
   }
 
@@ -1149,6 +1420,10 @@ function openUtilitiesHub(initialTab = 'exports') {
       renderDiagram(true);
     },
     onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
+    onTriggerMediaFolder: () => {
+      closeModal();
+      els.mediaFolderInput?.click();
+    },
   });
 }
 
@@ -1295,6 +1570,7 @@ function openTreeSwitcher() {
     closeModal,
     showToast,
     onTriggerUpload: () => els.gedFileInput.click(),
+    onTriggerMediaFolder: () => els.mediaFolderInput?.click(),
     onSelectVault: (vid) => {
       const entry = registry.setActive(vid);
       if (entry) activateVaultEntry(entry, false);
@@ -1367,8 +1643,9 @@ function bindEvents() {
   // Brand Tree Switcher
   els.brandSwitcherBtn?.addEventListener('click', openTreeSwitcher);
 
-  // File open
+  // File open + Companion Media Folder picker
   const triggerOpen = () => els.gedFileInput.click();
+  const triggerMediaFolder = () => els.mediaFolderInput?.click();
   els.openGedBtn.addEventListener('click', triggerOpen);
   els.bannerUploadBtn.addEventListener('click', triggerOpen);
   els.bannerTripBtn?.addEventListener('click', () => openTripReplay());
@@ -1376,6 +1653,16 @@ function bindEvents() {
     const f = e.target.files?.[0];
     if (f) handleFileObject(f);
     e.target.value = '';
+  });
+  els.mediaFolderInput?.addEventListener('change', e => {
+    const files = e.target.files;
+    if (files && files.length > 0) handleCompanionMediaFiles(files);
+    e.target.value = '';
+  });
+  els.mediaMatchBtn?.addEventListener('click', triggerMediaFolder);
+  els.mediaMatchDismiss?.addEventListener('click', () => {
+    if (state.tree?.vaultId) dismissedMediaPillVaults.add(state.tree.vaultId);
+    els.mediaMatchPill?.classList.add('hidden');
   });
 
   els.dismissBannerBtn.addEventListener('click', () => els.demoBanner.classList.add('hidden'));
@@ -1397,7 +1684,7 @@ function bindEvents() {
     updateBreadcrumbs();
   });
 
-  // Drag & drop anywhere (.ged or theme .json)
+  // Drag & drop anywhere (.ged, theme .json, and/or family photos!)
   let dragDepth = 0;
   window.addEventListener('dragenter', e => {
     e.preventDefault();
@@ -1413,8 +1700,20 @@ function bindEvents() {
     e.preventDefault();
     dragDepth = 0;
     els.dropOverlay.classList.add('hidden');
-    const f = e.dataTransfer?.files?.[0];
-    if (f) handleFileObject(f);
+    const dropped = Array.from(e.dataTransfer?.files || []);
+    if (dropped.length === 0) return;
+    const gedFile = dropped.find(f => /\.(ged|gedcom)$/i.test(f.name));
+    const jsonFile = dropped.find(f => /\.json$/i.test(f.name));
+    const imageFiles = dropped.filter(f => isSupportedBrowserImage(f.name, f.type));
+    if (gedFile) {
+      handleFileObject(gedFile, imageFiles);
+    } else if (jsonFile) {
+      handleFileObject(jsonFile);
+    } else if (imageFiles.length > 0) {
+      handleCompanionMediaFiles(imageFiles);
+    } else {
+      handleFileObject(dropped[0]);
+    }
   });
 
   // Mobile search
@@ -1851,7 +2150,20 @@ function bindEvents() {
     const jump = e.target.closest('[data-jump-id]');
     if (jump) { openInspector(jump.dataset.jumpId); return; }
     const replay = e.target.closest('[data-replay-person]');
-    if (replay) openTripReplay(replay.dataset.replayPerson);
+    if (replay) { openTripReplay(replay.dataset.replayPerson); return; }
+    const loadFolder = e.target.closest('[data-load-media-folder]');
+    if (loadFolder) { els.mediaFolderInput?.click(); return; }
+    const thumb = e.target.closest('[data-lightbox-idx]');
+    if (thumb && state.selectedId) {
+      openMediaLightbox(state.selectedId, parseInt(thumb.dataset.lightboxIdx, 10));
+    }
+  });
+
+  // Media Lightbox controls
+  els.lightboxCloseBtn?.addEventListener('click', closeMediaLightbox);
+  els.lightboxSetPortraitBtn?.addEventListener('click', setActiveLightboxAsPortrait);
+  els.mediaLightbox?.addEventListener('click', e => {
+    if (e.target === els.mediaLightbox) closeMediaLightbox();
   });
 
   // Modal shell
@@ -2000,6 +2312,7 @@ function bindEvents() {
     else if (e.key.toLowerCase() === 'r') focusOnRoot(true);
     else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
     else if (e.key === 'Escape') {
+      if (activeLightbox) { closeMediaLightbox(); return; }
       closeModal();
       closeDropdowns();
       setStylePanelOpen(false);
