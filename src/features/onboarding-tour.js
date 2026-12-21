@@ -480,12 +480,14 @@ export function createGuidedTourController({
     return true;
   }
 
-  // Bind controls once
-  els.nextBtn?.addEventListener('click', () => goTo(currentIdx + 1));
-  els.backBtn?.addEventListener('click', () => goTo(currentIdx - 1));
-  els.skipBtn?.addEventListener('click', () => stop({ completed: true, silent: true }));
+  // Bind controls once (stopPropagation prevents app outside-click handlers from immediately closing peeked panels!)
+  els.card?.addEventListener('click', e => e.stopPropagation());
+  els.nextBtn?.addEventListener('click', e => { e.stopPropagation(); goTo(currentIdx + 1); });
+  els.backBtn?.addEventListener('click', e => { e.stopPropagation(); goTo(currentIdx - 1); });
+  els.skipBtn?.addEventListener('click', e => { e.stopPropagation(); stop({ completed: true, silent: true }); });
   els.backdrop?.addEventListener('click', () => stop({ completed: true, silent: true }));
-  els.tryBtn?.addEventListener('click', () => {
+  els.tryBtn?.addEventListener('click', e => {
+    e.stopPropagation();
     const step = resolvedSteps[currentIdx];
     if (step?.onTry) {
       const previewTarget = step.onTry(getContext?.() || {});

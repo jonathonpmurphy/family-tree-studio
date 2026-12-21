@@ -1461,9 +1461,14 @@ function getGuidedTour() {
         return opening ? '#style-panel' : null;
       },
       openExplorePreview: () => {
-        els.insightsDropdown.classList.remove('hidden');
-        els.insightsBtn.setAttribute('aria-expanded', 'true');
-        return '#insights-dropdown';
+        const opening = els.insightsDropdown.classList.contains('hidden');
+        closeDropdowns();
+        if (opening) {
+          els.insightsDropdown.classList.remove('hidden');
+          els.insightsBtn.setAttribute('aria-expanded', 'true');
+          return '#insights-dropdown';
+        }
+        return null;
       },
     }),
     onBeforeStep: () => {
@@ -2026,6 +2031,7 @@ function bindEvents() {
   });
 
   document.addEventListener('click', e => {
+    if (e.target.closest('#tour-card')) return;
     if (!e.target.closest('#search-island') && !e.target.closest('#mobile-search-btn')) {
       els.searchResults.classList.add('hidden');
     }
