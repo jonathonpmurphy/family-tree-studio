@@ -240,8 +240,9 @@ test('MapLibre GL engine helpers: computeGeodesicArc, computeBearing, renderWorl
   const sat = buildMapLibreStyle('satellite', false);
   const terrain = buildMapLibreStyle('terrain', false);
   assert.equal(atlasLight.version, 8);
-  assert.ok(atlasLight.sources['carto-base'].tiles[0].includes('voyager'));
-  assert.ok(atlasDark.sources['carto-base'].tiles[0].includes('dark_all'));
+  assert.ok(atlasLight.sources['esri-natgeo'].tiles[0].includes('NatGeo_World_Map'));
+  assert.ok(atlasDark.sources['esri-dark-base'].tiles[0].includes('World_Dark_Gray_Base'));
+  assert.ok(atlasDark.sources['esri-dark-ref']);
   assert.ok(sat.sources['esri-sat'].tiles[0].includes('World_Imagery'));
   assert.ok(sat.sources['esri-labels']);
   assert.ok(terrain.sources['esri-topo'].tiles[0].includes('World_Topo_Map'));

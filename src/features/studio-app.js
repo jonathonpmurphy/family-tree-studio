@@ -968,10 +968,12 @@ function handleFileObject(file, companionImages = []) {
 let activeLiveMap = null;
 let activeLiveMapSignature = '';
 let liveMapBasemap = 'atlas';
+let liveMapFiltersOpen = false;
 let liveMapMountToken = 0;
 
 function teardownLiveMap() {
   liveMapMountToken++;
+  liveMapFiltersOpen = false;
   if (activeLiveMap) {
     try { activeLiveMap.destroy(); } catch {}
     activeLiveMap = null;
@@ -1056,6 +1058,8 @@ function syncLiveMigrationMap(rendered) {
       maskLiving: state.maskLiving,
       usePreferredNames: state.showNicknames,
       timeMachineSnap: state.timeMachineSnap,
+      initialFiltersOpen: liveMapFiltersOpen,
+      onFiltersOpenChange: (open) => { liveMapFiltersOpen = Boolean(open); },
       onBasemapChange: (bm) => { liveMapBasemap = bm; },
       onFiltersChange: (patch) => {
         state.mapFilters = { ...state.mapFilters, ...patch };

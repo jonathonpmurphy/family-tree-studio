@@ -120,32 +120,51 @@ export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
     };
   }
 
-  // Default: Heirloom Atlas (CartoDB Voyager light / Dark Matter dark @2x Retina tiles)
-  const cartoVariant = isDark ? 'dark_all' : 'rastertiles/voyager';
+  // Default: Heirloom National Geographic Atlas (light) / Esri Dark Gray Canvas + Labels (dark) — zero API keys, zero watermarks!
+  if (isDark) {
+    return {
+      version: 8,
+      sources: {
+        'esri-dark-base': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 16,
+          attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors',
+        },
+        'esri-dark-ref': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 16,
+        },
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#0B1622' } },
+        { id: 'dark-base', type: 'raster', source: 'esri-dark-base' },
+        { id: 'dark-ref', type: 'raster', source: 'esri-dark-ref', paint: { 'raster-opacity': 0.92 } },
+      ],
+    };
+  }
+
   return {
     version: 8,
     sources: {
-      'carto-base': {
+      'esri-natgeo': {
         type: 'raster',
-        tiles: [
-          `https://a.basemaps.cartocdn.com/${cartoVariant}/{z}/{x}/{y}@2x.png`,
-          `https://b.basemaps.cartocdn.com/${cartoVariant}/{z}/{x}/{y}@2x.png`,
-          `https://c.basemaps.cartocdn.com/${cartoVariant}/{z}/{x}/{y}@2x.png`,
-        ],
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}'],
         tileSize: 256,
-        maxzoom: 19,
-        attribution: '© OpenStreetMap contributors · © CARTO',
+        maxzoom: 16,
+        attribution: 'National Geographic, Esri, Garmin, HERE, UNEP-WCMC, USGS, NASA, ESA, METI, NRCAN, GEBCO, NOAA, increment P Corp.',
       },
     },
     layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': isDark ? '#0B1622' : '#D5E5EE' } },
+      { id: 'bg', type: 'background', paint: { 'background-color': '#C9DFEE' } },
       {
         id: 'atlas-layer',
         type: 'raster',
-        source: 'carto-base',
-        paint: isDark
-          ? { 'raster-brightness-min': 0.04 }
-          : { 'raster-saturation': -0.14, 'raster-contrast': 0.04 },
+        source: 'esri-natgeo',
+        paint: { 'raster-saturation': -0.05, 'raster-contrast': 0.03 },
       },
     ],
   };
@@ -732,7 +751,13 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     filtersPanel?.classList.toggle('hidden', !open);
     filtersBtn?.setAttribute('aria-expanded', String(open));
     if (open) rosterEl?.classList.add('hidden');
+    opts.onFiltersOpenChange?.(Boolean(open));
   };
+
+  if (opts.initialFiltersOpen) {
+    filtersPanel?.classList.remove('hidden');
+    filtersBtn?.setAttribute('aria-expanded', 'true');
+  }
 
   filtersBtn?.addEventListener('click', (e) => {
     e.stopPropagation();

@@ -2093,25 +2093,26 @@ body[data-theme="emerald"] .view-tab.active {
 
   .hud-top {
     top: 10px;
-    left: 10px;
-    right: 10px;
-    gap: 6px;
+    left: 8px;
+    right: 8px;
+    gap: 5px;
   }
 
   .brand-island {
-    padding: 4px 7px 4px 5px;
-    gap: 6px;
-    border-radius: 13px;
+    padding: 3px 6px 3px 4px;
+    gap: 5px;
+    border-radius: 12px;
+    min-width: 0;
   }
 
   .brand-emblem {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
   }
 
   .brand-title {
-    font-size: 14.5px;
+    font-size: 13.5px;
   }
 
   .brand-sub {
@@ -2119,7 +2120,7 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .privacy-chip {
-    padding: 4px 5px;
+    padding: 3px 4px;
   }
 
   .privacy-label {
@@ -2151,19 +2152,20 @@ body[data-theme="emerald"] .view-tab.active {
   .actions-island {
     padding: 3px;
     gap: 2px;
-    border-radius: 13px;
+    border-radius: 12px;
+    flex-shrink: 0;
   }
 
   .icon-action {
-    width: 32px;
-    height: 32px;
+    width: 29px;
+    height: 29px;
   }
 
   .btn-pill {
-    height: 32px;
-    padding: 0 9px;
+    height: 29px;
+    padding: 0 7px;
     font-size: 12px;
-    border-radius: 9px;
+    border-radius: 8px;
   }
 
   .btn-label-open {
