@@ -5391,6 +5391,36 @@ body[data-theme="midnight"] .live-map-badge {
   }
 }
 
+/* ---------- Accessible Tree Rotate Widget ---------- */
+.zoom-rotate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  width: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zoom-rotate-btn svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zoom-rotate-btn[data-orientation="horizontal"] svg {
+  transform: rotate(90deg);
+}
+
+.zoom-rotate-btn.is-manual {
+  background: var(--forest-tint);
+  color: var(--forest);
+}
+
+.rotate-axis-badge {
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
 @media print {
   .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast, .live-map-layer {
     display: none !important;

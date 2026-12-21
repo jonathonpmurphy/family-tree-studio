@@ -366,7 +366,18 @@ function connectorPath(x1, y1, x2, y2, style = 'curved') {
   return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dir * c).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dir * c).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
-function svgHeader(width, height, theme, title, subtitle, posterFrame = false) {
+function connectorPathVertical(x1, y1, x2, y2, style = 'curved') {
+  if (style === 'classic') {
+    const my = (y1 + y2) / 2;
+    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} V ${my.toFixed(1)} H ${x2.toFixed(1)} V ${y2.toFixed(1)}`;
+  }
+  const dy = Math.abs(y2 - y1);
+  const c = Math.max(18, dy * 0.52);
+  const dir = y2 >= y1 ? 1 : -1;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${(y1 + dir * c).toFixed(1)}, ${x2.toFixed(1)} ${(y2 - dir * c).toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
+function svgHeader(width, height, theme, title, subtitle, posterFrame = false, orientation = '') {
   const frameBg = posterFrame
     ? `
   <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.bg}"/>
@@ -386,8 +397,9 @@ function svgHeader(width, height, theme, title, subtitle, posterFrame = false) {
       ? `'JetBrains Mono', ui-monospace, monospace`
       : `'Newsreader', Georgia, serif`;
   const darkShadow = theme.id === 'emerald' || theme.id === 'midnight' || theme.isDark;
+  const orientAttr = orientation ? ` data-orientation="${esc(orientation)}"` : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-theme="${esc(theme.id)}" class="${posterFrame ? 'is-framed' : ''}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" data-theme="${esc(theme.id)}"${orientAttr} class="${posterFrame ? 'is-framed' : ''}">
   <defs>
     <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="128%">
       <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0D1613" flood-opacity="${darkShadow ? '0.38' : '0.09'}"/>
@@ -679,6 +691,9 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
  * VIEW 1: Pedigree Chart (Left-to-Right ancestors with smooth curves & lineage highlight).
  */
 function renderPedigree(tree, rootId, opts, theme) {
+  if (opts.orientation === 'vertical') {
+    return renderPedigreeVertical(tree, rootId, opts, theme);
+  }
   const maxGen = Math.max(2, Math.min(6, opts.generations ?? 3)); // 0..maxGen (3 = 4 gen, 4 = 5 gen, etc.)
   const cols = maxGen + 1;
 
@@ -843,9 +858,187 @@ function renderPedigree(tree, rootId, opts, theme) {
   };
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${body}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${body}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    orientation: 'horizontal',
+    focusPoint,
+    nodePositions,
+  };
+}
+
+/**
+ * VIEW 1B: Vertical Top-to-Bottom Pedigree (Focus at top, generations flowing downward for natural vertical scrolling).
+ */
+function renderPedigreeVertical(tree, rootId, opts, theme) {
+  const maxGen = Math.max(2, Math.min(6, opts.generations ?? 3));
+  const rows = maxGen + 1;
+
+  const cardW = maxGen <= 2 ? 232 : maxGen === 3 ? 212 : maxGen === 4 ? 186 : 162;
+  const leafGap = maxGen <= 2 ? 22 : maxGen === 3 ? 14 : 10;
+  const cardH = maxGen <= 3 ? 82 : 70;
+  const rowGap = maxGen <= 3 ? 54 : 46;
+
+  const leafSlots = Math.pow(2, maxGen);
+  const headerGutter = opts.showHeaders ? 142 : 0;
+  const sidePad = 48;
+  const topOffset = 128;
+  const bottomPad = 76;
+
+  const contentW = leafSlots * cardW + (leafSlots - 1) * leafGap;
+  const contentH = rows * cardH + (rows - 1) * rowGap;
+  const leftStart = sidePad + headerGutter;
+  const width = leftStart + contentW + sidePad;
+  const height = topOffset + contentH + bottomPad;
+
+  const rootPerson = tree.individuals.get(rootId);
+  const title = opts.customTitle?.trim() || `Ancestors of ${chartDisplayName(rootPerson, opts)}`;
+  const subtitle = `${maxGen + 1}-Generation Vertical Pedigree · ${tree.meta.treeName}`;
+
+  // Build binary Ahnentafel map (1 = root, 2k = father, 2k+1 = mother)
+  const nodes = new Map();
+  nodes.set(1, rootPerson || null);
+  for (let g = 0; g < maxGen; g++) {
+    const start = Math.pow(2, g);
+    const end = Math.pow(2, g + 1);
+    for (let idx = start; idx < end; idx++) {
+      const p = nodes.get(idx);
+      if (p) {
+        const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+        nodes.set(idx * 2, father || null);
+        nodes.set(idx * 2 + 1, mother || null);
+      } else {
+        nodes.set(idx * 2, null);
+        nodes.set(idx * 2 + 1, null);
+      }
+    }
+  }
+
+  const highlightedSlots = new Set();
+  if (opts.selectedId) {
+    for (const [slot, p] of nodes.entries()) {
+      if (p && p.id === opts.selectedId) {
+        let cur = slot;
+        while (cur >= 1) {
+          highlightedSlots.add(cur);
+          cur = Math.floor(cur / 2);
+        }
+        const queue = [slot];
+        while (queue.length) {
+          const s = queue.shift();
+          if (nodes.get(s * 2)) { highlightedSlots.add(s * 2); queue.push(s * 2); }
+          if (nodes.get(s * 2 + 1)) { highlightedSlots.add(s * 2 + 1); queue.push(s * 2 + 1); }
+        }
+      }
+    }
+  }
+
+  const pos = new Map();
+  const nodePositions = {};
+  for (let g = maxGen; g >= 0; g--) {
+    const start = Math.pow(2, g);
+    const count = Math.pow(2, g);
+    const y = topOffset + g * (cardH + rowGap);
+    const w = g === maxGen ? cardW : Math.min(246, Math.max(cardW, cardW + 16));
+
+    for (let i = 0; i < count; i++) {
+      const idx = start + i;
+      let cx;
+      if (g === maxGen) {
+        cx = leftStart + i * (cardW + leafGap) + cardW / 2;
+      } else {
+        const fPos = pos.get(idx * 2);
+        const mPos = pos.get(idx * 2 + 1);
+        cx = (fPos.cx + mPos.cx) / 2;
+      }
+      const rect = { x: cx - w / 2, y, cx, cy: y + cardH / 2, w, h: cardH };
+      pos.set(idx, rect);
+      const person = nodes.get(idx);
+      if (person && !nodePositions[person.id]) {
+        nodePositions[person.id] = { x: cx, y: rect.cy, w, h: cardH };
+      }
+    }
+  }
+
+  let body = '';
+  if (opts.showHeaders) {
+    for (let g = 0; g <= maxGen; g++) {
+      const y = topOffset + g * (cardH + rowGap) + cardH / 2 - 13;
+      const label = generationLabel(g);
+      body += `<g>
+        <rect x="28" y="${y.toFixed(1)}" width="124" height="26" rx="13" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="1"/>
+        <text x="90" y="${(y + 16.5).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="10" font-weight="600" letter-spacing="0.3" fill="${theme.headerText}">${esc(truncate(label, 18))}</text>
+      </g>`;
+    }
+  }
+
+  const style = opts.lineStyle || 'curved';
+  let baseLines = '';
+  let activeLines = '';
+  for (let g = 0; g < maxGen; g++) {
+    const start = Math.pow(2, g);
+    const end = Math.pow(2, g + 1);
+    for (let idx = start; idx < end; idx++) {
+      const childP = nodes.get(idx);
+      const fP = nodes.get(idx * 2);
+      const mP = nodes.get(idx * 2 + 1);
+      if (!childP && !fP && !mP) continue;
+      const cp = pos.get(idx);
+      const fp = pos.get(idx * 2);
+      const mp = pos.get(idx * 2 + 1);
+      const y1 = cp.y + cp.h;
+      const y2 = fp.y;
+
+      if (fP) {
+        const isAct = highlightedSlots.has(idx) && highlightedSlots.has(idx * 2);
+        const path = `<path d="${connectorPathVertical(cp.cx, y1, fp.cx, y2, style)}"/>`;
+        if (isAct) activeLines += path;
+        else baseLines += path;
+      }
+      if (mP) {
+        const isAct = highlightedSlots.has(idx) && highlightedSlots.has(idx * 2 + 1);
+        const path = `<path d="${connectorPathVertical(cp.cx, y1, mp.cx, y2, style)}"/>`;
+        if (isAct) activeLines += path;
+        else baseLines += path;
+      }
+    }
+  }
+
+  const hasHighlight = highlightedSlots.size > 0;
+  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}</g>`
+    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+
+  let cardsSvg = '<g>';
+  for (let g = 0; g <= maxGen; g++) {
+    const start = Math.pow(2, g);
+    const end = Math.pow(2, g + 1);
+    for (let idx = start; idx < end; idx++) {
+      const person = nodes.get(idx);
+      if (!person && g > 1) continue;
+      if (!person && g > 0 && !nodes.get(Math.floor(idx / 2))) continue;
+      const p = pos.get(idx);
+      cardsSvg += renderPersonCard(
+        person, p.x, p.y, p.w, p.h, opts, theme,
+        idx === 1,
+        person?.id === opts.selectedId,
+        highlightedSlots.has(idx)
+      );
+    }
+  }
+  cardsSvg += '</g>';
+
+  const rootRect = pos.get(1);
+  // Frame below root so Focus Person + Parents + Grandparents fill the top comfortably for scrolling DOWN
+  const focusPoint = {
+    x: rootRect.cx,
+    y: Math.min(height / 2, rootRect.y + (cardH + rowGap) * 1.15),
+  };
+
+  return {
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${body}${linesSvg}${cardsSvg}</svg>`,
+    width,
+    height,
+    orientation: 'vertical',
     focusPoint,
     nodePositions,
   };
@@ -1040,6 +1233,9 @@ function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new S
  * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses & children)
  */
 function renderDescendants(tree, rootId, opts, theme) {
+  if (opts.orientation === 'vertical') {
+    return renderDescendantsVertical(tree, rootId, opts, theme);
+  }
   const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
   const rootNode = buildDescendantLayout(tree, rootId, maxDepth);
   const rootPerson = tree.individuals.get(rootId);
@@ -1121,10 +1317,112 @@ function renderDescendants(tree, rootId, opts, theme) {
   const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    orientation: 'horizontal',
     focusPoint: { x: Math.min(width / 2, sidePad + cardW * 1.3), y: rootCy },
+    nodePositions,
+  };
+}
+
+/**
+ * VIEW 3B: Vertical Top-to-Bottom Descendant Tree (scrolls naturally downward through children & grandchildren).
+ */
+function renderDescendantsVertical(tree, rootId, opts, theme) {
+  const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
+  const rootNode = buildDescendantLayout(tree, rootId, maxDepth);
+  const rootPerson = tree.individuals.get(rootId);
+
+  const cardW = 224;
+  const cardH = 76;
+  const spouseH = 50;
+  const spouseGap = 6;
+  const colGap = 22;
+  const rowGap = 56;
+  const style = opts.lineStyle || 'curved';
+
+  // Compute each depth row's maximum couple stack height so rows stay aligned cleanly with zero vertical collision
+  const depthBlockH = new Map();
+  function measure(node) {
+    if (!node) return 0;
+    const selfH = cardH + node.spouses.length * (spouseH + spouseGap);
+    node.selfH = selfH;
+    depthBlockH.set(node.depth, Math.max(depthBlockH.get(node.depth) || cardH, selfH));
+    if (node.children.length === 0) {
+      node.subW = cardW;
+      return cardW;
+    }
+    const chW = node.children.reduce((acc, c) => acc + measure(c), 0) + (node.children.length - 1) * colGap;
+    node.subW = Math.max(cardW, chW);
+    return node.subW;
+  }
+
+  const totalW = rootNode ? measure(rootNode) : cardW;
+  const maxD = depthBlockH.size > 0 ? Math.max(...depthBlockH.keys()) : 0;
+
+  const sidePad = 64;
+  const topOffset = 128;
+  const rowY = new Map();
+  let curRowY = topOffset;
+  for (let d = 0; d <= maxD; d++) {
+    rowY.set(d, curRowY);
+    curRowY += (depthBlockH.get(d) || cardH) + rowGap;
+  }
+
+  const width = Math.max(820, sidePad * 2 + totalW);
+  const height = Math.max(500, curRowY - rowGap + 76);
+
+  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
+  let cardsSvg = '<g>';
+  const nodePositions = {};
+  let rootCx = width / 2;
+
+  function drawNode(node, leftX) {
+    const y = rowY.get(node.depth) ?? topOffset;
+    const cx = leftX + node.subW / 2;
+    const x = cx - cardW / 2;
+    if (node.depth === 0) rootCx = cx;
+
+    cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, node.depth === 0, node.person.id === opts.selectedId);
+    if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
+
+    let sy = y + cardH + spouseGap;
+    let bottomAnchorY = y + cardH;
+    for (const sp of node.spouses) {
+      linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
+      bottomAnchorY = sy + spouseH;
+      sy += spouseH + spouseGap;
+    }
+
+    if (node.children.length > 0) {
+      const chTotalW = node.children.reduce((acc, c) => acc + c.subW, 0) + (node.children.length - 1) * colGap;
+      let curLeft = leftX + (node.subW - chTotalW) / 2;
+      const childTopY = rowY.get(node.depth + 1) ?? (y + cardH + rowGap);
+      for (const ch of node.children) {
+        const childCx = drawNode(ch, curLeft);
+        linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}"/>`;
+        curLeft += ch.subW + colGap;
+      }
+    }
+    return cx;
+  }
+
+  if (rootNode) drawNode(rootNode, (width - totalW) / 2);
+  linesSvg += '</g>';
+  cardsSvg += '</g>';
+
+  const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward (Vertical) · ${tree.meta.treeName}`;
+
+  return {
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}</svg>`,
+    width,
+    height,
+    orientation: 'vertical',
+    focusPoint: { x: rootCx, y: Math.min(height / 2, topOffset + (cardH + rowGap) * 1.1) },
     nodePositions,
   };
 }
@@ -1133,6 +1431,9 @@ function renderDescendants(tree, rootId, opts, theme) {
  * VIEW 4: Hourglass View — Ancestors LEFT + Focus Person & Spouse(s) CENTER + Descendants RIGHT!
  */
 function renderHourglass(tree, rootId, opts, theme) {
+  if (opts.orientation === 'vertical') {
+    return renderHourglassVertical(tree, rootId, opts, theme);
+  }
   const halfGen = Math.max(2, Math.min(4, opts.generations ?? 2));
   const rootPerson = tree.individuals.get(rootId);
 
@@ -1288,10 +1589,195 @@ function renderHourglass(tree, rootId, opts, theme) {
   const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
     width,
     height,
+    orientation: 'horizontal',
     focusPoint: { x: centerColX + cardW / 2, y: centerY },
+    nodePositions,
+  };
+}
+
+/**
+ * VIEW 4B: Vertical Hourglass — Ancestors ABOVE + Focus Person & Spouse CENTER + Descendants BELOW!
+ */
+function renderHourglassVertical(tree, rootId, opts, theme) {
+  const halfGen = Math.max(2, Math.min(4, opts.generations ?? 2));
+  const rootPerson = tree.individuals.get(rootId);
+
+  const cardW = 216;
+  const cardH = 74;
+  const spouseW = 192;
+  const spouseH = 50;
+  const spouseGap = 6;
+  const colGap = 18;
+  const rowGap = 52;
+  const style = opts.lineStyle || 'curved';
+
+  function buildAnc(person, depth) {
+    if (!person || depth > halfGen) return null;
+    const { father, mother } = getParentPair(person, tree.families, tree.individuals);
+    const parents = [];
+    if (depth < halfGen) {
+      if (father) parents.push(buildAnc(father, depth + 1));
+      if (mother) parents.push(buildAnc(mother, depth + 1));
+    }
+    return { person, parents, depth };
+  }
+
+  function ancWidth(node) {
+    if (!node) return 0;
+    if (node.parents.length === 0) { node.subW = cardW; return cardW; }
+    const s = node.parents.reduce((a, p) => a + ancWidth(p), 0) + (node.parents.length - 1) * colGap;
+    node.subW = Math.max(cardW, s);
+    return node.subW;
+  }
+
+  function ancMaxDepth(node) {
+    if (!node) return 0;
+    return node.parents.length ? Math.max(...node.parents.map(ancMaxDepth)) : node.depth;
+  }
+
+  const ancRoot = buildAnc(rootPerson, 0);
+  const descRoot = buildDescendantLayout(tree, rootId, halfGen);
+
+  const descDepthH = new Map();
+  function descMeasure(node) {
+    if (!node) return 0;
+    const selfH = node.depth === 0 ? cardH : (cardH + node.spouses.length * (spouseH + spouseGap));
+    descDepthH.set(node.depth, Math.max(descDepthH.get(node.depth) || cardH, selfH));
+    if (node.children.length === 0) { node.subW = cardW; return cardW; }
+    const s = node.children.reduce((a, c) => a + descMeasure(c), 0) + (node.children.length - 1) * colGap;
+    node.subW = Math.max(cardW, s);
+    return node.subW;
+  }
+
+  function descMaxDepth(node) {
+    if (!node) return 0;
+    return node.children.length ? Math.max(...node.children.map(descMaxDepth)) : node.depth;
+  }
+
+  const ancW = ancRoot ? ancWidth(ancRoot) : cardW;
+  const descW = descRoot ? descMeasure(descRoot) : cardW;
+  const topRows = ancRoot ? ancMaxDepth(ancRoot) : 0;
+  const bottomRows = descRoot ? descMaxDepth(descRoot) : 0;
+  const rootSpouses = descRoot?.spouses || [];
+  const rootSpouseExtraW = rootSpouses.length > 0 ? (spouseW + 24) : 0;
+
+  const sidePad = 68;
+  const topOffset = 148;
+  const bodyW = Math.max(ancW, descW, cardW + rootSpouseExtraW * 2, 760);
+  const width = sidePad * 2 + bodyW;
+  const centerX = width / 2;
+
+  const focusRowY = topOffset + topRows * (cardH + rowGap);
+  const descRowY = new Map([[0, focusRowY]]);
+  let curDescY = focusRowY + cardH + rowGap;
+  for (let d = 1; d <= bottomRows; d++) {
+    descRowY.set(d, curDescY);
+    curDescY += (descDepthH.get(d) || cardH) + rowGap;
+  }
+  const height = Math.max(540, (bottomRows > 0 ? curDescY - rowGap : focusRowY + cardH) + 84);
+
+  let headerBadges = '';
+  if (topRows > 0) {
+    headerBadges += `<text x="${centerX}" y="124" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">↑ ANCESTORS</text>`;
+  }
+  if (bottomRows > 0) {
+    headerBadges += `<text x="${centerX}" y="${height - 28}" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">↓ DESCENDANTS</text>`;
+  }
+
+  let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
+  let cardsSvg = '<g>';
+  const nodePositions = {};
+
+  const rootX = centerX - cardW / 2;
+  cardsSvg += renderPersonCard(rootPerson, rootX, focusRowY, cardW, cardH, opts, theme, true, rootPerson?.id === opts.selectedId);
+  if (rootPerson) nodePositions[rootPerson.id] = { x: centerX, y: focusRowY + cardH / 2, w: cardW, h: cardH };
+
+  // Attach focus spouse(s) cleanly to the right of Focus so upward/downward connectors stay unobstructed
+  if (rootSpouses.length > 0) {
+    const spX = rootX + cardW + 20;
+    let spY = focusRowY + (cardH - spouseH) / 2;
+    if (rootSpouses.length > 1) spY = focusRowY;
+    for (const sp of rootSpouses) {
+      linesSvg += `<path d="M ${rootX + cardW} ${focusRowY + cardH / 2} H ${spX - 8} V ${spY + spouseH / 2} H ${spX}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, spX, spY, spouseW, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: spX + spouseW / 2, y: spY + spouseH / 2, w: spouseW, h: spouseH };
+      spY += spouseH + 8;
+    }
+  }
+
+  function drawAncUp(node, leftX) {
+    const y = focusRowY - node.depth * (cardH + rowGap);
+    const cx = leftX + node.subW / 2;
+    if (node.depth > 0) {
+      cardsSvg += renderPersonCard(node.person, cx - cardW / 2, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
+    }
+    if (node.parents.length > 0) {
+      const pTotal = node.parents.reduce((a, p) => a + p.subW, 0) + (node.parents.length - 1) * colGap;
+      let curL = (node.depth === 0 ? centerX : cx) - pTotal / 2;
+      const startX = node.depth === 0 ? centerX : cx;
+      const parentBottomY = y - rowGap;
+      for (const par of node.parents) {
+        const pCx = drawAncUp(par, curL);
+        linesSvg += `<path d="${connectorPathVertical(startX, y, pCx, parentBottomY, style)}"/>`;
+        curL += par.subW + colGap;
+      }
+    }
+    return cx;
+  }
+
+  if (ancRoot) drawAncUp(ancRoot, centerX - ancRoot.subW / 2);
+
+  function drawDescDown(node, leftX) {
+    const y = descRowY.get(node.depth) ?? focusRowY;
+    const cx = leftX + node.subW / 2;
+    let bottomAnchorY = y + cardH;
+
+    if (node.depth > 0) {
+      const x = cx - cardW / 2;
+      cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
+      let sy = y + cardH + spouseGap;
+      for (const sp of node.spouses) {
+        linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+        if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
+        bottomAnchorY = sy + spouseH;
+        sy += spouseH + spouseGap;
+      }
+    }
+
+    if (node.children.length > 0) {
+      const cTotal = node.children.reduce((a, c) => a + c.subW, 0) + (node.children.length - 1) * colGap;
+      let curL = (node.depth === 0 ? centerX : cx) - cTotal / 2;
+      const startX = node.depth === 0 ? centerX : cx;
+      const childTopY = descRowY.get(node.depth + 1) ?? (bottomAnchorY + rowGap);
+      for (const ch of node.children) {
+        const cCx = drawDescDown(ch, curL);
+        linesSvg += `<path d="${connectorPathVertical(startX, bottomAnchorY, cCx, childTopY, style)}"/>`;
+        curL += ch.subW + colGap;
+      }
+    }
+    return cx;
+  }
+
+  if (descRoot) drawDescDown(descRoot, centerX - descRoot.subW / 2);
+
+  linesSvg += '</g>';
+  cardsSvg += '</g>';
+
+  const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
+  const subtitle = `Vertical Ancestors & Descendants · ${tree.meta.treeName}`;
+
+  return {
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
+    width,
+    height,
+    orientation: 'vertical',
+    focusPoint: { x: centerX, y: focusRowY + cardH / 2 },
     nodePositions,
   };
 }

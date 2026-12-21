@@ -81,6 +81,11 @@ import {
   saveLocalTourState,
 } from './onboarding-tour.js';
 import { renderSettingsModal, resolveVaultRole } from './settings-modal.js';
+import {
+  resolveChartOrientation,
+  toggleOrientationMode,
+  AUTO_ROTATE_MAX_VERTICAL_GENS,
+} from '../core/chart-orientation.js';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -108,6 +113,8 @@ const state = {
     : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3, map: 4 },
   fanAngle: 240,
   lineStyle: 'curved',
+  orientationMode: 'auto',
+  autoRotateDeep: true,
   theme: 'parchment',
   crestPack: 'shire',
   faviconMode: 'auto',
@@ -258,6 +265,9 @@ const els = {
   fanAngleBtns: document.querySelectorAll('#fan-angle-group .seg-btn'),
   connectorStyleGroup: document.getElementById('connector-style-group'),
   lineStyleBtns: document.querySelectorAll('#connector-style-group .seg-btn'),
+  orientationGroup: document.getElementById('orientation-group'),
+  orientationBtns: document.querySelectorAll('#orientation-mode-group .seg-btn'),
+  optAutoRotate: document.getElementById('opt-auto-rotate'),
 
   optFlags: document.getElementById('opt-flags'),
   optDates: document.getElementById('opt-dates'),
@@ -278,6 +288,9 @@ const els = {
   hudZoom: document.querySelector('.hud-zoom'),
   zoomInBtn: document.getElementById('zoom-in-btn'),
   zoomOutBtn: document.getElementById('zoom-out-btn'),
+  rotateSep: document.getElementById('rotate-sep'),
+  rotateTreeBtn: document.getElementById('rotate-tree-btn'),
+  rotateAxisBadge: document.getElementById('rotate-axis-badge'),
   zoomFocusBtn: document.getElementById('zoom-focus-btn'),
   zoomFitBtn: document.getElementById('zoom-fit-btn'),
   zoomPctLabel: document.getElementById('zoom-pct-label'),
@@ -1462,6 +1475,39 @@ function syncLiveMigrationMap(rendered) {
 }
 
 /* ---------- Rendering & Smart Camera ---------- */
+function getResolvedOrientation() {
+  return resolveChartOrientation({
+    view: state.view,
+    generations: currentGen(),
+    orientationMode: state.orientationMode,
+    autoRotateDeep: state.autoRotateDeep,
+  });
+}
+
+function syncOrientationUI() {
+  const info = getResolvedOrientation();
+  els.orientationGroup?.classList.toggle('hidden', !info.supported);
+  els.rotateSep?.classList.toggle('hidden', !info.supported);
+  if (els.rotateTreeBtn) {
+    els.rotateTreeBtn.classList.toggle('hidden', !info.supported);
+    els.rotateTreeBtn.dataset.orientation = info.orientation;
+    els.rotateTreeBtn.classList.toggle('is-manual', !info.isAuto);
+    els.rotateTreeBtn.title = `${info.ariaLabel} (O)`;
+    els.rotateTreeBtn.setAttribute('aria-label', info.ariaLabel);
+    els.rotateTreeBtn.setAttribute('aria-pressed', String(info.orientation === 'horizontal'));
+  }
+  if (els.rotateAxisBadge) {
+    els.rotateAxisBadge.textContent = info.badgeLabel;
+  }
+  els.orientationBtns?.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.orientMode === state.orientationMode);
+  });
+  if (els.optAutoRotate) {
+    els.optAutoRotate.checked = state.autoRotateDeep !== false;
+  }
+  return info;
+}
+
 function updateGenerationControls() {
   const b = VIEW_BOUNDS[state.view] || { min: 2, max: 6 };
   const val = Math.max(b.min, Math.min(b.max, currentGen()));
@@ -1486,6 +1532,7 @@ function updateGenerationControls() {
   els.fanAngleGroup.classList.toggle('hidden', state.view !== 'fan');
   els.connectorStyleGroup.classList.toggle('hidden', state.view === 'fan' || state.view === 'map');
   els.optHeadersRow.classList.toggle('hidden', state.view !== 'pedigree');
+  syncOrientationUI();
 }
 
 function fmtPersonName(person, mask = state.maskLiving) {
@@ -1501,9 +1548,11 @@ function updateBreadcrumbs() {
 }
 
 function buildRenderOptions(forExport = false) {
+  const orientInfo = getResolvedOrientation();
   return {
     view: state.view,
     generations: currentGen(),
+    orientation: orientInfo.orientation,
     fanAngle: state.fanAngle,
     lineStyle: state.lineStyle,
     theme: state.theme,
@@ -1591,6 +1640,7 @@ function focusOnRoot(animate = true) {
   const availH = Math.max(180, rect.height - ins.top - ins.bottom);
   const cw = state.lastRender.width || 1200;
   const ch = state.lastRender.height || 800;
+  const isVertical = state.lastRender.orientation === 'vertical';
 
   const fitScale = Math.min(availW / cw, availH / ch, 1.04);
   const minReadable = isMobileViewport() ? 0.64 : 0.72;
@@ -1603,6 +1653,20 @@ function focusOnRoot(animate = true) {
   const fp = state.lastRender.focusPoint || { x: cw / 2, y: ch / 2 };
   const rootPos = state.lastRender.nodePositions?.[state.rootId];
   state.scale = minReadable;
+
+  if (isVertical) {
+    // Center root horizontally and place top rows cleanly below the HUD so users scroll DOWN naturally
+    const targetCenterX = ins.left + availW * 0.5;
+    state.tx = targetCenterX - fp.x * state.scale;
+    if (state.view === 'hourglass') {
+      const targetCenterY = ins.top + availH * 0.5;
+      state.ty = targetCenterY - fp.y * state.scale;
+    } else {
+      state.ty = ins.top - 12;
+    }
+    applyTransform(animate);
+    return;
+  }
 
   if (isMobileViewport() && rootPos && (state.view === 'pedigree' || state.view === 'descendants')) {
     const rootLeft = rootPos.x - (rootPos.w || 254) / 2;
@@ -2669,6 +2733,8 @@ function persistCurrentPrefs() {
     faviconMode: state.faviconMode || 'auto',
     customFaviconDataUrl: state.customFaviconDataUrl || '',
     lineStyle: state.lineStyle,
+    orientationMode: state.orientationMode || 'auto',
+    autoRotateDeep: state.autoRotateDeep !== false,
     showFlags: state.showFlags,
     showDates: state.showDates,
     showPlaces: state.showPlaces,
@@ -3041,15 +3107,45 @@ function bindEvents() {
     });
   });
 
+  const applyGenerationChange = (nextGenVal) => {
+    const prevOrient = getResolvedOrientation();
+    setCurrentGen(nextGenVal);
+    const nextOrient = getResolvedOrientation();
+    renderAndFocus(true);
+    if (prevOrient.supported && nextOrient.supported && prevOrient.orientation !== nextOrient.orientation && nextOrient.isAuto) {
+      if (nextOrient.orientation === 'horizontal') {
+        showToast(`Auto-rotated to Horizontal (${nextOrient.depth} gen) so branches scroll vertically`);
+      } else {
+        showToast(`Auto-rotated back to Vertical (${nextOrient.depth} gen)`);
+      }
+    }
+  };
+
+  const rotateTreeOrientation = () => {
+    const res = toggleOrientationMode({
+      view: state.view,
+      generations: currentGen(),
+      orientationMode: state.orientationMode,
+      autoRotateDeep: state.autoRotateDeep,
+    });
+    if (!res.changed) return;
+    state.orientationMode = res.orientationMode;
+    persistCurrentPrefs();
+    renderAndFocus(true);
+    const label = res.orientation === 'vertical' ? 'Vertical ↕' : 'Horizontal ↔';
+    showToast(res.returnedToAuto
+      ? `Rotated to ${label} (Auto >${AUTO_ROTATE_MAX_VERTICAL_GENS} gen active)`
+      : `Rotated to ${label}`);
+  };
+
   // Quick generation stepper
   els.dockGenMinus.addEventListener('click', () => {
-    setCurrentGen(currentGen() - 1);
-    renderAndFocus(true);
+    applyGenerationChange(currentGen() - 1);
   });
   els.dockGenPlus.addEventListener('click', () => {
-    setCurrentGen(currentGen() + 1);
-    renderAndFocus(true);
+    applyGenerationChange(currentGen() + 1);
   });
+  els.rotateTreeBtn?.addEventListener('click', rotateTreeOrientation);
 
   // Style panel
   els.toggleStyleBtn.addEventListener('click', e => {
@@ -3063,8 +3159,7 @@ function bindEvents() {
   });
 
   els.genSlider.addEventListener('input', () => {
-    setCurrentGen(parseInt(els.genSlider.value, 10));
-    renderAndFocus(true);
+    applyGenerationChange(parseInt(els.genSlider.value, 10));
   });
 
   els.fanAngleBtns.forEach(btn => {
@@ -3079,8 +3174,29 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       state.lineStyle = btn.dataset.line;
       els.lineStyleBtns.forEach(b => b.classList.toggle('active', b === btn));
+      persistCurrentPrefs();
       renderDiagram(true);
     });
+  });
+
+  els.orientationBtns?.forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.orientationMode = btn.dataset.orientMode || 'auto';
+      persistCurrentPrefs();
+      renderAndFocus(true);
+    });
+  });
+
+  els.optAutoRotate?.addEventListener('change', () => {
+    state.autoRotateDeep = els.optAutoRotate.checked;
+    if (state.autoRotateDeep && state.orientationMode !== 'auto') {
+      state.orientationMode = 'auto';
+    }
+    persistCurrentPrefs();
+    renderAndFocus(true);
+    showToast(state.autoRotateDeep
+      ? `Auto-rotate enabled (Horizontal past ${AUTO_ROTATE_MAX_VERTICAL_GENS} gen, Vertical at ≤${AUTO_ROTATE_MAX_VERTICAL_GENS} gen)`
+      : 'Auto-rotate paused — use ↻ Rotate anytime');
   });
 
   els.crestBtns.forEach(btn => {
@@ -3796,9 +3912,19 @@ function bindEvents() {
 
   els.viewport.addEventListener('wheel', e => {
     e.preventDefault();
-    const intensity = e.ctrlKey ? 0.012 : 0.0022;
-    const factor = Math.exp(-e.deltaY * intensity);
-    zoomAt(Math.max(0.75, Math.min(1.35, factor)), e.clientX, e.clientY, false);
+    // Pinch-to-zoom (browsers emit ctrlKey=true) or Ctrl/Cmd + Wheel zooms smoothly at the cursor
+    if (e.ctrlKey || e.metaKey) {
+      const factor = Math.exp(-e.deltaY * 0.011);
+      zoomAt(Math.max(0.75, Math.min(1.35, factor)), e.clientX, e.clientY, false);
+      return;
+    }
+    // Natural accessible vertical/horizontal scrolling (Shift + Wheel scrolls horizontally)
+    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 320 : 1;
+    const dx = (e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX) * unit;
+    const dy = (e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY) * unit;
+    state.tx -= dx;
+    state.ty -= dy;
+    applyTransform(false);
   }, { passive: false });
 
   // Camera buttons
@@ -3823,6 +3949,10 @@ function bindEvents() {
       if (e.key === 'Escape') { closeMediaLightbox(); return; }
       return;
     }
+    if (!els.modalBackdrop.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeModal();
+      return;
+    }
     if (e.key === '+' || e.key === '=') {
       if (activeLiveMap) activeLiveMap.zoomIn();
       else zoomAt(1.22, null, null, true);
@@ -3835,6 +3965,25 @@ function bindEvents() {
     } else if (e.key.toLowerCase() === 'r') {
       if (activeLiveMap) activeLiveMap.fitAll();
       else focusOnRoot(true);
+    } else if (e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      rotateTreeOrientation();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      state.ty -= 104;
+      applyTransform(true);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      state.ty += 104;
+      applyTransform(true);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      state.tx -= 104;
+      applyTransform(true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      state.tx += 104;
+      applyTransform(true);
     } else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
     else if (e.key === '?') {
       e.preventDefault();
@@ -3863,6 +4012,8 @@ function applyResolvedPrefsToState(prefs) {
   state.faviconMode = prefs.faviconMode || 'auto';
   state.customFaviconDataUrl = prefs.customFaviconDataUrl || '';
   state.lineStyle = prefs.lineStyle === 'classic' ? 'classic' : 'curved';
+  state.orientationMode = ['auto', 'vertical', 'horizontal'].includes(prefs.orientationMode) ? prefs.orientationMode : 'auto';
+  state.autoRotateDeep = prefs.autoRotateDeep !== false;
   state.showFlags = prefs.showFlags !== false;
   state.showDates = prefs.showDates !== false;
   state.showPlaces = prefs.showPlaces !== false;
@@ -3892,6 +4043,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optPlaces) els.optPlaces.checked = state.showPlaces;
   if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
   syncQuickPetsToggleUI();
+  syncOrientationUI();
   if (els.optNicknames) els.optNicknames.checked = state.showNicknames;
   if (els.optSources) els.optSources.checked = state.showSources;
   if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;
