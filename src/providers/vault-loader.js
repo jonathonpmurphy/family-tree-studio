@@ -95,6 +95,9 @@ export function loadVaultFromBundle(bundle, sourceUrl = '') {
   }
   applyVaultSidecars(tree, { manifest, ...(bundle.sidecars || {}) });
 
+  const faviconDataUrl = bundle?.faviconDataUrl || manifest.faviconDataUrl || '';
+  if (faviconDataUrl) tree.meta.faviconDataUrl = faviconDataUrl;
+
   return {
     id: vaultId,
     label: manifest.isDemo ? 'The Shire (LOTR Demo)' : title,
@@ -102,6 +105,7 @@ export function loadVaultFromBundle(bundle, sourceUrl = '') {
     sourceUrl,
     manifest,
     tree,
+    faviconDataUrl,
     admins: manifest.access?.admins || [],
     modules: manifest.modules || {},
   };
@@ -120,6 +124,9 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
 
   const gedPath = files.gedcom || 'tree.ged';
   const gedcom = await fetchText(fetcher, joinUrl(base, gedPath));
+
+  let faviconDataUrl = '';
+  const rawFavicon = files.favicon || manifest.favicon || '';
 
   const sidecars = {
     patches: {},
@@ -144,6 +151,20 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
   };
 
   await Promise.all([
+    (async () => {
+      if (!rawFavicon) return;
+      if (/^data:image\//i.test(rawFavicon)) {
+        faviconDataUrl = rawFavicon;
+        return;
+      }
+      try {
+        const res = await fetcher(joinUrl(base, rawFavicon));
+        if (!res || !res.ok) return;
+        const buf = await res.arrayBuffer();
+        const mime = guessImageMime(rawFavicon, res.headers?.get?.('content-type') || '');
+        faviconDataUrl = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+      } catch {}
+    })(),
     loadList(files.patches, d => mergeRecordMap(sidecars.patches, d)),
     loadList(files.stories, d => mergeRecordMap(sidecars.stories, d)),
     loadList(files.works, d => mergeRecordMap(sidecars.works, d)),
@@ -221,5 +242,5 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     })(),
   ]);
 
-  return loadVaultFromBundle({ manifest, gedcom, sidecars }, base);
+  return loadVaultFromBundle({ manifest, gedcom, sidecars, faviconDataUrl }, base);
 }

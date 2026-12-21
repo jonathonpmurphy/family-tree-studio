@@ -145,7 +145,7 @@ export class VaultRegistry {
     return federateVaults(trees, mergedBridges);
   }
 
-  addDraftStory(personId, story) {
+  addDraftStory(personId, story, { stageInDraft = true } = {}) {
     const cur = this.getActive();
     if (!cur) return 0;
     const p = cur.tree.individuals.get(personId);
@@ -156,28 +156,33 @@ export class VaultRegistry {
       author: story.author?.trim() || 'Family Contributor',
       date: story.date?.trim() || new Date().toISOString().slice(0, 10),
       place: story.place?.trim() || '',
+      category: story.category || 'memory',
       body: story.body?.trim() || '',
       audioDataUrl: story.audioDataUrl || null,
-      _draft: true,
+      _draft: stageInDraft,
     };
-    if (!cur.draft.stories[personId]) cur.draft.stories[personId] = [];
-    cur.draft.stories[personId].push(rec);
+    if (stageInDraft) {
+      if (!cur.draft.stories[personId]) cur.draft.stories[personId] = [];
+      cur.draft.stories[personId].push(rec);
+    }
     p.stories = [...(p.stories || []), rec];
     return this.getDraftCount();
   }
 
-  addDraftFact(personId, fact) {
+  addDraftFact(personId, fact, { stageInDraft = true } = {}) {
     const cur = this.getActive();
     if (!cur) return 0;
     const p = cur.tree.individuals.get(personId);
     if (!p) return 0;
-    if (!cur.draft.patches[personId]) cur.draft.patches[personId] = { events: [] };
-    cur.draft.patches[personId].events.push(fact);
+    if (stageInDraft) {
+      if (!cur.draft.patches[personId]) cur.draft.patches[personId] = { events: [] };
+      cur.draft.patches[personId].events.push(fact);
+    }
     applyVaultSidecars(cur.tree, { patches: { [personId]: { events: [fact] } } });
     return this.getDraftCount();
   }
 
-  addDraftPet(personId, pet) {
+  addDraftPet(personId, pet, { stageInDraft = true } = {}) {
     const cur = this.getActive();
     if (!cur) return 0;
     const p = cur.tree.individuals.get(personId);
@@ -190,9 +195,9 @@ export class VaultRegistry {
       dates: pet.dates?.trim() || '',
       owners: [personId],
       story: pet.story?.trim() || '',
-      _draft: true,
+      _draft: stageInDraft,
     };
-    cur.draft.pets.push(rec);
+    if (stageInDraft) cur.draft.pets.push(rec);
     cur.tree.pets.push(rec);
     p.pets = [...(p.pets || []), rec];
     return this.getDraftCount();
@@ -216,13 +221,13 @@ export class VaultRegistry {
     return this.getDraftCount();
   }
 
-  setDraftPortrait(personId, dataUrl) {
+  setDraftPortrait(personId, dataUrl, { stageInDraft = true } = {}) {
     const cur = this.getActive();
     if (!cur) return 0;
     const p = cur.tree.individuals.get(personId);
     if (!p) return 0;
     p.photoDataUrl = dataUrl;
-    cur.draft.portraits[personId] = dataUrl;
+    if (stageInDraft) cur.draft.portraits[personId] = dataUrl;
     return this.getDraftCount();
   }
 

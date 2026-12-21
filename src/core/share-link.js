@@ -19,6 +19,8 @@ const USER_PREFS_KEY = 'fts_user_prefs_v1';
 export const DEFAULT_USER_PREFS = {
   theme: 'parchment',
   crestPack: 'shire',
+  faviconMode: 'auto',
+  customFaviconDataUrl: '',
   lineStyle: 'curved',
   showFlags: true,
   showDates: true,
@@ -54,6 +56,8 @@ export function saveUserPreferences(prefs) {
   const clean = {
     theme: prefs.theme || DEFAULT_USER_PREFS.theme,
     crestPack: prefs.crestPack || DEFAULT_USER_PREFS.crestPack,
+    faviconMode: prefs.faviconMode || DEFAULT_USER_PREFS.faviconMode,
+    customFaviconDataUrl: typeof prefs.customFaviconDataUrl === 'string' && prefs.customFaviconDataUrl.length < 48000 ? prefs.customFaviconDataUrl : '',
     lineStyle: prefs.lineStyle || DEFAULT_USER_PREFS.lineStyle,
     showFlags: prefs.showFlags !== false,
     showDates: prefs.showDates !== false,

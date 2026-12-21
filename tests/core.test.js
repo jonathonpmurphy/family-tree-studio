@@ -144,7 +144,7 @@ test('renderChart embeds circular portrait images, pet badges, and Time Machine 
   });
   assert.match(normal.svg, /<image href="data:image\/jpeg;base64,/, 'Pedigree SVG must render circular portrait thumbnails');
   assert.match(normal.svg, /🐾1/, 'Frodo card should display pet badge for Bill the Pony');
-  assert.equal(Object.keys(CREST_PACKS).length, 4);
+  assert.equal(Object.keys(CREST_PACKS).length, 5);
 
   const scrubbed = renderChart(tree, '@I21@', {
     view: 'pedigree',

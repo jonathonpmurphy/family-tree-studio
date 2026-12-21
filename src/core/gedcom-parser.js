@@ -197,8 +197,9 @@ function mergeEventInto(primary, dup, trackAltPlace = false) {
       primary.notes.push({ text: t });
     }
   }
-  // Merge value if primary has none
+  // Merge value & cause if primary has none
   if (!primary.value && dup.value) primary.value = dup.value;
+  if (!primary.cause && dup.cause) primary.cause = dup.cause;
   // Track genuinely different recorded place (e.g. death certificate vs SSDI last residence)
   if (trackAltPlace && dup.place && primary.place) {
     const pk = normalizeCityKey(primary.place);
@@ -675,6 +676,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
         } else if (curEvent) {
           if (tag === 'DATE') curEvent.date = parseGedcomDate(val);
           else if (tag === 'PLAC') curEvent.place = val.trim();
+          else if (tag === 'CAUS' && val) curEvent.cause = decodeGedcomEntities(val.trim());
           else if (tag === 'ADDR' && !curEvent.place && val.trim()) curEvent.place = val.trim();
           else if (tag === 'TYPE' && val) {
             const tv = val.trim();
@@ -854,6 +856,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
     person.birth = person.events.find(e => e.tag === 'BIRT') || person.events.find(e => e.tag === 'BAPM' || e.tag === 'CHR') || null;
     person.death = person.events.find(e => e.tag === 'DEAT') || null;
     person.burial = person.events.find(e => e.tag === 'BURI') || null;
+    person.causeOfDeath = person.death?.cause || person.events.find(e => e.tag === 'CAUS')?.value || '';
 
     const birthPlace = person.birth?.place || '';
     let origin = detectPlaceOrigin(birthPlace);

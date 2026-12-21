@@ -16,7 +16,17 @@
       "author": "Samwise Gamgee",
       "date": "22 Sep 1401",
       "place": "Bag End, Hobbiton, The Shire",
+      "category": "life_story",
       "body": "Frodo came of age at 33 on the very night Bilbo turned 111 beneath the Party Tree. Bilbo left him Bag End, the Red Book diary, and a plain gold ring tucked in a sealed envelope on the mantelpiece."
+    },
+    {
+      "id": "st-shire-golf-lore",
+      "title": "Family Lore: How Great-Great-Great-Uncle Bullroarer Invented Golf",
+      "author": "Bilbo Baggins",
+      "date": "1395",
+      "place": "Greenfields, Northfarthing, The Shire",
+      "category": "family_lore",
+      "body": "Every Baggins and Took child grows up hearing how Bandobras 'Bullroarer' Took charged the goblin raiders at the Battle of Greenfields in S.R. 1147, swung his wooden club, and knocked Golfimbul's head cleanly into a rabbit-hole — winning the battle and inventing the game of golf in one stroke."
     }
   ],
   "@I37@": [

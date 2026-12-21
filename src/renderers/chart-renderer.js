@@ -40,7 +40,24 @@ export const CREST_PACKS = {
     name: 'Vintage Compass',
     svg: '<circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/><polygon points="12,5 14.3,12 12,19 9.7,12" fill="#D4B263"/><circle cx="12" cy="12" r="1.6" fill="#1E4237"/>',
   },
+  heraldic: {
+    id: 'heraldic',
+    name: 'Heraldic Shield',
+    svg: '<path d="M5 4.5H19V12C19 16.4 15.8 19.3 12 20.6C8.2 19.3 5 16.4 5 12V4.5Z" fill="#FFFFFF" stroke="currentColor" stroke-width="1.4"/><path d="M12 4.5H19V11H12V4.5ZM5 13H12V20.2C8.5 19 5.3 16.4 5 13Z" fill="#B51B18"/><rect x="5" y="10.2" width="14" height="3.6" fill="#171513"/><circle cx="8.2" cy="12" r="1.15" fill="#F2C83B"/><circle cx="12" cy="12" r="1.15" fill="#F2C83B"/><circle cx="15.8" cy="12" r="1.15" fill="#F2C83B"/>',
+  },
 };
+
+export function buildFaviconDataUrl({ crestPack = 'classic', customFaviconUrl = '' } = {}) {
+  if (customFaviconUrl && /^(data:image\/|https?:\/\/)/i.test(customFaviconUrl)) {
+    return customFaviconUrl;
+  }
+  const pack = CREST_PACKS[crestPack] || CREST_PACKS.classic;
+  const bg = crestPack === 'heraldic' ? '#171513' : '#1E4237';
+  const stroke = crestPack === 'heraldic' ? '#F2C83B' : '#FAF6EE';
+  const inner = pack.svg.replace(/currentColor/g, stroke);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5.5" fill="${bg}"/>${inner}</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
 export const THEMES = {
   parchment: {
@@ -385,7 +402,35 @@ function svgHeader(width, height, theme, title, subtitle, posterFrame = false) {
 
 let avatarClipSeq = 0;
 
-function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, maskLiving) {
+function getPrimaryMarriageYear(person, families) {
+  if (!person?.fams?.length || !families) return null;
+  let best = null;
+  for (const fid of person.fams) {
+    const fam = families.get(fid);
+    const yr = fam?.marriage?.date?.year ?? null;
+    if (yr && (best === null || yr < best)) best = yr;
+  }
+  return best;
+}
+
+function formatCardLifeLine(person, opts) {
+  const masked = opts.maskLiving && person.isLiving;
+  if (masked) return 'Living';
+  const bY = person.birth?.date?.year ?? null;
+  const dY = person.death?.date?.year ?? null;
+  const mY = getPrimaryMarriageYear(person, opts._families);
+  if (mY) {
+    const bits = [];
+    if (bY) bits.push(`b. ${bY}`);
+    bits.push(`m. ${mY}`);
+    if (dY) bits.push(`d. ${dY}`);
+    else if (person.isLiving) bits.push('Living');
+    return bits.join(' · ');
+  }
+  return formatLifespan(person, opts.maskLiving);
+}
+
+function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, maskLiving, useFlagFallback = false) {
   const photo = !maskLiving && person?.photoDataUrl ? person.photoDataUrl : null;
   if (photo) {
     const cid = `avc_${++avatarClipSeq}`;
@@ -393,13 +438,24 @@ function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, m
     <image href="${photo}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${accent}" stroke-opacity="${isRoot ? '0.85' : '0.45'}" stroke-width="${isRoot ? '1.8' : '1.2'}"/>`;
   }
+  const flagCode = useFlagFallback && !maskLiving ? person?.origin?.countryCode : null;
+  if (flagCode && r >= 12) {
+    const cid = `avf_${++avatarClipSeq}`;
+    const fw = r * 2.55;
+    const fh = r * 2.02;
+    return `<defs><clipPath id="${cid}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
+    <g class="avatar-flag-emblem" data-origin-flag="${flagCode}" clip-path="url(#${cid})">
+      ${renderSvgFlag(flagCode, cx - fw / 2, cy - fh / 2, fw, fh)}
+    </g>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${accent}" stroke-opacity="${isRoot ? '0.8' : '0.42'}" stroke-width="${isRoot ? '1.7' : '1.15'}"/>`;
+  }
   return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}" stroke="${accent}" stroke-opacity="${isRoot ? '0.6' : '0.32'}" stroke-width="${isRoot ? '1.5' : '1'}"/>
   <text x="${cx}" y="${cy + (r >= 16 ? 5 : 3.8)}" text-anchor="middle" class="poster-title" font-size="${r >= 16 ? 13.5 : 10.5}" font-weight="700" fill="${accent}">${esc(initials)}</text>`;
 }
 
 /**
- * Renders a crisp, modern heirloom person card with portrait or initials monogram,
- * readable serif name, lifespan, and inline vector country flag beside birthplace.
+ * Renders a crisp, modern heirloom person card with portrait (or origin flag emblem / initials monogram),
+ * readable serif name, b./m./d. lifespan line, and birthplace.
  */
 function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSelected = false, isHighlighted = false) {
   const { accent, tint } = personPalette(person, theme);
@@ -417,6 +473,9 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
   const masked = opts.maskLiving && person.isLiving;
   const name = displayName(person, opts.maskLiving);
   const showFlag = opts.showFlags && !masked && Boolean(person.origin.countryCode);
+  const hasPhoto = !masked && Boolean(person.photoDataUrl);
+  const flagInAvatar = showFlag && !hasPhoto && !ultraCompact;
+  const inlinePlaceFlag = showFlag && !flagInAvatar;
   const initials = initialsFor(person, opts.maskLiving);
 
   const borderCol = isSelected
@@ -450,15 +509,15 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const textLeft = avCx + avR + 10;
     const textW = w - (textLeft - x) - 10;
     const maxCh = Math.max(12, Math.floor(textW / 7.0));
-    const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
+    const life = opts.showDates ? formatCardLifeLine(person, opts) : '';
     const pl = opts.showPlaces && !masked ? compactPlace(person.birth?.place || '', 24) : '';
     const sub = [life, pl].filter(Boolean).join(' · ');
 
-    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving);
+    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving, flagInAvatar);
     content += `<text x="${textLeft}" y="${y + (sub ? 20 : h / 2 + 4)}" class="poster-title" font-size="13" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxCh))}</text>`;
     if (sub) {
       let sx = textLeft;
-      if (showFlag) {
+      if (inlinePlaceFlag) {
         content += renderSvgFlag(person.origin.countryCode, sx, y + 26.5, 14, 9.5);
         sx += 18;
       }
@@ -472,25 +531,25 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const maxTextW = w - (textLeft - x) - 14;
     const maxNameCh = Math.max(12, Math.floor(maxTextW / 8.0));
 
-    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving);
+    content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving, flagInAvatar);
 
     // Build vertical rows smoothly centered inside the card
     const rows = [];
     rows.push({ type: 'name', text: truncate(name, maxNameCh) });
 
     if (opts.showDates) {
-      const life = formatLifespan(person, opts.maskLiving);
+      const life = formatCardLifeLine(person, opts);
       if (life) rows.push({ type: 'life', text: life });
     }
 
     if (opts.showPlaces && !masked) {
       const pl = compactPlace(person.birth?.place || person.death?.place || '', Math.max(18, Math.floor(maxTextW / 5.7)));
-      if (pl) rows.push({ type: 'place', text: pl, flag: showFlag });
+      if (pl) rows.push({ type: 'place', text: pl, flag: inlinePlaceFlag });
       else if (showFlag && person.origin.countryName) {
-        rows.push({ type: 'place', text: person.origin.countryName, flag: true });
+        rows.push({ type: 'place', text: person.origin.countryName, flag: inlinePlaceFlag });
       }
     } else if (showFlag && person.origin.countryName) {
-      rows.push({ type: 'place', text: person.origin.countryName, flag: true });
+      rows.push({ type: 'place', text: person.origin.countryName, flag: inlinePlaceFlag });
     }
 
     const totalBlockH = rows.length === 1 ? 18 : rows.length === 2 ? 36 : 52;
@@ -501,7 +560,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-title" font-size="15.2" font-weight="700" fill="${theme.textPrimary}">${esc(r.text)}</text>`;
         curY += 18;
       } else if (r.type === 'life') {
-        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-ui" font-size="11.2" font-weight="500" fill="${theme.textSecondary}">${esc(r.text)}</text>`;
+        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.8" font-weight="500" fill="${theme.textSecondary}">${esc(truncate(r.text, Math.max(16, Math.floor(maxTextW / 5.4))))}</text>`;
         curY += 16;
       } else if (r.type === 'place') {
         let px = textLeft;
@@ -1441,20 +1500,21 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
 
 export function renderChart(tree, rootId, options) {
   avatarClipSeq = 0;
-  const theme = options.customTheme
-    ? buildCustomTheme(options.customTheme)
-    : (THEMES[options.theme] || THEMES.parchment);
-  switch (options.view) {
+  const opts = { ...options, _families: tree?.families || null };
+  const theme = opts.customTheme
+    ? buildCustomTheme(opts.customTheme)
+    : (THEMES[opts.theme] || THEMES.parchment);
+  switch (opts.view) {
     case 'fan':
-      return renderFanChart(tree, rootId, options, theme);
+      return renderFanChart(tree, rootId, opts, theme);
     case 'descendants':
-      return renderDescendants(tree, rootId, options, theme);
+      return renderDescendants(tree, rootId, opts, theme);
     case 'hourglass':
-      return renderHourglass(tree, rootId, options, theme);
+      return renderHourglass(tree, rootId, opts, theme);
     case 'map':
-      return renderMigrationAtlas(tree, rootId, options, theme);
+      return renderMigrationAtlas(tree, rootId, opts, theme);
     case 'pedigree':
     default:
-      return renderPedigree(tree, rootId, options, theme);
+      return renderPedigree(tree, rootId, opts, theme);
   }
 }

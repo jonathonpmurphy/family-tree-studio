@@ -19,16 +19,22 @@ export function applyVaultSidecars(tree, sidecars = {}) {
     if (!person) continue;
     if (patch.events) {
       for (const ev of patch.events) {
-        person.events.push({
+        const added = {
           tag: ev.tag || 'EVEN',
           label: ev.label || ev.tag || 'Event',
           value: ev.value || '',
+          cause: ev.cause || (ev.tag === 'CAUS' ? (ev.value || '') : ''),
           date: typeof ev.date === 'string' ? parseGedcomDate(ev.date) : (ev.date || null),
           place: ev.place || '',
           notes: ev.notes || [],
           sources: ev.sources || [],
           _fromPatch: true,
-        });
+        };
+        person.events.push(added);
+        if (added.cause && (added.tag === 'DEAT' || added.tag === 'CAUS')) {
+          person.causeOfDeath = added.cause;
+          if (person.death && !person.death.cause) person.death.cause = added.cause;
+        }
       }
       person.events.sort((a, b) => (a.date?.sortKey ?? 50000000) - (b.date?.sortKey ?? 50000000));
     }

@@ -484,39 +484,129 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
   });
 }
 
-export function renderAddContributionModal({ person, registry, openModal, closeModal, onSaved, showToast }) {
+export function renderAddContributionModal({
+  person,
+  registry,
+  bridgeClient = null,
+  activeVault = null,
+  initialTab = 'story',
+  initialFactTag = '',
+  openModal,
+  closeModal,
+  onSaved,
+  showToast,
+}) {
   const name = displayName(person, false);
+  const vault = activeVault || registry.getActive();
+  const canShareLive = Boolean(
+    bridgeClient?.isConfigured?.() &&
+    bridgeClient?.idToken &&
+    vault?.kind === 'private'
+  );
+  const signedInName = bridgeClient?.user?.displayName || bridgeClient?.profile?.name || '';
+  const primaryLabel = canShareLive ? '💌 Share with Family' : 'Save to This Tree';
+
   openModal(
-    `Add Memory, Fact, Voice or Pet for ${name}`,
-    'Saved immediately to your local Draft Basket (never uploaded without your consent).',
+    `💌 Share a Memory for ${name}`,
+    canShareLive
+      ? 'Add a memory, family lore, photo, or health note — tapping Share with Family sends it quietly to the family archive for quick approval.'
+      : 'Saved right away in your browser session (never uploaded without your consent).',
     `
-      <div class="seg-control seg-4" style="margin-bottom:4px">
-        <button class="seg-btn active" data-ctab="story" type="button">Story / Voice</button>
-        <button class="seg-btn" data-ctab="fact" type="button">Life Event</button>
-        <button class="seg-btn" data-ctab="bio" type="button">Bio Import</button>
-        <button class="seg-btn" data-ctab="pet" type="button">Pet 🐾</button>
+      <div class="seg-control seg-5" style="margin-bottom:6px">
+        <button class="seg-btn ${initialTab === 'story' ? 'active' : ''}" data-ctab="story" type="button">Memory</button>
+        <button class="seg-btn ${initialTab === 'photo' ? 'active' : ''}" data-ctab="photo" type="button">Photo</button>
+        <button class="seg-btn ${initialTab === 'fact' ? 'active' : ''}" data-ctab="fact" type="button">Life Fact</button>
+        <button class="seg-btn ${initialTab === 'bio' ? 'active' : ''}" data-ctab="bio" type="button">Bio Import</button>
+        <button class="seg-btn ${initialTab === 'pet' ? 'active' : ''}" data-ctab="pet" type="button">Pet 🐾</button>
       </div>
       <div id="contrib-form-pane"></div>
     `
   );
 
-  let tab = 'story';
+  let tab = initialTab || 'story';
   let recordedAudioUrl = '';
+  let pickedPhotoDataUrl = '';
   let mediaRecorder = null;
   let audioChunks = [];
   const pane = document.getElementById('contrib-form-pane');
+
+  async function finalizeContribution({ applyLocal, singleDraft, itemLabel, forceLocalBatch = false, btnEl = null }) {
+    if (canShareLive && !forceLocalBatch) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Sharing with family…';
+      }
+      try {
+        await bridgeClient.submitDraftPr(vault.id, singleDraft);
+        applyLocal(false);
+        closeModal();
+        onSaved();
+        showToast(`✓ Shared ${itemLabel} for ${name} with the family! An organizer will publish it shortly.`);
+        return;
+      } catch {
+        // Offline or network hiccup: gracefully stage locally so nothing is ever lost!
+        applyLocal(true);
+        closeModal();
+        onSaved();
+        showToast(`Saved ${itemLabel} on your device — tap Pending Shares anytime to resend.`);
+        return;
+      }
+    }
+    applyLocal(true);
+    closeModal();
+    onSaved();
+    showToast(`Saved ${itemLabel} for ${name}!`);
+  }
+
+  function batchLinkHtml() {
+    if (!canShareLive) return '';
+    return `<button id="cf-save-batch" class="btn-link-subtle" type="button" style="margin-top:2px;font-size:12px;color:var(--ink-secondary);background:none;border:0;cursor:pointer;text-decoration:underline">Or hold in Pending Shares to send multiple edits together</button>`;
+  }
+
+  function resizePickedImageFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const size = 240;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = Math.max(0, (img.height - minSide) * 0.25);
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL('image/jpeg', 0.86));
+        };
+        img.onerror = () => resolve('');
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  }
 
   function draw() {
     if (tab === 'story') {
       pane.innerHTML = `
         <div class="panel-section">
-          <input id="cf-title" class="studio-input" type="text" placeholder="Story title (e.g. Holiday Table Story)" />
           <div class="kinship-grid">
-            <input id="cf-author" class="studio-input" type="text" placeholder="Your name" />
-            <input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (e.g. 1998)" />
+            <select id="cf-category" class="studio-input">
+              <option value="memory">💌 Family Memory</option>
+              <option value="family_lore">📜 Family Lore / Legend</option>
+              <option value="life_story">📖 Life Story</option>
+              <option value="medical">❤️ Health / Medical Note</option>
+            </select>
+            <input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (optional)" />
           </div>
-          <input id="cf-place" class="studio-input" type="text" placeholder="Place (optional)" />
-          <textarea id="cf-body" class="studio-input" rows="3" placeholder="Write a memory, quote, or fun fact…"></textarea>
+          <input id="cf-title" class="studio-input" type="text" placeholder="Title (e.g. Holiday Table Story or Old-Time Family Legend)" />
+          <div class="kinship-grid">
+            <input id="cf-author" class="studio-input" type="text" value="${esc(signedInName)}" placeholder="Your name" />
+            <input id="cf-place" class="studio-input" type="text" placeholder="Place (optional)" />
+          </div>
+          <textarea id="cf-body" class="studio-input" rows="4" placeholder="Write a memory, favorite story, family legend, or fun fact…"></textarea>
           <div class="util-card" style="padding:10px 12px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <span style="font-size:12px;font-weight:600">🎙️ Optional 60s Voice Keepsake</span>
@@ -524,7 +614,8 @@ export function renderAddContributionModal({ person, registry, openModal, closeM
             </div>
             <div id="cf-audio-preview" style="margin-top:4px">${recordedAudioUrl ? `<audio controls src="${recordedAudioUrl}" style="width:100%;height:32px"></audio>` : ''}</div>
           </div>
-          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">Add Memory to Draft Basket</button>
+          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
+          ${batchLinkHtml()}
         </div>`;
 
       pane.querySelector('#cf-rec-btn')?.addEventListener('click', async () => {
@@ -550,7 +641,7 @@ export function renderAddContributionModal({ person, registry, openModal, closeM
             fr.onload = () => {
               recordedAudioUrl = String(fr.result || '');
               draw();
-              showToast('Voice memory attached locally!');
+              showToast('Voice memory attached!');
             };
             fr.readAsDataURL(blob);
           };
@@ -562,66 +653,143 @@ export function renderAddContributionModal({ person, registry, openModal, closeM
         }
       });
 
-      pane.querySelector('#cf-save').addEventListener('click', () => {
+      const handleStorySave = async (forceLocalBatch = false, btnEl = null) => {
         const body = pane.querySelector('#cf-body').value.trim();
         if (!body && !recordedAudioUrl) { showToast('Write a short memory or record a voice clip first.'); return; }
-        registry.addDraftStory(person.id, {
-          title: pane.querySelector('#cf-title').value || (recordedAudioUrl ? 'Voice Keepsake' : 'Family Memory'),
-          author: pane.querySelector('#cf-author').value,
-          date: pane.querySelector('#cf-date').value,
-          place: pane.querySelector('#cf-place').value,
+        const category = pane.querySelector('#cf-category').value || 'memory';
+        const defaultTitle = category === 'family_lore'
+          ? 'Family Lore'
+          : category === 'life_story'
+            ? 'Life Story'
+            : category === 'medical'
+              ? 'Health Note'
+              : (recordedAudioUrl ? 'Voice Keepsake' : 'Family Memory');
+        const payload = {
+          id: `st_${Date.now()}`,
+          title: pane.querySelector('#cf-title').value.trim() || defaultTitle,
+          author: pane.querySelector('#cf-author').value.trim() || signedInName || 'Family Member',
+          date: pane.querySelector('#cf-date').value.trim() || new Date().toISOString().slice(0, 10),
+          place: pane.querySelector('#cf-place').value.trim(),
+          category,
           body: body || 'Recorded voice memory keepsake.',
           audioDataUrl: recordedAudioUrl || null,
+        };
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => registry.addDraftStory(person.id, payload, { stageInDraft }),
+          singleDraft: { stories: { [person.id]: [payload] } },
+          itemLabel: category === 'family_lore' ? 'family lore' : 'memory',
+          forceLocalBatch,
+          btnEl,
         });
-        closeModal();
-        onSaved();
-        showToast(`Added memory for ${name} to Draft Basket!`);
+      };
+
+      pane.querySelector('#cf-save').addEventListener('click', (e) => handleStorySave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleStorySave(true));
+    } else if (tab === 'photo') {
+      pane.innerHTML = `
+        <div class="panel-section">
+          <div class="util-card" style="text-align:center;padding:18px 14px">
+            <input id="cf-photo-file" type="file" accept="image/*" class="sr-only" />
+            ${pickedPhotoDataUrl
+              ? `<img src="${pickedPhotoDataUrl}" alt="Selected portrait preview" style="width:112px;height:112px;border-radius:999px;object-fit:cover;border:3px solid var(--accent);margin:0 auto 10px;display:block" />`
+              : `<div style="font-size:34px;margin-bottom:6px">📷</div>`}
+            <p style="margin:0 0 10px;font-size:13px;color:var(--ink-secondary)">Pick a smiling portrait from your phone or computer for <strong>${esc(name)}</strong>.</p>
+            <button id="cf-pick-photo-btn" class="btn-pill btn-pill-secondary" type="button">${pickedPhotoDataUrl ? 'Choose a Different Photo' : 'Choose Photo from Device'}</button>
+          </div>
+          <button id="cf-save" class="btn-pill btn-pill-primary" type="button" ${pickedPhotoDataUrl ? '' : 'disabled'}>${primaryLabel}</button>
+          ${batchLinkHtml()}
+        </div>`;
+
+      const fileInput = pane.querySelector('#cf-photo-file');
+      pane.querySelector('#cf-pick-photo-btn')?.addEventListener('click', () => fileInput?.click());
+      fileInput?.addEventListener('change', async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        pickedPhotoDataUrl = await resizePickedImageFile(f);
+        draw();
       });
+
+      const handlePhotoSave = async (forceLocalBatch = false, btnEl = null) => {
+        if (!pickedPhotoDataUrl) { showToast('Choose a photo first.'); return; }
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => registry.setDraftPortrait(person.id, pickedPhotoDataUrl, { stageInDraft }),
+          singleDraft: { portraits: { [person.id]: pickedPhotoDataUrl } },
+          itemLabel: 'portrait photo',
+          forceLocalBatch,
+          btnEl,
+        });
+      };
+
+      pane.querySelector('#cf-save').addEventListener('click', (e) => handlePhotoSave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handlePhotoSave(true));
     } else if (tab === 'fact') {
+      const selTag = initialFactTag || 'RESI|Residence';
       pane.innerHTML = `
         <div class="panel-section">
           <div class="kinship-grid">
             <select id="cf-tag" class="studio-input">
-              <option value="RESI|Residence">Residence / Address</option>
-              <option value="OCCU|Occupation">Occupation / Career</option>
-              <option value="_MILT|Military Service">Military Service</option>
-              <option value="GRAD|Graduation">Graduation / Education</option>
-              <option value="EVEN|Milestone">Custom Milestone</option>
+              <option value="RESI|Residence" ${selTag === 'RESI|Residence' ? 'selected' : ''}>🏡 Residence / Address</option>
+              <option value="OCCU|Occupation" ${selTag === 'OCCU|Occupation' ? 'selected' : ''}>💼 Occupation / Career</option>
+              <option value="_MILT|Military Service" ${selTag === '_MILT|Military Service' ? 'selected' : ''}>🎖️ Military Service</option>
+              <option value="GRAD|Graduation" ${selTag === 'GRAD|Graduation' ? 'selected' : ''}>🎓 Graduation / Education</option>
+              <option value="CAUS|Cause of Death" ${selTag === 'CAUS|Cause of Death' ? 'selected' : ''}>❤️ Cause of Death</option>
+              <option value="HEAL|Medical / Health Note" ${selTag === 'HEAL|Medical / Health Note' ? 'selected' : ''}>🩺 Medical / Health Note</option>
+              <option value="EVEN|Milestone" ${selTag === 'EVEN|Milestone' ? 'selected' : ''}>✨ Custom Milestone</option>
             </select>
-            <input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (e.g. 1984)" />
+            <input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (optional)" />
           </div>
-          <input id="cf-value" class="studio-input" type="text" placeholder="Details (e.g. Electrical Engineer)" />
-          <input id="cf-place" class="studio-input" type="text" placeholder="City / Address (maps automatically!)" />
-          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">Add Fact to Draft Basket</button>
+          <input id="cf-value" class="studio-input" type="text" placeholder="${selTag.startsWith('CAUS') ? 'e.g. Heart disease / Coronary artery disease' : 'Details (e.g. Electrical Engineer, or health condition)'}" />
+          <input id="cf-place" class="studio-input" type="text" placeholder="City / Address (optional — maps automatically!)" />
+          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
+          ${batchLinkHtml()}
         </div>`;
-      pane.querySelector('#cf-save').addEventListener('click', () => {
+
+      const handleFactSave = async (forceLocalBatch = false, btnEl = null) => {
         const [tag, label] = pane.querySelector('#cf-tag').value.split('|');
-        registry.addDraftFact(person.id, {
+        const val = pane.querySelector('#cf-value').value.trim();
+        const pl = pane.querySelector('#cf-place').value.trim();
+        const dt = pane.querySelector('#cf-date').value.trim();
+        if (!val && !pl && !dt) { showToast('Enter at least a detail, date, or place.'); return; }
+        const fact = {
           tag,
           label,
-          date: pane.querySelector('#cf-date').value.trim(),
-          value: pane.querySelector('#cf-value').value.trim(),
-          place: pane.querySelector('#cf-place').value.trim(),
+          date: dt,
+          value: val,
+          cause: tag === 'CAUS' ? val : '',
+          place: pl,
+        };
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => registry.addDraftFact(person.id, fact, { stageInDraft }),
+          singleDraft: { patches: { [person.id]: { events: [fact] } } },
+          itemLabel: label.toLowerCase(),
+          forceLocalBatch,
+          btnEl,
         });
-        closeModal();
-        onSaved();
-        showToast(`Added ${label} for ${name} to Draft Basket!`);
-      });
+      };
+
+      pane.querySelector('#cf-save').addEventListener('click', (e) => handleFactSave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleFactSave(true));
     } else if (tab === 'bio') {
       pane.innerHTML = `
         <div class="panel-section">
           <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">Paste an obituary, LinkedIn summary, or short biography — extracts careers, education, moves &amp; military service 100% locally!</p>
           <textarea id="cf-bio-txt" class="studio-input" rows="4" placeholder="e.g. Graduated from University of Colorado in 1994. Served in the Navy in 1995. Moved to Denver, Colorado in 2001 and worked as a nurse."></textarea>
-          <button id="cf-bio-parse" class="btn-pill btn-pill-primary" type="button">Extract &amp; Add Facts to Draft Basket</button>
+          <button id="cf-bio-parse" class="btn-pill btn-pill-primary" type="button">${canShareLive ? '💌 Extract & Share with Family' : 'Extract & Add Facts'}</button>
+          ${batchLinkHtml()}
         </div>`;
-      pane.querySelector('#cf-bio-parse').addEventListener('click', () => {
+      const handleBioSave = async (forceLocalBatch = false, btnEl = null) => {
         const extracted = parseBioTextToFacts(pane.querySelector('#cf-bio-txt').value);
         if (extracted.length === 0) { showToast('No dated careers, moves, or milestones found in that text.'); return; }
-        for (const f of extracted) registry.addDraftFact(person.id, f);
-        closeModal();
-        onSaved();
-        showToast(`Extracted & added ${extracted.length} structured fact(s) for ${name}!`);
-      });
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => { for (const f of extracted) registry.addDraftFact(person.id, f, { stageInDraft }); },
+          singleDraft: { patches: { [person.id]: { events: extracted } } },
+          itemLabel: `${extracted.length} extracted fact(s)`,
+          forceLocalBatch,
+          btnEl,
+        });
+      };
+      pane.querySelector('#cf-bio-parse').addEventListener('click', (e) => handleBioSave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleBioSave(true));
     } else {
       pane.innerHTML = `
         <div class="panel-section">
@@ -631,21 +799,30 @@ export function renderAddContributionModal({ person, registry, openModal, closeM
           </div>
           <input id="cf-dates" class="studio-input" type="text" placeholder="Years (optional)" />
           <textarea id="cf-story" class="studio-input" rows="3" placeholder="Fun story or favorite habit…"></textarea>
-          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">Add Pet 🐾 to Draft Basket</button>
+          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
+          ${batchLinkHtml()}
         </div>`;
-      pane.querySelector('#cf-save').addEventListener('click', () => {
+      const handlePetSave = async (forceLocalBatch = false, btnEl = null) => {
         const pname = pane.querySelector('#cf-pname').value.trim();
-        if (!pname) { showToast('Enter the pet\'s name.'); return; }
-        registry.addDraftPet(person.id, {
+        if (!pname) { showToast("Enter the pet's name."); return; }
+        const pet = {
+          id: `pet_${Date.now()}`,
           name: pname,
-          species: pane.querySelector('#cf-species').value,
-          dates: pane.querySelector('#cf-dates').value,
-          story: pane.querySelector('#cf-story').value,
+          species: pane.querySelector('#cf-species').value.trim() || 'Pet',
+          dates: pane.querySelector('#cf-dates').value.trim(),
+          owners: [person.id],
+          story: pane.querySelector('#cf-story').value.trim(),
+        };
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => registry.addDraftPet(person.id, pet, { stageInDraft }),
+          singleDraft: { pets: [pet] },
+          itemLabel: `pet ${pname}`,
+          forceLocalBatch,
+          btnEl,
         });
-        closeModal();
-        onSaved();
-        showToast(`Added 🐾 ${pname} to ${name}'s household!`);
-      });
+      };
+      pane.querySelector('#cf-save').addEventListener('click', (e) => handlePetSave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handlePetSave(true));
     }
   }
 

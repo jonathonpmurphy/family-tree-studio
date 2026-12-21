@@ -11,7 +11,20 @@
  * 9) Deterministic Transport Mode Inference & Person Trip Builder
  */
 
-import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from './gedcom-parser.js';
+import { getParentPair, getSpousesAndChildren, getSiblings, displayName, formatLifespan } from './gedcom-parser.js';
+
+export function computeAgeAtDate(birthDate, targetDate) {
+  if (!birthDate?.year || !targetDate?.year) return null;
+  let age = targetDate.year - birthDate.year;
+  if (
+    birthDate.month && targetDate.month &&
+    (targetDate.month < birthDate.month ||
+      (targetDate.month === birthDate.month && birthDate.day && targetDate.day && targetDate.day < birthDate.day))
+  ) {
+    age -= 1;
+  }
+  return age >= 0 && age <= 130 ? age : null;
+}
 
 const WORLD_ERA_ANCHORS = [
   { year: 1776, label: 'U.S. Declaration of Independence' },
@@ -51,27 +64,39 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   const name = displayName(person, maskLiving);
   const { father, mother } = getParentPair(person, tree.families, tree.individuals);
   const spouseGroups = getSpousesAndChildren(person, tree.families, tree.individuals);
+  const siblings = getSiblings(person, tree.families, tree.individuals);
 
   if (masked) {
     return {
       name,
       summary: `${name} is marked as living. Turn off "Mask living people" in Style to view personal details locally.`,
+      narrativeParagraphs: [],
       timeline: [],
+      undatedFacts: [],
       notes: [],
       sources: [],
       plainText: `${name} (Living — details hidden by Privacy Mode)`,
     };
   }
 
+  const pron = person.sex === 'F'
+    ? { subj: 'she', Subj: 'She', poss: 'her', Poss: 'Her' }
+    : person.sex === 'M'
+      ? { subj: 'he', Subj: 'He', poss: 'his', Poss: 'His' }
+      : { subj: 'they', Subj: 'They', poss: 'their', Poss: 'Their' };
+
   const datedTimeline = [];
   const undatedFacts = [];
 
-  const birthYear = person.birth?.date?.year ?? null;
-  const deathSortKey = person.death?.date?.sortKey ?? null;
+  const birthDateObj = person.birth?.date || null;
+  const birthYear = birthDateObj?.year ?? null;
+  const deathDateObj = person.death?.date || null;
+  const deathSortKey = deathDateObj?.sortKey ?? null;
 
   const formatEventDetail = (ev) => {
     const bits = [];
     if (ev.value) bits.push(ev.value);
+    if (ev.cause) bits.push(`Cause: ${ev.cause}`);
     for (const n of ev.notes || []) {
       const t = (n.text || '').trim();
       if (t && !bits.some(b => b.toLowerCase() === t.toLowerCase())) bits.push(t);
@@ -93,18 +118,20 @@ export function generateLifeStory(person, tree, maskLiving = false) {
       if (place) place = `${place} (${altNote})`;
       else detail = detail ? `${detail} (${altNote})` : altNote;
     }
+    const ageAtEv = (ev.tag !== 'BIRT' && ev.tag !== 'BURI' && ev.tag !== 'PROB')
+      ? computeAgeAtDate(birthDateObj, ev.date)
+      : null;
     const entry = {
       tag: ev.tag,
       label: ev.label,
       date: ev.date?.display || '',
       year: ev.date?.year ?? null,
+      age: ageAtEv,
       place,
       detail,
       notes: (ev.notes || []).map(n => n.text).filter(Boolean),
     };
 
-    // Always place Birth, Death, Burial, and any dated event in the chronological timeline.
-    // Undated Burial anchors immediately after Death; undated Birth anchors at the top.
     if (hasYear) {
       const tieOffset = ev.tag === 'BIRT' ? -2 : (ev.tag === 'BAPM' || ev.tag === 'CHR') ? -1 : ev.tag === 'DEAT' ? 1 : ev.tag === 'BURI' ? 2 : 0;
       datedTimeline.push({ ...entry, sortKey: ev.date.sortKey * 10 + tieOffset });
@@ -124,15 +151,17 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'spouse';
     if (g.family.marriage) {
       const m = g.family.marriage;
+      const ageAtMarr = computeAgeAtDate(birthDateObj, m.date);
       if (m.date?.sortKey != null) {
         datedTimeline.push({
           tag: 'MARR',
           label: `Married ${spName}`,
           date: m.date.display || '',
           year: m.date.year ?? null,
+          age: ageAtMarr,
           sortKey: m.date.sortKey * 10,
           place: m.place || '',
-          detail: '',
+          detail: ageAtMarr !== null ? `Age ${ageAtMarr}` : '',
           notes: [],
         });
       } else {
@@ -161,15 +190,17 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     for (const ch of g.children) {
       const cName = displayName(ch, maskLiving);
       const b = ch.birth;
+      const ageAtCh = computeAgeAtDate(birthDateObj, b?.date);
       if (b?.date?.sortKey != null) {
         datedTimeline.push({
           tag: 'CHILD',
           label: `Child born: ${cName}`,
           date: b.date.display || '',
           year: b.date.year ?? null,
+          age: ageAtCh,
           sortKey: b.date.sortKey * 10,
           place: b.place || '',
-          detail: '',
+          detail: ageAtCh !== null ? `Age ${ageAtCh}` : '',
           notes: [],
         });
       } else {
@@ -189,55 +220,180 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   datedTimeline.sort((a, b) => a.sortKey - b.sortKey);
   const timeline = datedTimeline;
 
+  // --- Enriched Genealogical Narrative ---
   const parts = [];
   const bDate = person.birth?.date?.display;
   const bPlace = person.birth?.place;
   const bPrep = bDate && /^\d{3,4}$/.test(bDate.trim()) ? 'in' : 'on';
-  let intro = `${name}`;
-  if (bDate && bPlace) intro += ` was born ${bPrep} ${bDate} in ${bPlace}`;
-  else if (bDate) intro += ` was born ${bPrep} ${bDate}`;
-  else if (bPlace) intro += ` was born in ${bPlace}`;
-  else intro += ` appears in the family archive`;
 
-  if (father && mother) {
-    intro += `, the ${person.sex === 'F' ? 'daughter' : person.sex === 'M' ? 'son' : 'child'} of ${displayName(father, maskLiving)} and ${displayName(mother, maskLiving)}.`;
-  } else if (father) {
-    intro += `, child of ${displayName(father, maskLiving)}.`;
-  } else if (mother) {
-    intro += `, child of ${displayName(mother, maskLiving)}.`;
+  const fatherAge = father ? computeAgeAtDate(father.birth?.date, birthDateObj) : null;
+  const motherAge = mother ? computeAgeAtDate(mother.birth?.date, birthDateObj) : null;
+
+  if (bDate && (fatherAge !== null || motherAge !== null)) {
+    let intro = `When ${name} was born ${bPrep} ${bDate}${bPlace ? ` in ${bPlace}` : ''}`;
+    const pClauses = [];
+    if (father) {
+      const fName = displayName(father, maskLiving);
+      pClauses.push(fatherAge !== null ? `${pron.poss} father, ${fName}, was ${fatherAge}` : `${pron.poss} father was ${fName}`);
+    }
+    if (mother) {
+      const mName = displayName(mother, maskLiving);
+      pClauses.push(motherAge !== null ? `${pron.poss} mother, ${mName}, was ${motherAge}` : `${pron.poss} mother was ${mName}`);
+    }
+    intro += `, ${pClauses.join(' and ')}.`;
+    parts.push(intro);
   } else {
-    intro += '.';
+    let intro = `${name}`;
+    if (bDate && bPlace) intro += ` was born ${bPrep} ${bDate} in ${bPlace}`;
+    else if (bDate) intro += ` was born ${bPrep} ${bDate}`;
+    else if (bPlace) intro += ` was born in ${bPlace}`;
+    else intro += ` appears in the family archive`;
+
+    if (father && mother) {
+      intro += `, the ${person.sex === 'F' ? 'daughter' : person.sex === 'M' ? 'son' : 'child'} of ${displayName(father, maskLiving)} and ${displayName(mother, maskLiving)}.`;
+    } else if (father) {
+      intro += `, child of ${displayName(father, maskLiving)}.`;
+    } else if (mother) {
+      intro += `, child of ${displayName(mother, maskLiving)}.`;
+    } else {
+      intro += '.';
+    }
+    parts.push(intro);
   }
-  parts.push(intro);
 
-  const occus = person.events.filter(e => e.tag === 'OCCU' && e.value).map(e => e.value);
-  if (occus.length > 0) parts.push(`Recorded occupations / roles: ${[...new Set(occus)].join('; ')}.`);
+  // Siblings context (older siblings + younger siblings arriving during childhood)
+  if (siblings.length > 0) {
+    const older = [];
+    const younger = [];
+    const undatedSibs = [];
+    for (const sib of siblings) {
+      const sName = displayName(sib, maskLiving);
+      const sRole = sib.sex === 'F' ? 'sister' : sib.sex === 'M' ? 'brother' : 'sibling';
+      const sYear = sib.birth?.date?.year ?? null;
+      if (birthYear && sYear) {
+        if (sYear < birthYear || (sib.birth.date.sortKey && birthDateObj?.sortKey && sib.birth.date.sortKey < birthDateObj.sortKey)) {
+          older.push(`${sRole} ${sName} (${sYear})`);
+        } else {
+          const subjAge = computeAgeAtDate(birthDateObj, sib.birth.date);
+          younger.push(subjAge !== null && subjAge > 0 ? `${sRole} ${sName} in ${sYear} (age ${subjAge})` : `${sRole} ${sName} (${sYear})`);
+        }
+      } else {
+        undatedSibs.push(`${sRole} ${sName}`);
+      }
+    }
+    const sibClauses = [];
+    if (older.length > 0) sibClauses.push(`older ${older.slice(0, 4).join(', ')}`);
+    if (younger.length > 0) sibClauses.push(`younger ${younger.slice(0, 4).join(', ')}`);
+    if (sibClauses.length === 0 && undatedSibs.length > 0) sibClauses.push(undatedSibs.slice(0, 4).join(', '));
+    if (sibClauses.length > 0) {
+      parts.push(`${pron.Subj} grew up alongside ${sibClauses.join(' and ')}.`);
+    }
+  }
 
+  // Occupations & Military summary
+  const occus = [...new Set(person.events.filter(e => e.tag === 'OCCU' && e.value).map(e => e.value))];
+  if (occus.length > 0) parts.push(`Recorded occupations / roles: ${occus.slice(0, 5).join('; ')}.`);
+
+  const milts = person.events.filter(e => e.tag === '_MILT');
+  if (milts.length > 0) {
+    const m = milts[0];
+    const mAge = computeAgeAtDate(birthDateObj, m.date);
+    const mBits = [m.date?.display, m.place, m.value].filter(Boolean).join(' · ');
+    parts.push(`Military service${mAge !== null ? ` (starting at age ${mAge})` : ''}: ${mBits || 'documented veteran'}.`);
+  }
+
+  // Marriages, children breakdown (sons/daughters), and years married!
   if (spouseGroups.length > 0) {
-    const spDesc = spouseGroups.map(g => {
+    const marriageSentences = [];
+    for (const g of spouseGroups) {
       const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'their spouse';
-      const my = g.family.marriage?.date?.display ? ` (${g.family.marriage.date.display})` : '';
+      const mDate = g.family.marriage?.date;
+      const mPlace = g.family.marriage?.place;
+      const mAge = computeAgeAtDate(birthDateObj, mDate);
+      const mPrep = mDate?.display && /^\d{3,4}$/.test(mDate.display.trim()) ? 'in' : 'on';
+
+      let s = `${pron.Subj} married ${spName}`;
+      if (mDate?.display) s += ` ${mPrep} ${mDate.display}`;
+      if (mPlace) s += ` in ${mPlace}`;
+      if (mAge !== null) s += ` at age ${mAge}`;
+
       const chCount = g.children.length;
-      return `${spName}${my}${chCount ? ` — ${chCount} ${chCount === 1 ? 'child' : 'children'}` : ''}`;
-    });
-    parts.push(`Family: Married ${spDesc.join('; ')}.`);
+      if (chCount > 0) {
+        const sons = g.children.filter(c => c.sex === 'M').length;
+        const daughters = g.children.filter(c => c.sex === 'F').length;
+        let breakdown = '';
+        if (sons > 0 && daughters === 0 && sons === chCount) breakdown = ` (${chCount === 1 ? 'a son' : `all ${chCount} sons`})`;
+        else if (daughters > 0 && sons === 0 && daughters === chCount) breakdown = ` (${chCount === 1 ? 'a daughter' : `all ${chCount} daughters`})`;
+        else if (sons > 0 && daughters > 0) breakdown = ` (${sons} ${sons === 1 ? 'son' : 'sons'}, ${daughters} ${daughters === 1 ? 'daughter' : 'daughters'})`;
+        s += `; they had ${chCount} ${chCount === 1 ? 'child' : 'children'}${breakdown}`;
+      }
+
+      // Years married calculation if either spouse has a death year after marriage
+      if (mDate?.year) {
+        const endDates = [deathDateObj, g.spouse?.death?.date].filter(d => d?.year && d.year >= mDate.year);
+        if (endDates.length > 0) {
+          endDates.sort((a, b) => (a.sortKey || a.year * 10000) - (b.sortKey || b.year * 10000));
+          const yrsMarried = computeAgeAtDate(mDate, endDates[0]);
+          if (yrsMarried !== null && yrsMarried >= 1) {
+            s += ` — married ${yrsMarried} ${yrsMarried === 1 ? 'year' : 'years'}`;
+          }
+        }
+      }
+      marriageSentences.push(s + '.');
+    }
+    parts.push(marriageSentences.join(' '));
   }
 
+  // Passing of parents or spouses during subject's lifetime
+  const lifePassings = [];
+  const subjEndKey = deathSortKey || 99999999;
+  const checkRelativePassing = (rel, roleLabel, marrDate = null) => {
+    if (!rel?.death?.date?.year) return;
+    const dKey = rel.death.date.sortKey || rel.death.date.year * 10000;
+    if (birthDateObj?.sortKey && dKey < birthDateObj.sortKey) return;
+    if (dKey >= subjEndKey) return;
+    const relAge = computeAgeAtDate(rel.birth?.date, rel.death.date);
+    const yrsMarr = marrDate ? computeAgeAtDate(marrDate, rel.death.date) : null;
+    const rName = displayName(rel, maskLiving);
+    let clause = `${pron.poss} ${roleLabel} ${rName} passed away in ${rel.death.date.year}`;
+    if (relAge !== null) clause += ` at age ${relAge}`;
+    if (yrsMarr !== null && yrsMarr >= 1) clause += ` (after ${yrsMarr} years of marriage)`;
+    lifePassings.push(clause);
+  };
+  checkRelativePassing(father, 'father');
+  checkRelativePassing(mother, 'mother');
+  for (const g of spouseGroups) {
+    if (g.spouse) {
+      const role = g.spouse.sex === 'F' ? 'wife' : g.spouse.sex === 'M' ? 'husband' : 'spouse';
+      checkRelativePassing(g.spouse, role, g.family.marriage?.date);
+    }
+  }
+  if (lifePassings.length > 0) {
+    const capFirst = lifePassings[0][0].toUpperCase() + lifePassings[0].slice(1);
+    const rest = lifePassings.slice(1);
+    parts.push([capFirst, ...rest].join('; ') + '.');
+  }
+
+  // Passing & Burial with exact age & cause if recorded
   if (person.death) {
     const dDate = person.death.date?.display;
     const dPlace = person.death.place;
     const dPrep = dDate && /^\d{3,4}$/.test(dDate.trim()) ? 'in' : 'on';
-    const bY = person.birth?.date?.year;
-    const dY = person.death.date?.year;
-    const ageStr = bY && dY && dY >= bY ? ` at age ${dY - bY}` : '';
-    if (dDate && dPlace) parts.push(`Passed away ${dPrep} ${dDate} in ${dPlace}${ageStr}.`);
-    else if (dDate) parts.push(`Passed away ${dPrep} ${dDate}${ageStr}.`);
-    else if (dPlace) parts.push(`Passed away in ${dPlace}${ageStr}.`);
+    const exactAge = computeAgeAtDate(birthDateObj, deathDateObj);
+    const ageStr = exactAge !== null ? ` at the age of ${exactAge}` : '';
+    const causStr = person.causeOfDeath ? ` (${person.causeOfDeath})` : '';
+    if (dDate && dPlace) parts.push(`${name} passed away ${dPrep} ${dDate} in ${dPlace}${ageStr}${causStr}.`);
+    else if (dDate) parts.push(`${name} passed away ${dPrep} ${dDate}${ageStr}${causStr}.`);
+    else if (dPlace) parts.push(`${name} passed away in ${dPlace}${ageStr}${causStr}.`);
+    else if (causStr) parts.push(`Recorded cause of death: ${person.causeOfDeath}.`);
   }
 
   const resolvedSources = Array.from(person.sourceIds || [])
     .map(sid => tree.sources.get(sid)?.title || sid)
     .filter(Boolean);
+
+  const regularStories = (person.stories || []).filter(st => st.category !== 'family_lore');
+  const loreStories = (person.stories || []).filter(st => st.category === 'family_lore');
 
   const draftLines = [
     `LIFE STORY: ${name.toUpperCase()}`,
@@ -251,15 +407,21 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     for (const n of person.notes) draftLines.push(`• ${n}`);
     draftLines.push('');
   }
-  if (person.stories?.length > 0) {
-    draftLines.push('FAMILY MEMORIES:');
-    for (const st of person.stories) draftLines.push(`• ${st.title || 'Memory'}: ${st.body}`);
+  if (regularStories.length > 0) {
+    draftLines.push('FAMILY MEMORIES & STORIES:');
+    for (const st of regularStories) draftLines.push(`• ${st.title || 'Memory'}: ${st.body}`);
+    draftLines.push('');
+  }
+  if (loreStories.length > 0) {
+    draftLines.push('FAMILY LORE:');
+    for (const st of loreStories) draftLines.push(`• ${st.title || 'Family Lore'}: ${st.body}`);
     draftLines.push('');
   }
   if (timeline.length > 0) {
     draftLines.push('CHRONOLOGICAL TIMELINE:');
     for (const item of timeline) {
-      const bits = [item.date, item.label, item.detail, item.place].filter(Boolean);
+      const ageBit = item.age !== null && item.age !== undefined ? `(Age ${item.age})` : '';
+      const bits = [item.date, item.label, ageBit, item.detail, item.place].filter(Boolean);
       draftLines.push(`• ${bits.join(' — ')}`);
     }
     draftLines.push('');
@@ -280,6 +442,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   return {
     name,
     summary: parts.join(' '),
+    narrativeParagraphs: parts,
     timeline,
     undatedFacts,
     notes: person.notes,

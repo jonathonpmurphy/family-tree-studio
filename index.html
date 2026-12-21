@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Family Tree Studio — Local-First Interactive Genealogy &amp; Archive Studio</title>
   <meta name="description" content="Privacy-first, modular interactive GEDCOM family tree studio with portrait cards, animated trip replays, parallel timelines, Time Machine scrubber, contact & calendar utilities, and hermetic private vaults." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
+  <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
+  <link id="app-apple-icon" rel="apple-touch-icon" href="" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.6" />
+  <link rel="stylesheet" href="./styles.css?v=3.7" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -115,6 +116,13 @@
               </span>
               <span id="health-menu-score" class="score-pill">9.4/10</span>
             </button>
+            <button id="open-medical-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">❤️</span>
+              <span class="popover-copy">
+                <strong>Family Medical History Card</strong>
+                <span>Doctor-ready ages, causes of death &amp; print sheet</span>
+              </span>
+            </button>
             <button id="open-kinship-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🌿</span>
               <span class="popover-copy">
@@ -149,8 +157,8 @@
             <button id="open-integrations-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">☁️</span>
               <span class="popover-copy">
-                <strong>Account, Google Apps &amp; PRs</strong>
-                <span>Sign in, Docs/Sheets/Calendar, Drive Picker &amp; PR Queue</span>
+                <strong>Account, Google Apps &amp; Review</strong>
+                <span>Sign in, Docs/Sheets/Calendar, Drive &amp; Admin Review</span>
               </span>
             </button>
             <button id="open-qr-share-btn" class="popover-item" type="button" role="menuitem">
@@ -177,8 +185,8 @@
             <button id="open-drafts-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">📝</span>
               <span class="popover-copy">
-                <strong>Draft Basket &amp; Merged .GED</strong>
-                <span>Review edits, PR submission &amp; merged tree export</span>
+                <strong>Pending Shares &amp; Export .GED</strong>
+                <span>Saved edits, family review &amp; merged tree export</span>
               </span>
               <span id="draft-count-pill" class="score-pill hidden">0</span>
             </button>
@@ -393,14 +401,28 @@
           </div>
         </section>
 
-        <!-- Crest & Icon Pack -->
+        <!-- Crest, Emblem & Browser Tab Favicon -->
         <section class="panel-section">
-          <div class="section-label">Crest &amp; Emblem Pack</div>
-          <div class="seg-control seg-4" id="crest-pack-group" role="radiogroup" aria-label="Family crest icon pack">
+          <div class="section-label">Crest, Emblem &amp; Tab Favicon</div>
+          <div class="seg-control seg-5" id="crest-pack-group" role="radiogroup" aria-label="Family crest icon pack">
             <button class="seg-btn" data-crest="classic" type="button">Oak</button>
             <button class="seg-btn active" data-crest="shire" type="button">Shire</button>
             <button class="seg-btn" data-crest="celtic" type="button">Celtic</button>
+            <button class="seg-btn" data-crest="heraldic" type="button">Shield</button>
             <button class="seg-btn" data-crest="compass" type="button">Atlas</button>
+          </div>
+          <div class="favicon-row">
+            <select id="favicon-mode-select" class="studio-input" aria-label="Browser tab favicon source">
+              <option value="auto">Tab Icon: Vault Default / Active Crest</option>
+              <option value="heraldic">Tab Icon: Heraldic Shield</option>
+              <option value="celtic">Tab Icon: Celtic Shamrock</option>
+              <option value="classic">Tab Icon: Classic Oak</option>
+              <option value="shire">Tab Icon: Shire Leaf</option>
+              <option value="compass">Tab Icon: Vintage Compass</option>
+              <option value="custom">Tab Icon: Custom Uploaded Image</option>
+            </select>
+            <input id="custom-favicon-input" type="file" accept="image/svg+xml,image/png,image/jpeg,image/webp" class="sr-only" />
+            <button id="upload-favicon-btn" class="btn-pill btn-pill-secondary" type="button" title="Upload your own family crest PNG or SVG as the tab favicon">Upload</button>
           </div>
         </section>
 
@@ -516,7 +538,8 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
           <span>Center Tree Here</span>
         </button>
-        <button id="insp-add-contrib-btn" class="btn-pill btn-pill-secondary" type="button" title="Add a story, fact, or pet to your local Draft Basket">+ Memory</button>
+        <button id="insp-add-contrib-btn" class="btn-pill btn-pill-secondary" type="button" title="Share a memory, family lore, photo, or health note">💌 Share</button>
+        <button id="insp-medical-btn" class="btn-pill btn-pill-secondary" type="button" title="Generate printable Family Medical History Card centered on this person">❤️</button>
         <button id="insp-copy-story-btn" class="btn-pill btn-pill-secondary" type="button">Copy</button>
       </div>
 

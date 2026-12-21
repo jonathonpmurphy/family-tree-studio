@@ -31,7 +31,7 @@ import {
   isLikelyDocumentScan,
   isSupportedBrowserImage,
 } from '../core/media-matcher.js';
-import { renderChart, THEMES, CREST_PACKS, buildCustomTheme } from '../renderers/chart-renderer.js';
+import { renderChart, THEMES, CREST_PACKS, buildCustomTheme, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
@@ -49,6 +49,7 @@ import { renderEventsModal } from './events-modal.js';
 import { renderQuestsAndOnThisDayModal, launchHeirloomTheater } from './magic-modes.js';
 import { renderQrShareModal, renderMultiTreePromptModal } from './qr-share-modal.js';
 import { renderIntegrationsModal } from './integrations-modal.js';
+import { renderMedicalHistoryModal } from './medical-modal.js';
 import {
   initFirebaseFromServer,
   onFirebaseUserChange,
@@ -104,6 +105,8 @@ const state = {
   lineStyle: 'curved',
   theme: 'parchment',
   crestPack: 'shire',
+  faviconMode: 'auto',
+  customFaviconDataUrl: '',
   customTheme: null,
   savedThemes: [],
   showFlags: true,
@@ -131,7 +134,10 @@ const state = {
 };
 
 const els = {
+  appFavicon: document.getElementById('app-favicon'),
+  appAppleIcon: document.getElementById('app-apple-icon'),
   brandSwitcherBtn: document.getElementById('brand-switcher-btn'),
+  brandEmblemWrap: document.querySelector('.brand-emblem'),
   brandEmblemSvg: document.getElementById('brand-emblem-svg'),
   treeMetaSub: document.getElementById('tree-meta-sub'),
   privacyBadgeBtn: document.getElementById('privacy-badge-btn'),
@@ -165,6 +171,7 @@ const els = {
   toggleTimeMachineBtn: document.getElementById('toggle-time-machine-btn'),
   openTheaterBtn: document.getElementById('open-theater-btn'),
   openHealthBtn: document.getElementById('open-health-btn'),
+  openMedicalBtn: document.getElementById('open-medical-btn'),
   openKinshipBtn: document.getElementById('open-kinship-btn'),
   openOriginsBtn: document.getElementById('open-origins-btn'),
   openVeteransBtn: document.getElementById('open-veterans-btn'),
@@ -222,6 +229,9 @@ const els = {
   tbSaveBtn: document.getElementById('tb-save-btn'),
   tbExportBtn: document.getElementById('tb-export-btn'),
   crestBtns: document.querySelectorAll('#crest-pack-group .seg-btn'),
+  faviconModeSelect: document.getElementById('favicon-mode-select'),
+  customFaviconInput: document.getElementById('custom-favicon-input'),
+  uploadFaviconBtn: document.getElementById('upload-favicon-btn'),
 
   genSlider: document.getElementById('gen-slider'),
   genValueLabel: document.getElementById('gen-value-label'),
@@ -261,6 +271,7 @@ const els = {
   inspLifespan: document.getElementById('insp-lifespan'),
   inspMakeRootBtn: document.getElementById('insp-make-root-btn'),
   inspAddContribBtn: document.getElementById('insp-add-contrib-btn'),
+  inspMedicalBtn: document.getElementById('insp-medical-btn'),
   inspCopyStoryBtn: document.getElementById('insp-copy-story-btn'),
   inspectorBody: document.getElementById('inspector-body'),
 
@@ -318,11 +329,60 @@ function showToast(msg) {
 /* ---------- Crest Pack & Custom Theme Persistence ---------- */
 let activeBuilderFont = 'editorial';
 
+function syncFaviconAndBrand() {
+  const activeVault = registry.getActive();
+  const vaultFavicon = activeVault?.faviconDataUrl || state.tree?.meta?.faviconDataUrl || '';
+  const mode = state.faviconMode || 'auto';
+
+  let favUrl = '';
+  let customBrandImg = '';
+
+  if (mode === 'custom' && state.customFaviconDataUrl) {
+    favUrl = state.customFaviconDataUrl;
+    customBrandImg = state.customFaviconDataUrl;
+  } else if (mode === 'auto' && vaultFavicon) {
+    favUrl = vaultFavicon;
+    customBrandImg = vaultFavicon;
+  } else {
+    const crestKey = (mode !== 'auto' && CREST_PACKS[mode]) ? mode : (state.crestPack || 'classic');
+    favUrl = buildFaviconDataUrl({ crestPack: crestKey });
+  }
+
+  if (els.appFavicon && favUrl) {
+    els.appFavicon.href = favUrl;
+    els.appFavicon.type = favUrl.startsWith('data:image/png') ? 'image/png' : 'image/svg+xml';
+  }
+  if (els.appAppleIcon && favUrl) els.appAppleIcon.href = favUrl;
+  if (els.faviconModeSelect && els.faviconModeSelect.value !== mode) {
+    els.faviconModeSelect.value = mode;
+  }
+
+  if (els.brandEmblemWrap) {
+    const existingImg = els.brandEmblemWrap.querySelector('img.brand-custom-crest');
+    if (customBrandImg) {
+      if (els.brandEmblemSvg) els.brandEmblemSvg.style.display = 'none';
+      if (existingImg) {
+        existingImg.src = customBrandImg;
+      } else {
+        const im = document.createElement('img');
+        im.className = 'brand-custom-crest';
+        im.alt = '';
+        im.src = customBrandImg;
+        els.brandEmblemWrap.appendChild(im);
+      }
+    } else {
+      if (existingImg) existingImg.remove();
+      if (els.brandEmblemSvg) els.brandEmblemSvg.style.display = '';
+    }
+  }
+}
+
 function applyCrestPack(packId) {
   const pack = CREST_PACKS[packId] || CREST_PACKS.classic;
   state.crestPack = pack.id;
   if (els.brandEmblemSvg) els.brandEmblemSvg.innerHTML = pack.svg;
   els.crestBtns.forEach(b => b.classList.toggle('active', b.dataset.crest === pack.id));
+  syncFaviconAndBrand();
 }
 
 function loadSavedThemes() {
@@ -718,7 +778,7 @@ function isPrivateVaultFileUrl(url) {
 async function resolvePrivateMediaUrl(url) {
   if (!url || !isPrivateVaultFileUrl(url)) return url;
   if (privateMediaBlobCache.has(url)) return privateMediaBlobCache.get(url);
-  const fetcher = cloudBridge?.createVaultFetcher?.();
+  const fetcher = bridgeClient?.createVaultFetcher?.();
   if (!fetcher) return url;
   try {
     const res = await fetcher(url);
@@ -1213,14 +1273,23 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Vault / Draft Stories + GEDCOM Notes
+  // Vault / Draft Stories + Family Lore + GEDCOM Notes
   const allStories = !masked ? (person.stories || []) : [];
   if (allStories.length > 0 || story.notes.length > 0) {
+    const catBadge = (cat) => {
+      if (cat === 'family_lore') return '<span class="story-cat-pill cat-lore">📜 Family Lore</span>';
+      if (cat === 'life_story') return '<span class="story-cat-pill cat-life">📖 Life Story</span>';
+      if (cat === 'medical') return '<span class="story-cat-pill cat-med">❤️ Health Note</span>';
+      return '<span class="story-cat-pill cat-mem">💌 Memory</span>';
+    };
     html += `<div class="insp-section">
-      <h3>Stories &amp; Notes (${allStories.length + story.notes.length})</h3>
-      ${allStories.map(st => `<div class="note-box">
-        <div class="story-meta"><strong>${escHtml(st.title)}</strong><span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span></div>
-        <div>${escHtml(st.body)}</div>
+      <h3>Stories, Lore &amp; Notes (${allStories.length + story.notes.length})</h3>
+      ${allStories.map(st => `<div class="note-box ${st.category === 'family_lore' ? 'note-box-lore' : ''}">
+        <div class="story-meta">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${catBadge(st.category)}<strong>${escHtml(st.title)}</strong></div>
+          <span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span>
+        </div>
+        <div class="story-body-text">${escHtml(st.body)}</div>
         ${st.audioDataUrl ? `<audio controls src="${st.audioDataUrl}" style="width:100%;height:32px;margin-top:6px"></audio>` : ''}
       </div>`).join('')}
       ${story.notes.map(n => `<div class="note-box">${escHtml(n)}</div>`).join('')}
@@ -1858,6 +1927,8 @@ function persistCurrentPrefs() {
   const prefs = {
     theme: state.theme,
     crestPack: state.crestPack,
+    faviconMode: state.faviconMode || 'auto',
+    customFaviconDataUrl: state.customFaviconDataUrl || '',
     lineStyle: state.lineStyle,
     showFlags: state.showFlags,
     showDates: state.showDates,
@@ -2334,6 +2405,36 @@ function bindEvents() {
     closeDropdowns();
     launchHeirloomTheater({ tree: state.tree, maskLiving: state.maskLiving });
   });
+  const openMedicalCard = (targetPersonId = null) => {
+    renderMedicalHistoryModal({
+      tree: state.tree,
+      rootId: targetPersonId || state.selectedId || state.rootId,
+      maskLiving: state.maskLiving,
+      openModal,
+      closeModal,
+      showToast,
+      onSelectPerson: (pid) => jumpToPerson(pid, true),
+      onQuickAddMedical: (person) => {
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          initialTab: 'fact',
+          initialFactTag: person.isLiving ? 'HEAL|Medical / Health Note' : 'CAUS|Cause of Death',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            openMedicalCard(targetPersonId || state.selectedId || state.rootId);
+          },
+        });
+      },
+    });
+  };
+
   els.openHealthBtn.addEventListener('click', () => {
     showTreeHealthModal({
       tree: state.tree,
@@ -2347,6 +2448,7 @@ function bindEvents() {
       },
     });
   });
+  els.openMedicalBtn?.addEventListener('click', () => openMedicalCard(state.selectedId || state.rootId));
   els.openKinshipBtn.addEventListener('click', () => {
     showKinshipModal({
       tree: state.tree,
@@ -2416,6 +2518,59 @@ function bindEvents() {
   });
   els.privacyBadgeBtn.addEventListener('click', () => showPrivacyModal({ openModal }));
 
+  // Tab Favicon configuration & custom upload
+  els.faviconModeSelect?.addEventListener('change', () => {
+    const mode = els.faviconModeSelect.value || 'auto';
+    if (mode === 'custom' && !state.customFaviconDataUrl) {
+      els.customFaviconInput?.click();
+      return;
+    }
+    state.faviconMode = mode;
+    syncFaviconAndBrand();
+    persistCurrentPrefs();
+    showToast('Updated browser tab favicon!');
+  });
+  els.uploadFaviconBtn?.addEventListener('click', () => els.customFaviconInput?.click());
+  els.customFaviconInput?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const dataUrl = String(fr.result || '');
+        if (!dataUrl.startsWith('data:image/')) return;
+        state.customFaviconDataUrl = dataUrl;
+        state.faviconMode = 'custom';
+        syncFaviconAndBrand();
+        persistCurrentPrefs();
+        showToast('Applied custom SVG crest as your tab favicon!');
+      };
+      fr.readAsDataURL(file);
+    } else {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const size = 96;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const s = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+          state.customFaviconDataUrl = canvas.toDataURL('image/png');
+          state.faviconMode = 'custom';
+          syncFaviconAndBrand();
+          persistCurrentPrefs();
+          showToast('Applied custom crest image as your tab favicon!');
+        };
+        img.src = String(fr.result || '');
+      };
+      fr.readAsDataURL(file);
+    }
+  });
+
   // Export actions
   const exportBaseTitle = () => {
     const root = state.tree?.individuals.get(state.rootId);
@@ -2469,6 +2624,8 @@ function bindEvents() {
     renderAddContributionModal({
       person,
       registry,
+      bridgeClient,
+      activeVault: registry.getActive(),
       openModal,
       closeModal,
       showToast,
@@ -2478,6 +2635,10 @@ function bindEvents() {
         openInspector(person.id);
       },
     });
+  });
+
+  els.inspMedicalBtn?.addEventListener('click', () => {
+    openMedicalCard(state.selectedId || state.rootId);
   });
 
   els.inspCopyStoryBtn.addEventListener('click', async () => {
@@ -2677,6 +2838,8 @@ function bindEvents() {
 function applyResolvedPrefsToState(prefs) {
   state.theme = THEMES[prefs.theme] ? prefs.theme : 'parchment';
   state.crestPack = CREST_PACKS[prefs.crestPack] ? prefs.crestPack : 'shire';
+  state.faviconMode = prefs.faviconMode || 'auto';
+  state.customFaviconDataUrl = prefs.customFaviconDataUrl || '';
   state.lineStyle = prefs.lineStyle === 'classic' ? 'classic' : 'curved';
   state.showFlags = prefs.showFlags !== false;
   state.showDates = prefs.showDates !== false;
@@ -2702,6 +2865,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optPets) els.optPets.checked = state.showPets;
   if (els.optSources) els.optSources.checked = state.showSources;
   if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;
+  syncFaviconAndBrand();
 }
 
 async function resolveIncomingLinkSpec() {
