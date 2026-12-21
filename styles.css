@@ -5333,6 +5333,64 @@ body[data-theme="midnight"] .live-map-badge {
   color: #ffffff;
 }
 
+/* Keep all 5 Inspector action buttons cleanly inside the 382px drawer without clipping */
+.inspector-actions {
+  gap: 5px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+}
+
+.inspector-actions .btn-pill {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.inspector-actions #insp-make-root-btn {
+  min-width: 0;
+  flex: 1 1 118px;
+  padding: 0 10px;
+}
+
+/* Ensure bottom dock with Pets filter + Style icon fits comfortably inside 390px phones */
+@media (max-width: 600px) {
+  .hud-dock {
+    padding: 4px 5px;
+    gap: 3px;
+    max-width: calc(100vw - 12px);
+    overflow: hidden;
+  }
+
+  .view-tabs {
+    gap: 1px;
+  }
+
+  .view-tab {
+    height: 32px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+
+  .hud-dock .dock-sep {
+    margin: 0 1px;
+    height: 16px;
+  }
+
+  .dock-pets-btn {
+    height: 30px;
+    padding: 0 7px;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .dock-style-btn {
+    height: 30px;
+    padding: 0 8px;
+    flex-shrink: 0;
+  }
+}
+
 @media print {
   .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast, .live-map-layer {
     display: none !important;
