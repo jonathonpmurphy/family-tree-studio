@@ -490,4 +490,103 @@ test('Film/TV/IMDb media credit helpers detect platform badges, deduplicate mult
   assert.ok(gedOut.includes('Rotten Tomatoes: https://www.rottentomatoes.com/m/there_and_back'), 'Compiled GEDCOM exports secondary links');
 });
 
+test('Security audit: private vaults block unauthenticated users, non-allowlisted sign-ins, cross-tenant repo aliasing, and capabilities leakage', async () => {
+  const committed = [];
+  const mockGitHub = {
+    hasToken: true,
+    async getCapabilities() { return { hasToken: true, canCreateRepo: true, ownerLogin: 'vault-owner' }; },
+    async getRawFile() { return { buffer: Buffer.from('0 HEAD\n0 TRLR\n'), contentType: 'text/plain' }; },
+    async putFile(repo, branch, filePath) { committed.push({ repo, branch, filePath }); return { commit: { sha: 'abc' } }; },
+    async createPrivateRepo({ name }) { return { fullName: `vault-owner/${name}`, htmlUrl: `https://github.com/vault-owner/${name}`, defaultBranch: 'main' }; },
+  };
+  const store = createMemoryStore([
+    {
+      vaultId: 'private-family',
+      title: 'Private Family Vault',
+      repo: 'vault-owner/private-family-repo',
+      members: [
+        { email: 'admin@example.com', role: 'admin', status: 'active' },
+        { email: 'member@example.com', role: 'viewer', status: 'active' },
+      ],
+    },
+  ]);
+
+  const handler = createBridgeHandler({
+    store,
+    github: mockGitHub,
+    verifyToken: async (tok) => {
+      if (tok === 'admin-tok') return { email: 'admin@example.com', name: 'Admin' };
+      if (tok === 'viewer-tok') return { email: 'member@example.com', name: 'Viewer' };
+      if (tok === 'stranger-tok') return { email: 'stranger@example.com', name: 'Stranger' };
+      throw new Error('Invalid token');
+    },
+  });
+
+  const call = async (method, url, token = '', body = null, extraHeaders = {}) => {
+    const chunks = body ? [Buffer.from(JSON.stringify(body), 'utf8')] : [];
+    const req = {
+      method,
+      url,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extraHeaders },
+      async *[Symbol.asyncIterator]() { for (const c of chunks) yield c; },
+    };
+    let status = 0;
+    let payload = '';
+    const res = {
+      writeHead(s) { status = s; },
+      end(b = '') { payload = Buffer.isBuffer(b) ? b.toString('utf8') : String(b); },
+    };
+    await handler(req, res);
+    return { status, json: payload.startsWith('{') ? JSON.parse(payload) : payload };
+  };
+
+  // 1. Unauthenticated requests blocked on all private routes
+  assert.equal((await call('GET', '/api/vaults/private-family/file/tree.ged')).status, 401);
+  assert.equal((await call('GET', '/api/vaults/private-family/members')).status, 401);
+  assert.equal((await call('POST', '/api/vaults/create', '', { vaultId: 'x', repoFiles: [{ path: 'a', contentUtf8: 'b' }] })).status, 401);
+
+  // 2. Signed-in stranger blocked from reading vault files, members, PRs, and server capabilities
+  assert.equal((await call('GET', '/api/vaults/private-family/file/tree.ged', 'stranger-tok')).status, 403);
+  assert.equal((await call('GET', '/api/vaults/private-family/members', 'stranger-tok')).status, 403);
+  const strangerCaps = await call('GET', '/api/vaults/capabilities', 'stranger-tok');
+  assert.equal(strangerCaps.status, 200);
+  assert.equal(strangerCaps.json.hasToken, false, 'Stranger must not see server GitHub token status');
+  assert.equal(strangerCaps.json.ownerLogin, '', 'Stranger must not learn GitHub owner login');
+
+  // 3. CRITICAL: Signed-in stranger attempting to hijack existing private repo via /api/vaults/create is BLOCKED
+  const hijackAttempt = await call('POST', '/api/vaults/create', 'stranger-tok', {
+    vaultId: 'hijacked-alias',
+    existingRepo: 'vault-owner/private-family-repo',
+    repoFiles: [{ path: 'tree.ged', contentUtf8: '0 HEAD\n' }],
+  });
+  assert.equal(hijackAttempt.status, 409, 'Binding an already-registered private repo under a new vaultId MUST be rejected');
+  assert.equal(committed.length, 0, 'Must never write any files during rejected hijack attempt');
+  assert.equal(await store.getVault('hijacked-alias'), null, 'Hijacked alias vault must never be registered');
+
+  // 4. Signed-in stranger attempting to create a new repo using server GITHUB_TOKEN is BLOCKED (403)
+  const serverTokenAbuse = await call('POST', '/api/vaults/create', 'stranger-tok', {
+    vaultId: 'stranger-new-vault',
+    repoName: 'stranger-new-vault',
+    repoFiles: [{ path: 'tree.ged', contentUtf8: '0 HEAD\n' }],
+  });
+  assert.equal(serverTokenAbuse.status, 403, 'Non-admin must NOT be able to provision repos using server GITHUB_TOKEN');
+  assert.equal(committed.length, 0);
+
+  // 5. Viewer role cannot submit PRs or manage members (403)
+  assert.equal((await call('POST', '/api/vaults/private-family/submit-pr', 'viewer-tok', { draft: {} })).status, 403);
+  assert.equal((await call('GET', '/api/vaults/private-family/members', 'viewer-tok')).status, 403);
+
+  // 6. Custom share code owned by Admin cannot be overwritten by Stranger (409)
+  const createdShare = await call('POST', '/api/shares', 'admin-tok', { code: 'christmas-tree', vaults: ['private-family'] });
+  assert.equal(createdShare.status, 201);
+  const overwriteShare = await call('POST', '/api/shares', 'stranger-tok', { code: 'christmas-tree', vaults: ['evil'] });
+  assert.equal(overwriteShare.status, 409);
+
+  // 7. Existing vault Admin CAN still see capabilities and read private files normally
+  const adminCaps = await call('GET', '/api/vaults/capabilities', 'admin-tok');
+  assert.equal(adminCaps.json.ownerLogin, 'vault-owner');
+  assert.equal((await call('GET', '/api/vaults/private-family/file/tree.ged', 'admin-tok')).status, 200);
+});
+
+
 

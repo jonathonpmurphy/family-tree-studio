@@ -54,7 +54,10 @@ export async function verifyFirebaseIdToken(idToken, expectedProjectId = PROJECT
 
   if (header.alg !== 'RS256' || !header.kid) throw new Error('Unsupported JWT algorithm');
   const now = Math.floor(Date.now() / 1000);
-  if (payload.exp && payload.exp < now) throw new Error('Token expired');
+  if (!payload.exp || payload.exp < now) throw new Error('Token expired');
+  if (payload.iat && payload.iat > now + 300) throw new Error('Token issued in the future');
+  if (!payload.sub || typeof payload.sub !== 'string') throw new Error('Missing subject claim');
+  if (payload.email_verified !== true) throw new Error('Unverified email address');
   if (expectedProjectId) {
     if (payload.aud !== expectedProjectId) throw new Error('Token audience mismatch');
     if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) throw new Error('Token issuer mismatch');

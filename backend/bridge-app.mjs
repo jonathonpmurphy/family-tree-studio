@@ -134,6 +134,14 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
             if (u?.email) creator = u.email;
           } catch {}
         }
+        if (body?.code) {
+          const requestedCode = String(body.code).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
+          const existingShare = requestedCode ? await store.getShare(requestedCode) : null;
+          if (existingShare && existingShare.createdBy && existingShare.createdBy !== 'public' && existingShare.createdBy !== creator) {
+            sendJson(res, 409, { error: 'That custom share code is already in use.' }, corsOrigin);
+            return;
+          }
+        }
         const share = await store.createShare(body, creator);
         sendJson(res, 201, { ok: true, code: share.code, share }, corsOrigin);
       } catch (err) {
@@ -206,6 +214,13 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       }
 
       if (method === 'GET' && pathname === '/api/vaults/capabilities') {
+        const isAdmin = typeof store.isAnyVaultAdmin === 'function'
+          ? await store.isAnyVaultAdmin(user.email)
+          : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
+        if (!isAdmin) {
+          sendJson(res, 200, { ok: true, hasToken: false, ownerLogin: '', canCreateRepo: false }, corsOrigin);
+          return;
+        }
         const caps = typeof github?.getCapabilities === 'function'
           ? await github.getCapabilities()
           : { hasToken: Boolean(github?.hasToken), ownerLogin: '', canCreateRepo: false };
@@ -225,6 +240,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
         if (!vaultId) { sendJson(res, 400, { error: 'Valid vaultId / repository name is required.' }, corsOrigin); return; }
         if (repoFiles.length === 0) { sendJson(res, 400, { error: 'Initial vault files (tree.manifest.json & tree.ged) are required.' }, corsOrigin); return; }
+        if (existingRepo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(existingRepo)) {
+          sendJson(res, 400, { error: 'existingRepo must be in owner/repo format.' }, corsOrigin);
+          return;
+        }
 
         const existingVault = await store.getVault(vaultId);
         if (existingVault) {
@@ -232,8 +251,27 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           return;
         }
 
-        // Use optional per-request token strictly in memory (never stored/logged) or fall back to server GitHub client
+        // CRITICAL SECURITY GUARD 1: Never allow binding an existingRepo already registered to another private vault!
+        if (existingRepo && typeof store.findVaultByRepo === 'function') {
+          const boundVault = await store.findVaultByRepo(existingRepo);
+          if (boundVault) {
+            sendJson(res, 409, { error: `GitHub repository "${existingRepo}" is already attached to an existing private family vault.` }, corsOrigin);
+            return;
+          }
+        }
+
+        // CRITICAL SECURITY GUARD 2: Server GITHUB_TOKEN may ONLY be used by an existing vault Admin.
+        // Non-admin users must supply their own per-request X-GitHub-Token (never stored/logged) or create locally.
         const userGhToken = String(req.headers['x-github-token'] || '').trim();
+        if (!userGhToken) {
+          const isAdmin = typeof store.isAnyVaultAdmin === 'function'
+            ? await store.isAnyVaultAdmin(user.email)
+            : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
+          if (!isAdmin) {
+            sendJson(res, 403, { error: 'Only an existing vault Admin may provision repositories with the server GitHub token. Supply your own GitHub token or create locally.' }, corsOrigin);
+            return;
+          }
+        }
         const gh = userGhToken ? createGitHubClient({ token: userGhToken }) : github;
         if (!gh || gh.hasToken === false) {
           sendJson(res, 503, { error: 'No GitHub token available to create a private repository. Connect a token or create locally.' }, corsOrigin);
@@ -262,6 +300,14 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
               error: `Could not create private GitHub repo "${repoName}": ${err.message}.${scopeHint}`,
               code: 'REPO_CREATE_FAILED',
             }, corsOrigin);
+            return;
+          }
+        }
+
+        if (typeof store.findVaultByRepo === 'function') {
+          const boundAfterCreate = await store.findVaultByRepo(targetRepo);
+          if (boundAfterCreate) {
+            sendJson(res, 409, { error: `GitHub repository "${targetRepo}" is already attached to an existing private family vault.` }, corsOrigin);
             return;
           }
         }

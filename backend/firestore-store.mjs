@@ -47,6 +47,22 @@ export function createMemoryStore(initialVaults = []) {
       return out;
     },
     async getVault(vaultId) { return vaults.get(vaultId) || null; },
+    async findVaultByRepo(repo) {
+      const target = String(repo || '').trim().toLowerCase();
+      if (!target) return null;
+      for (const v of vaults.values()) {
+        if (String(v.repo || '').trim().toLowerCase() === target) return v;
+      }
+      return null;
+    },
+    async isAnyVaultAdmin(email) {
+      const em = normalizeEmail(email);
+      if (!em) return false;
+      for (const v of vaults.values()) {
+        if (v.members.get(em)?.role === 'admin') return true;
+      }
+      return false;
+    },
     async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
       if (!vid) throw new Error('Valid vaultId required');
@@ -205,6 +221,24 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
     async getVault(vaultId) {
       const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}`);
       return doc ? { vaultId, ...decodeFields(doc.fields) } : null;
+    },
+    async findVaultByRepo(repo) {
+      const target = String(repo || '').trim().toLowerCase();
+      if (!target) return null;
+      const all = await fsReq('/vaults?pageSize=200');
+      for (const d of all?.documents || []) {
+        const v = decodeFields(d.fields);
+        if (String(v.repo || '').trim().toLowerCase() === target) {
+          return { vaultId: d.name.split('/').pop(), ...v };
+        }
+      }
+      return null;
+    },
+    async isAnyVaultAdmin(email) {
+      const em = normalizeEmail(email);
+      if (!em) return false;
+      const vaults = await this.listVaultsForEmail(em);
+      return vaults.some(v => v.role === 'admin');
     },
     async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
