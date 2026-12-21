@@ -37,7 +37,7 @@ import { ensureMapLibreLoaded, mountMigrationMapLibre } from '../renderers/live-
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
-import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks } from '../integrations/family-utilities.js';
+import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks, getWorkLinks, isMediaCreditKind } from '../integrations/family-utilities.js';
 import {
   loadUserPreferences,
   saveUserPreferences,
@@ -2017,17 +2017,21 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Works, Publications, Citations & Awards
+  // Works, Film/TV Media Credits, Publications, Citations & Awards
   if (!masked && person.works?.length > 0) {
+    const mediaCount = person.works.filter(w => isMediaCreditKind(w.kind)).length;
+    const worksHeading = mediaCount === person.works.length
+      ? 'Film, TV &amp; Media Credits'
+      : (mediaCount > 0 ? 'Works, Media Credits &amp; Awards' : 'Publications, Citations &amp; Awards');
     html += `<div class="insp-section">
       <div class="insp-section-head">
-        <h3>Publications, Citations &amp; Awards (${person.works.length})</h3>
+        <h3>${worksHeading} (${person.works.length})</h3>
         <button class="map-pin-link" type="button" data-add-work-for="${escHtml(person.id)}">+ Add</button>
       </div>
       <div class="rich-card-list">
         ${person.works.map((w, idx) => {
           const metaLine = [w.venue, w.year, w.role].filter(Boolean).join(' · ');
-          const hasExtUrl = Boolean(w.url && /^https?:\/\//i.test(w.url));
+          const linkBadges = getWorkLinks(w);
           const docSrc = w.documentUrl || w.documentDataUrl || '';
           return `<div class="rich-card">
             <div class="rich-card-head">
@@ -2036,8 +2040,8 @@ function openInspector(personId) {
             </div>
             ${metaLine ? `<div class="rich-card-sub">${escHtml(metaLine)}</div>` : ''}
             ${w.detail ? `<p class="rich-card-body">${escHtml(w.detail)}</p>` : ''}
-            ${(hasExtUrl || docSrc) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-              ${hasExtUrl ? `<a class="map-pin-link" href="${escHtml(w.url)}" target="_blank" rel="noopener noreferrer">🔗 Open Link ↗</a>` : ''}
+            ${(linkBadges.length > 0 || docSrc) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${linkBadges.map(b => `<a class="map-pin-link" href="${escHtml(b.href)}" target="_blank" rel="noopener noreferrer">${b.icon} ${escHtml(b.label)} ↗</a>`).join('')}
               ${docSrc ? `<button class="map-pin-link" type="button" data-open-work-doc="${idx}">📄 View Saved Copy ↗</button>` : ''}
             </div>` : ''}
           </div>`;

@@ -117,6 +117,13 @@ export function compileMergedGedcom(tree, draftOverlay = {}) {
       const lines = [`[${head}]`];
       if (w.detail) lines.push(w.detail);
       if (w.url) lines.push(`Link: ${w.url}`);
+      if (Array.isArray(w.links)) {
+        for (const extra of w.links) {
+          const href = typeof extra === 'string' ? extra : extra?.url;
+          const lbl = typeof extra === 'string' ? '' : (extra?.label || '');
+          if (href && href !== w.url) lines.push(lbl ? `${lbl}: ${href}` : `Link: ${href}`);
+        }
+      }
       if (w.documentPath) lines.push(`Archived Copy: ${w.documentPath}`);
       out.push(...emitNoteLines(lines.join('\n'), 1));
       if (w.documentPath) emitRelativeObje(w.documentPath, w.title || 'Archived Document');

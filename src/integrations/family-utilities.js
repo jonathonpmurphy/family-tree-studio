@@ -508,3 +508,55 @@ export function buildResearchLinks(person) {
   links.push({ label: 'Historic Newspapers', url: `https://chroniclingamerica.loc.gov/search/pages/results/?andtext=${qFull}` });
   return links;
 }
+
+export function isMediaCreditKind(kind = '') {
+  return /\b(film|tv|imdb|documentary|broadcast|stage|music|comedy|theatre|theater|media|press|podcast)\b/i.test(String(kind || ''));
+}
+
+export function buildImdbSearchUrl(name = '') {
+  const q = encodeURIComponent(String(name || '').trim());
+  return q ? `https://www.imdb.com/find/?q=${q}&s=nm` : 'https://www.imdb.com/';
+}
+
+export function formatWorkLinkBadge(url, customLabel = '') {
+  const href = String(url || '').trim();
+  if (!/^https?:\/\//i.test(href)) return null;
+  let host = '';
+  try { host = new URL(href).hostname.replace(/^www\./i, '').toLowerCase(); } catch { return null; }
+
+  const explicit = String(customLabel || '').trim();
+  if (host.includes('imdb.com')) return { icon: '🎬', label: explicit || 'IMDb', href };
+  if (host.includes('rottentomatoes.com')) return { icon: '🍅', label: explicit || 'Rotten Tomatoes', href };
+  if (host.includes('tv.apple.com')) return { icon: '📺', label: explicit || 'Apple TV', href };
+  if (host.includes('primevideo.com') || host.includes('amazon.com')) return { icon: '▶️', label: explicit || 'Prime Video', href };
+  if (host.includes('youtube.com') || host.includes('youtu.be')) return { icon: '▶️', label: explicit || 'Watch Video', href };
+  if (host.includes('wikipedia.org')) return { icon: '📖', label: explicit || 'Wikipedia', href };
+  if (host.includes('backstage.com')) return { icon: '🎭', label: explicit || 'Backstage Profile', href };
+  if (host.includes('tvguide.com') || host.includes('tvinsider.com')) return { icon: '📺', label: explicit || 'TV Credits', href };
+  if (host.includes('tdcommons.org') || host.includes('publications.aap.org') || host.includes('pubmed.ncbi') || host.includes('doi.org')) {
+    return { icon: '📄', label: explicit || 'Read Paper', href };
+  }
+  return { icon: '🔗', label: explicit || 'Open Link', href };
+}
+
+export function getWorkLinks(work) {
+  if (!work) return [];
+  const raw = [];
+  if (work.url) raw.push({ url: work.url, label: work.urlLabel || '' });
+  if (Array.isArray(work.links)) {
+    for (const item of work.links) {
+      if (typeof item === 'string') raw.push({ url: item, label: '' });
+      else if (item && item.url) raw.push({ url: item.url, label: item.label || '' });
+    }
+  }
+  const seen = new Set();
+  const badges = [];
+  for (const r of raw) {
+    const badge = formatWorkLinkBadge(r.url, r.label);
+    if (!badge || seen.has(badge.href)) continue;
+    seen.add(badge.href);
+    badges.push(badge);
+  }
+  return badges;
+}
+

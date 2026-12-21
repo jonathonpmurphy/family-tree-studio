@@ -443,3 +443,51 @@ test('Private media proxy returns real image/PDF MIME types despite GitHub vnd.g
   }
 });
 
+test('Film/TV/IMDb media credit helpers detect platform badges, deduplicate multi-links, and export cleanly to GEDCOM', async () => {
+  const { isMediaCreditKind, formatWorkLinkBadge, getWorkLinks, buildImdbSearchUrl } = await import('../src/integrations/family-utilities.js');
+  const { compileMergedGedcom } = await import('../src/core/gedcom-compiler.js');
+
+  assert.equal(isMediaCreditKind('Film / TV Credit'), true);
+  assert.equal(isMediaCreditKind('Documentary / Broadcast'), true);
+  assert.equal(isMediaCreditKind('Stage / Music / Comedy'), true);
+  assert.equal(isMediaCreditKind('Defensive Publication'), false);
+  assert.equal(isMediaCreditKind('Award'), false);
+
+  assert.equal(buildImdbSearchUrl('Bilbo Baggins'), 'https://www.imdb.com/find/?q=Bilbo%20Baggins&s=nm');
+  assert.equal(formatWorkLinkBadge('https://www.imdb.com/name/nm0000001/').icon, '🎬');
+  assert.equal(formatWorkLinkBadge('https://www.imdb.com/name/nm0000001/').label, 'IMDb');
+  assert.equal(formatWorkLinkBadge('https://www.rottentomatoes.com/m/hobbit_tale').icon, '🍅');
+  assert.equal(formatWorkLinkBadge('https://tv.apple.com/us/movie/shire/123').label, 'Apple TV');
+  assert.equal(formatWorkLinkBadge('https://www.primevideo.com/detail/ABC').label, 'Prime Video');
+  assert.equal(formatWorkLinkBadge('javascript:alert(1)'), null, 'Unsafe URL schemes must be rejected');
+
+  const sampleWork = {
+    id: 'w-film-1',
+    kind: 'Film / TV Credit',
+    title: 'There and Back Again (Documentary)',
+    venue: 'Shire Pictures',
+    year: '2014',
+    role: 'Director & Producer',
+    url: 'https://www.imdb.com/title/tt0000001/',
+    links: [
+      { label: 'IMDb', url: 'https://www.imdb.com/title/tt0000001/' },
+      { label: 'Rotten Tomatoes', url: 'https://www.rottentomatoes.com/m/there_and_back' },
+      { label: 'Watch Trailer', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
+    ],
+    detail: 'Documentary following a Baggins expedition across Middle-earth.',
+  };
+
+  const badges = getWorkLinks(sampleWork);
+  assert.equal(badges.length, 3, 'Duplicate primary IMDb URL should be deduplicated');
+  assert.deepEqual(badges.map(b => b.label), ['IMDb', 'Rotten Tomatoes', 'Watch Trailer']);
+
+  const tree = parseGedcom(TWO_SIDES_GED, 'media-test.ged');
+  const person = tree.individuals.get('@I1@');
+  person.works = [sampleWork];
+  const gedOut = compileMergedGedcom(tree);
+  assert.ok(gedOut.includes('Film / TV Credit'), 'Compiled GEDCOM includes Film / TV Credit heading');
+  assert.ok(gedOut.includes('https://www.imdb.com/title/tt0000001/'), 'Compiled GEDCOM includes primary IMDb URL');
+  assert.ok(gedOut.includes('Rotten Tomatoes: https://www.rottentomatoes.com/m/there_and_back'), 'Compiled GEDCOM exports secondary links');
+});
+
+

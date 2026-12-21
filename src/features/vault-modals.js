@@ -15,6 +15,7 @@ import {
 import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canAdministerVault } from './settings-modal.js';
 import { resolvePortraitPermission } from '../core/portrait-policy.js';
+import { buildImdbSearchUrl } from '../integrations/family-utilities.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1367,29 +1368,38 @@ export function renderAddContributionModal({
       };
       drawFactForm();
     } else if (tab === 'work') {
+      const imdbLookup = buildImdbSearchUrl(person.name || '');
       pane.innerHTML = `
         <div class="panel-section">
           <div class="kinship-grid">
             <select id="cf-work-kind" class="studio-input">
+              <option value="Film / TV Credit">🎬 Film / TV Credit (IMDb)</option>
+              <option value="Documentary / Broadcast">🎥 Documentary / Broadcast</option>
+              <option value="Stage / Music / Comedy">🎭 Stage / Music / Comedy</option>
+              <option value="Media / Press">📰 Media / Press Feature</option>
               <option value="Defensive Publication">📄 Defensive Publication</option>
               <option value="Journal Citation">🩺 Medical / Academic Citation</option>
               <option value="Award">🏆 Award / Honor</option>
               <option value="Patent">📜 Patent</option>
               <option value="Publication">📖 Book / Article</option>
             </select>
-            <input id="cf-work-year" class="studio-input" type="text" placeholder="Date / Year (e.g. Oct 2026)" />
+            <input id="cf-work-year" class="studio-input" type="text" placeholder="Date / Year (e.g. 2013 or Oct 2026)" />
           </div>
-          <input id="cf-work-title" class="studio-input" type="text" placeholder="Title of publication, journal paper, patent, or award" />
+          <input id="cf-work-title" class="studio-input" type="text" placeholder="Title of film, show, publication, citation, or award" />
           <div class="kinship-grid">
-            <input id="cf-work-venue" class="studio-input" type="text" placeholder="Journal / Publisher / Issuer (optional)" />
-            <input id="cf-work-role" class="studio-input" type="text" placeholder="Role (e.g. Author, Cited, Recipient)" />
+            <input id="cf-work-venue" class="studio-input" type="text" placeholder="Network / Studio / Journal / Publisher" />
+            <input id="cf-work-role" class="studio-input" type="text" placeholder="Role (e.g. Producer, Director, Writer, Author)" />
           </div>
-          <input id="cf-work-url" class="studio-input" type="url" placeholder="Clickable link URL (https://… optional)" />
-          <textarea id="cf-work-detail" class="studio-input" rows="3" placeholder="Short summary, abstract, or significance (optional)…"></textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label for="cf-work-url" style="font-size:11.5px;font-weight:600;color:var(--ink-secondary)">IMDb, Streaming, Trailer, or Paper Link</label>
+            <a class="map-pin-link" href="${esc(imdbLookup)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px">🎬 Look up ${esc(person.given || person.name || 'person')} on IMDb ↗</a>
+          </div>
+          <input id="cf-work-url" class="studio-input" type="url" placeholder="https://www.imdb.com/name/… or Rotten Tomatoes / YouTube / DOI link" />
+          <textarea id="cf-work-detail" class="studio-input" rows="3" placeholder="Credits, co-stars/collaborators, awards, or short summary (optional)…"></textarea>
           <div class="util-card" style="padding:10px 12px">
             <input id="cf-work-file" type="file" accept=".pdf,image/*" class="sr-only" />
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span style="font-size:12px;font-weight:600">📎 ${pickedDocName ? `Attached copy: ${esc(pickedDocName)}` : 'Optional PDF / Image Copy (stored in private archive)'}</span>
+              <span style="font-size:12px;font-weight:600">📎 ${pickedDocName ? `Attached copy: ${esc(pickedDocName)}` : 'Optional PDF / Playbill / Poster Scan (stored in private archive)'}</span>
               <button id="cf-work-pick-doc" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">${pickedDocName ? 'Change File' : 'Attach PDF / Scan'}</button>
             </div>
             <div style="font-size:11px;color:var(--ink-muted);margin-top:3px">Stored directly inside the family archive (up to 3.5 MB) so every allowlisted family member can view it live in the browser — no local files or Google Drive access needed!</div>
