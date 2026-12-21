@@ -130,6 +130,7 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     dna: {},
     relations: [],
     trips: [],
+    eventsCatalog: [],
     portraits: {},
   };
 
@@ -161,6 +162,10 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     loadList(files.trips, d => {
       if (Array.isArray(d)) sidecars.trips.push(...d);
       else sidecars.trips.push(d);
+    }),
+    loadList(files.events, d => {
+      if (Array.isArray(d)) sidecars.eventsCatalog.push(...d);
+      else sidecars.eventsCatalog.push(d);
     }),
     (async () => {
       const portraitEntries = Object.entries(files.portraits || {});

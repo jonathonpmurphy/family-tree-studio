@@ -29,10 +29,20 @@ import { renderInlineFlagHtml } from '../core/places.js';
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme } from '../renderers/chart-renderer.js';
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
+import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
 import { isFictionalPlace, buildPlaceMapLinks, buildResearchLinks } from '../integrations/family-utilities.js';
+import {
+  loadUserPreferences,
+  saveUserPreferences,
+  parseStudioShareUrl,
+  resolveEffectivePreferences,
+} from '../core/share-link.js';
 import { renderTripReplayModal } from './trip-replay.js';
 import { renderGroupTimelineModal } from './group-timeline.js';
 import { renderUtilitiesModal } from './utilities-modal.js';
+import { renderEventsModal } from './events-modal.js';
+import { renderQuestsAndOnThisDayModal, launchHeirloomTheater } from './magic-modes.js';
+import { renderQrShareModal, renderMultiTreePromptModal } from './qr-share-modal.js';
 import {
   renderTreeSwitcherModal,
   renderDraftBasketModal,
@@ -57,6 +67,7 @@ const VIEW_BOUNDS = {
 };
 
 const registry = new VaultRegistry();
+const bridgeClient = new CloudBridgeClient();
 
 const state = {
   tree: null,
@@ -122,10 +133,14 @@ const els = {
   openTripsBtn: document.getElementById('open-trips-btn'),
   openGroupTimelineBtn: document.getElementById('open-group-timeline-btn'),
   toggleTimeMachineBtn: document.getElementById('toggle-time-machine-btn'),
+  openTheaterBtn: document.getElementById('open-theater-btn'),
   openHealthBtn: document.getElementById('open-health-btn'),
   openKinshipBtn: document.getElementById('open-kinship-btn'),
   openOriginsBtn: document.getElementById('open-origins-btn'),
   openVeteransBtn: document.getElementById('open-veterans-btn'),
+  openQuestsBtn: document.getElementById('open-quests-btn'),
+  openQrShareBtn: document.getElementById('open-qr-share-btn'),
+  openEventsBtn: document.getElementById('open-events-btn'),
   openUtilitiesBtn: document.getElementById('open-utilities-btn'),
   openDraftsBtn: document.getElementById('open-drafts-btn'),
   openVaultsBtn: document.getElementById('open-vaults-btn'),
@@ -881,6 +896,7 @@ function openInspector(personId) {
       ${allStories.map(st => `<div class="note-box">
         <div class="story-meta"><strong>${escHtml(st.title)}</strong><span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span></div>
         <div>${escHtml(st.body)}</div>
+        ${st.audioDataUrl ? `<audio controls src="${st.audioDataUrl}" style="width:100%;height:32px;margin-top:6px"></audio>` : ''}
       </div>`).join('')}
       ${story.notes.map(n => `<div class="note-box">${escHtml(n)}</div>`).join('')}
     </div>`;
@@ -1057,9 +1073,37 @@ function openTripReplay(forPersonId = null) {
   });
 }
 
+function persistCurrentPrefs() {
+  saveUserPreferences({
+    theme: state.theme,
+    crestPack: state.crestPack,
+    lineStyle: state.lineStyle,
+    showFlags: state.showFlags,
+    showDates: state.showDates,
+    showPlaces: state.showPlaces,
+    showHeaders: state.showHeaders,
+    showPets: state.showPets,
+    showSources: state.showSources,
+    maskLiving: state.maskLiving,
+    hiddenVaultIds: state.hiddenVaultIds || [],
+  });
+}
+
+function activateFederatedTree(joinedTree) {
+  if (!joinedTree) return;
+  activateVaultEntry({
+    id: 'federated',
+    label: joinedTree.meta.treeName,
+    kind: 'federated',
+    manifest: { crestPack: state.crestPack },
+    tree: joinedTree,
+  }, true);
+}
+
 function openTreeSwitcher() {
   renderTreeSwitcherModal({
     registry,
+    bridgeClient,
     openModal,
     closeModal,
     showToast,
@@ -1068,6 +1112,7 @@ function openTreeSwitcher() {
       const entry = registry.setActive(vid);
       if (entry) activateVaultEntry(entry, false);
     },
+    onActivateFederatedTree: activateFederatedTree,
     onLoadedRemoteVault: (entry) => {
       activateVaultEntry(entry, false);
     },
@@ -1302,6 +1347,7 @@ function bindEvents() {
       state.customTheme = null;
       applyBodyTheme();
       syncThemeSelectionUI();
+      persistCurrentPrefs();
       renderDiagram(true);
     }
   };
@@ -1360,6 +1406,7 @@ function bindEvents() {
     if (!el) return;
     el.addEventListener('change', () => {
       state[key] = el.checked;
+      persistCurrentPrefs();
       renderDiagram(!refit, refit);
       if (state.selectedId && !els.inspector.classList.contains('hidden')) {
         openInspector(state.selectedId);
@@ -1459,6 +1506,10 @@ function bindEvents() {
     closeDropdowns();
     setTimeMachineActive(!state.timeMachineActive);
   });
+  els.openTheaterBtn?.addEventListener('click', () => {
+    closeDropdowns();
+    launchHeirloomTheater({ tree: state.tree, maskLiving: state.maskLiving });
+  });
   els.openHealthBtn.addEventListener('click', () => {
     showTreeHealthModal({
       tree: state.tree,
@@ -1496,6 +1547,32 @@ function bindEvents() {
       openModal,
     });
   });
+  els.openQuestsBtn?.addEventListener('click', () => {
+    renderQuestsAndOnThisDayModal({
+      tree: state.tree,
+      maskLiving: state.maskLiving,
+      openModal,
+      closeModal,
+      onJumpPerson: (pid) => jumpToPerson(pid, true),
+    });
+  });
+  els.openQrShareBtn?.addEventListener('click', () => {
+    renderQrShareModal({
+      registry,
+      bridgeClient,
+      state,
+      openModal,
+      showToast,
+    });
+  });
+  els.openEventsBtn?.addEventListener('click', () => {
+    renderEventsModal({
+      tree: state.tree,
+      openModal,
+      showToast,
+      onOpenTrip: () => openTripReplay(),
+    });
+  });
   els.openUtilitiesBtn?.addEventListener('click', () => {
     renderUtilitiesModal({
       tree: state.tree,
@@ -1521,7 +1598,7 @@ function bindEvents() {
     });
   });
   els.openDraftsBtn?.addEventListener('click', () => {
-    renderDraftBasketModal({ registry, openModal, showToast });
+    renderDraftBasketModal({ registry, bridgeClient, openModal, showToast });
   });
   els.openVaultsBtn?.addEventListener('click', openTreeSwitcher);
   els.privacyBadgeBtn.addEventListener('click', () => showPrivacyModal({ openModal }));
@@ -1762,14 +1839,142 @@ function bindEvents() {
   window.addEventListener('resize', () => syncBackdrop());
 }
 
-/* ---------- Async Boot (loads real file-backed ./vaults/shire-demo/ via vault-loader.js) ---------- */
+/* ---------- Async Boot (Saved Preferences + Extensible QR Deep-Links + File-Backed Vault) ---------- */
+function applyResolvedPrefsToState(prefs) {
+  state.theme = THEMES[prefs.theme] ? prefs.theme : 'parchment';
+  state.crestPack = CREST_PACKS[prefs.crestPack] ? prefs.crestPack : 'shire';
+  state.lineStyle = prefs.lineStyle === 'classic' ? 'classic' : 'curved';
+  state.showFlags = prefs.showFlags !== false;
+  state.showDates = prefs.showDates !== false;
+  state.showPlaces = prefs.showPlaces !== false;
+  state.showHeaders = prefs.showHeaders !== false;
+  state.showPets = prefs.showPets !== false;
+  state.showSources = Boolean(prefs.showSources);
+  state.maskLiving = Boolean(prefs.maskLiving);
+  state.hiddenVaultIds = Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [];
+
+  if (els.optFlags) els.optFlags.checked = state.showFlags;
+  if (els.optDates) els.optDates.checked = state.showDates;
+  if (els.optPlaces) els.optPlaces.checked = state.showPlaces;
+  if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
+  if (els.optPets) els.optPets.checked = state.showPets;
+  if (els.optSources) els.optSources.checked = state.showSources;
+  if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;
+}
+
+async function resolveIncomingLinkSpec() {
+  const raw = parseStudioShareUrl(typeof window !== 'undefined' ? window.location.search : '');
+  if (!raw.shortCode) return raw;
+  const apiBase = bridgeClient.getBridgeUrl() || (window.location.origin && window.location.protocol.startsWith('http') ? window.location.origin : '');
+  if (!apiBase) return raw;
+  try {
+    const res = await fetch(`${apiBase}/api/shares/${encodeURIComponent(raw.shortCode)}`);
+    if (!res.ok) return raw;
+    const data = await res.json();
+    const s = data.share || {};
+    return {
+      ...raw,
+      hasParams: true,
+      vaults: Array.isArray(s.vaults) ? s.vaults : raw.vaults,
+      rootId: s.rootId || raw.rootId,
+      view: s.view || raw.view,
+      generations: s.generations ?? raw.generations,
+      theme: s.theme || raw.theme,
+      crestPack: s.crestPack || raw.crestPack,
+      timeMachineYear: s.timeMachineYear ?? raw.timeMachineYear,
+      tripId: s.tripId || raw.tripId,
+      theater: Boolean(s.theater || raw.theater),
+      maskLiving: s.maskLiving ?? raw.maskLiving,
+      prefMode: s.prefMode === 'apply' ? 'apply' : 'suggest',
+      promptVisibility: (Array.isArray(s.vaults) && s.vaults.length > 1) || raw.promptVisibility,
+    };
+  } catch {
+    return raw;
+  }
+}
+
 async function boot() {
   loadSavedThemes();
+  const savedPrefs = loadUserPreferences();
+  const linkSpec = await resolveIncomingLinkSpec();
+  const effPrefs = resolveEffectivePreferences(savedPrefs, linkSpec);
+  applyResolvedPrefsToState(effPrefs);
   applyBodyTheme();
+  syncThemeSelectionUI();
   bindEvents();
+
+  if (linkSpec.view) {
+    state.view = linkSpec.view;
+    els.viewTabs.forEach(t => {
+      const active = t.dataset.view === state.view;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
+  }
+  if (linkSpec.generations != null) {
+    setCurrentGen(linkSpec.generations);
+  }
+
   try {
     const demo = await registry.loadDemoVault(DEFAULT_DEMO_VAULT_URL);
-    activateVaultEntry(demo, true);
+    const unavailableVaultIds = [];
+
+    // Load optional external public vault URL (?vurl=...)
+    if (linkSpec.remoteUrl) {
+      try {
+        const remote = await registry.loadRemoteVault(linkSpec.remoteUrl);
+        activateVaultEntry(remote, true);
+      } catch {
+        activateVaultEntry(demo, true);
+      }
+    } else {
+      activateVaultEntry(demo, true);
+    }
+
+    // Track any private vault IDs requested by a multi-tree QR code that aren't locally loaded yet
+    if (linkSpec.vaults.length > 0) {
+      for (const vid of linkSpec.vaults) {
+        if (!registry.vaults.has(vid)) unavailableVaultIds.push(vid);
+      }
+    }
+
+    // Apply requested focus person, Time Machine year, Trip Replay, or Heirloom Theater
+    if (linkSpec.rootId && state.tree?.individuals.has(linkSpec.rootId)) {
+      centerTreeOn(linkSpec.rootId, false);
+    }
+    if (linkSpec.timeMachineYear != null) {
+      state.timeMachineActive = true;
+      document.body.classList.add('tm-open');
+      const r = computeTreeYearRange(state.tree);
+      state.timeMachineMin = r.min;
+      state.timeMachineMax = r.max;
+      state.timeMachineYear = Math.max(r.min, Math.min(r.max, linkSpec.timeMachineYear));
+      updateTimeMachineUi();
+      renderDiagram(true);
+    }
+    if (linkSpec.tripId) {
+      openTripReplay();
+    } else if (linkSpec.theater) {
+      launchHeirloomTheater({ tree: state.tree, maskLiving: state.maskLiving });
+    } else if (linkSpec.promptVisibility && (registry.listVaults().length > 1 || unavailableVaultIds.length > 0)) {
+      renderMultiTreePromptModal({
+        loadedVaults: registry.listVaults(),
+        unavailableVaultIds,
+        hiddenVaultIds: state.hiddenVaultIds,
+        openModal,
+        closeModal,
+        onApplyVisibility: (visibleIds, hiddenIds) => {
+          state.hiddenVaultIds = hiddenIds;
+          persistCurrentPrefs();
+          if (visibleIds.length > 1) {
+            activateFederatedTree(registry.getFederatedView(visibleIds));
+          } else if (visibleIds.length === 1) {
+            const entry = registry.setActive(visibleIds[0]);
+            if (entry) activateVaultEntry(entry, true);
+          }
+        },
+      });
+    }
   } catch (err) {
     console.error('Failed to load initial Shire demo vault:', err);
     showToast('Drop a .ged file to open your family tree.');

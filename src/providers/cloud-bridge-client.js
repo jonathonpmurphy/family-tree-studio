@@ -1,0 +1,121 @@
+/**
+ * cloud-bridge-client.js — Browser Client for the Hermetic Auth & Auto-PR Cloud Run Bridge.
+ * Connects Family Tree Studio to private GitHub family vaults without requiring relatives to
+ * have GitHub accounts:
+ * - Stores user-configured Bridge URL & session token cleanly
+ * - Creates an authenticated fetcher compatible with loadVaultFromBaseUrl()!
+ * - Submits Draft Baskets as incremental GitHub PRs
+ * - Powers the in-app Admin PR Review Queue & Family Group / Invite Manager
+ */
+
+const BRIDGE_CFG_KEY = 'fts_cloud_bridge_cfg_v1';
+
+export class CloudBridgeClient {
+  constructor() {
+    this.config = this._loadConfig();
+    this.idToken = null;
+    this.profile = null;
+  }
+
+  _loadConfig() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(BRIDGE_CFG_KEY) : null;
+      return raw ? JSON.parse(raw) : { bridgeUrl: '' };
+    } catch {
+      return { bridgeUrl: '' };
+    }
+  }
+
+  setBridgeUrl(url) {
+    this.config.bridgeUrl = String(url || '').trim().replace(/\/+$/, '');
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(BRIDGE_CFG_KEY, JSON.stringify(this.config));
+    } catch {}
+  }
+
+  getBridgeUrl() {
+    return this.config.bridgeUrl || '';
+  }
+
+  isConfigured() {
+    return Boolean(this.config.bridgeUrl);
+  }
+
+  setSession(idToken, profile = null) {
+    this.idToken = idToken || null;
+    this.profile = profile;
+  }
+
+  getAuthFetcher() {
+    return (url, opts = {}) => fetch(url, {
+      ...opts,
+      headers: {
+        ...(opts.headers || {}),
+        ...(this.idToken ? { Authorization: `Bearer ${this.idToken}` } : {}),
+      },
+    });
+  }
+
+  async _apiJson(path, opts = {}) {
+    if (!this.config.bridgeUrl) throw new Error('Cloud Bridge URL not configured');
+    const res = await this.getAuthFetcher()(`${this.config.bridgeUrl}${path}`, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  }
+
+  async getMe() {
+    const me = await this._apiJson('/api/me');
+    this.profile = me;
+    return me;
+  }
+
+  vaultFileBaseUrl(vaultId) {
+    return `${this.config.bridgeUrl}/api/vaults/${encodeURIComponent(vaultId)}/file`;
+  }
+
+  async submitDraftPr(vaultId, draft) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/submit-pr`, {
+      method: 'POST',
+      body: JSON.stringify({ draft }),
+    });
+  }
+
+  async listOpenPrs(vaultId) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/prs`);
+  }
+
+  async reviewPr(vaultId, prNumber, action, comment = '') {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/prs/${prNumber}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, comment }),
+    });
+  }
+
+  async listMembers(vaultId) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/members`);
+  }
+
+  async inviteMembers(vaultId, invites) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/invites`, {
+      method: 'POST',
+      body: JSON.stringify({ invites }),
+    });
+  }
+
+  async updateMember(vaultId, email, patch) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(email)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async revokeMember(vaultId, email) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(email)}`, {
+      method: 'DELETE',
+    });
+  }
+}

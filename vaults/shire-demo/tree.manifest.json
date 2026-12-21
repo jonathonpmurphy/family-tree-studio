@@ -1,7 +1,7 @@
 {
   "schema": "family-tree-studio.vault.v1",
   "vaultId": "shire-demo",
-  "title": "The Shire — Baggins, Took & Brandybuck Archive",
+  "title": "The Shire \u2014 Baggins, Took & Brandybuck Archive",
   "isDemo": true,
   "defaultRootId": "@I1@",
   "defaultTheme": "parchment",
@@ -24,7 +24,8 @@
     "trips": true,
     "works": true,
     "heirlooms": true,
-    "dnaSummary": true
+    "dnaSummary": true,
+    "events": true
   },
   "files": {
     "gedcom": "tree.ged",
@@ -58,8 +59,20 @@
       "@I2@": "media/portraits/I2.jpg",
       "@I3@": "media/portraits/I3.jpg",
       "@I37@": "media/portraits/I37.jpg",
-      "@I12@": "media/portraits/I12.jpg"
-    }
+      "@I12@": "media/portraits/I12.jpg",
+      "@I4@": "media/portraits/I4.jpg",
+      "@I5@": "media/portraits/I5.jpg",
+      "@I6@": "media/portraits/I6.jpg",
+      "@I7@": "media/portraits/I7.jpg",
+      "@I19@": "media/portraits/I19.jpg",
+      "@I20@": "media/portraits/I20.jpg",
+      "@I26@": "media/portraits/I26.jpg",
+      "@I32@": "media/portraits/I32.jpg",
+      "@I38@": "media/portraits/I38.jpg"
+    },
+    "events": [
+      "events/eleventy-first-party.json"
+    ]
   },
   "baselineStats": {
     "people": 38,

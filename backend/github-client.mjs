@@ -1,0 +1,228 @@
+/**
+ * github-client.mjs — Pure-Node GitHub REST API client & deterministic PR commit builder
+ * for hermetic Family Tree Studio private vaults.
+ * Zero external npm dependencies (uses Node 22 native fetch).
+ */
+
+function slugify(s, fallback = 'item') {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 36) || fallback;
+}
+
+function cleanId(pid) {
+  return String(pid || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+/**
+ * Pure deterministic converter: turns a user's Draft Basket into individual merge-safe
+ * sidecar file commits + a clean human-readable Pull Request summary!
+ */
+export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family Member', email: 'member@example.com' }) {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const userSlug = slugify(contributor.name || contributor.email.split('@')[0], 'member');
+  const branchName = `contrib/${userSlug}-${ts}`;
+  const commits = [];
+  const summaryRows = [];
+
+  // 1. Individual story sidecars
+  for (const [pid, list] of Object.entries(draft.stories || {})) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const cid = cleanId(pid);
+    const path = `stories/${cid}-${ts}.json`;
+    const payload = { [pid]: list.map(({ _draft, ...rest }) => rest) };
+    commits.push({
+      path,
+      kind: 'stories',
+      contentUtf8: JSON.stringify(payload, null, 2) + '\n',
+      message: `story(${pid}): add ${list.length} memory/memories by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    for (const s of list) {
+      summaryRows.push(`| Story | \`${pid}\` | **${s.title || 'Memory'}** (${s.date || 'undated'}) |`);
+    }
+  }
+
+  // 2. Individual fact/event patches
+  for (const [pid, patch] of Object.entries(draft.patches || {})) {
+    const events = patch?.events || [];
+    if (events.length === 0) continue;
+    const cid = cleanId(pid);
+    const path = `patches/${cid}-${ts}.json`;
+    const payload = { [pid]: { events } };
+    commits.push({
+      path,
+      kind: 'patches',
+      contentUtf8: JSON.stringify(payload, null, 2) + '\n',
+      message: `patch(${pid}): add ${events.length} life event(s) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    for (const ev of events) {
+      summaryRows.push(`| Fact / Event | \`${pid}\` | ${ev.label || ev.tag}: ${ev.value || ''} ${ev.date || ''} ${ev.place || ''} |`);
+    }
+  }
+
+  // 3. Family pets
+  const pets = Array.isArray(draft.pets) ? draft.pets : [];
+  if (pets.length > 0) {
+    const path = `pets/pets-${ts}.json`;
+    const cleaned = pets.map(({ _draft, ...rest }) => rest);
+    commits.push({
+      path,
+      kind: 'pets',
+      contentUtf8: JSON.stringify(cleaned, null, 2) + '\n',
+      message: `pets: add ${pets.length} family pet(s) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    for (const pt of pets) {
+      summaryRows.push(`| Family Pet 🐾 | \`${(pt.owners || []).join(', ')}\` | **${pt.name}** (${pt.species || 'Pet'}) |`);
+    }
+  }
+
+  // 4. Portraits (base64 JPEG/PNG data-URLs stored cleanly in media/portraits/)
+  const portraitPaths = {};
+  for (const [pid, dataUrl] of Object.entries(draft.portraits || {})) {
+    const m = String(dataUrl || '').match(/^data:image\/(\w+);base64,(.+)$/);
+    if (!m) continue;
+    const ext = m[1] === 'png' ? 'png' : 'jpg';
+    const path = `media/portraits/${cleanId(pid)}.${ext}`;
+    portraitPaths[pid] = path;
+    commits.push({
+      path,
+      kind: 'portraits',
+      contentBase64: m[2],
+      message: `media(${pid}): update portrait photo by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+    });
+    summaryRows.push(`| Portrait | \`${pid}\` | Updated portrait (\`${path}\`) |`);
+  }
+
+  const prTitle = `Family contribution from ${contributor.name} (${commits.length} update${commits.length === 1 ? '' : 's'})`;
+  const prBody = [
+    `Submitted from **Family Tree Studio** by **${contributor.name}** (\`${contributor.email}\`).`,
+    '',
+    '| Type | Person | Summary |',
+    '| :--- | :--- | :--- |',
+    ...summaryRows,
+    '',
+    '_Every incremental change was committed separately for transparent review. Merge to publish to the family archive._',
+  ].join('\n');
+
+  return { branchName, commits, portraitPaths, prTitle, prBody };
+}
+
+export function createGitHubClient({ token, apiBase = 'https://api.github.com', fetcher = fetch } = {}) {
+  const headers = (extra = {}) => ({
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'family-tree-studio-bridge/3.0',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  });
+
+  async function ghJson(path, opts = {}) {
+    const res = await fetcher(`${apiBase}${path}`, {
+      ...opts,
+      headers: headers(opts.headers),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const err = new Error(`GitHub API ${res.status}: ${text.slice(0, 240)}`);
+      err.status = res.status;
+      throw err;
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  return {
+    async getRawFile(repo, filePath, ref = 'main') {
+      const encoded = filePath.split('/').map(encodeURIComponent).join('/');
+      const res = await fetcher(`${apiBase}/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, {
+        headers: headers({ Accept: 'application/vnd.github.raw+json' }),
+      });
+      if (!res.ok) {
+        const err = new Error(`File not found: ${filePath}`);
+        err.status = res.status;
+        throw err;
+      }
+      return {
+        buffer: Buffer.from(await res.arrayBuffer()),
+        contentType: res.headers.get('content-type') || 'application/octet-stream',
+      };
+    },
+
+    async getFileSha(repo, filePath, ref = 'main') {
+      const encoded = filePath.split('/').map(encodeURIComponent).join('/');
+      try {
+        const data = await ghJson(`/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`);
+        return data?.sha || null;
+      } catch (e) {
+        if (e.status === 404) return null;
+        throw e;
+      }
+    },
+
+    async getBranchSha(repo, branch = 'main') {
+      const data = await ghJson(`/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
+      return data.object.sha;
+    },
+
+    async createBranch(repo, branchName, fromSha) {
+      return ghJson(`/repos/${repo}/git/refs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: `refs/heads/${branchName}`, sha: fromSha }),
+      });
+    },
+
+    async putFile(repo, branchName, filePath, { contentUtf8, contentBase64, message }) {
+      const encoded = filePath.split('/').map(encodeURIComponent).join('/');
+      const sha = await this.getFileSha(repo, filePath, branchName);
+      const b64 = contentBase64 || Buffer.from(contentUtf8 || '', 'utf8').toString('base64');
+      return ghJson(`/repos/${repo}/contents/${encoded}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          content: b64,
+          branch: branchName,
+          ...(sha ? { sha } : {}),
+        }),
+      });
+    },
+
+    async openPullRequest(repo, { title, body, head, base = 'main' }) {
+      return ghJson(`/repos/${repo}/pulls`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body, head, base }),
+      });
+    },
+
+    async listPullRequests(repo, state = 'open') {
+      const prs = await ghJson(`/repos/${repo}/pulls?state=${encodeURIComponent(state)}&per_page=30`);
+      return prs.map(pr => ({
+        number: pr.number,
+        title: pr.title,
+        body: pr.body || '',
+        state: pr.state,
+        url: pr.html_url,
+        branch: pr.head?.ref || '',
+        createdAt: pr.created_at,
+      }));
+    },
+
+    async mergePullRequest(repo, prNumber, commitTitle = '') {
+      return ghJson(`/repos/${repo}/pulls/${prNumber}/merge`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ merge_method: 'squash', ...(commitTitle ? { commit_title: commitTitle } : {}) }),
+      });
+    },
+
+    async closePullRequest(repo, prNumber) {
+      return ghJson(`/repos/${repo}/pulls/${prNumber}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'closed' }),
+      });
+    },
+  };
+}

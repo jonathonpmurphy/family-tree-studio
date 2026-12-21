@@ -19,14 +19,20 @@ MODULES = [
     "src/core/gedcom-compiler.js",
     "src/core/vault-merger.js",
     "src/core/analytics.js",
+    "src/core/qr-encoder.js",
+    "src/core/share-link.js",
     "src/integrations/family-utilities.js",
     "src/renderers/chart-renderer.js",
     "src/renderers/exporter.js",
     "src/providers/vault-loader.js",
     "src/providers/vault-registry.js",
+    "src/providers/cloud-bridge-client.js",
     "src/features/trip-replay.js",
     "src/features/group-timeline.js",
     "src/features/utilities-modal.js",
+    "src/features/events-modal.js",
+    "src/features/magic-modes.js",
+    "src/features/qr-share-modal.js",
     "src/features/vault-modals.js",
     "src/features/insights-modals.js",
     "src/features/studio-app.js",
@@ -83,6 +89,7 @@ def serialize_vault_dir(vault_dir: str) -> dict:
         "dna": {},
         "relations": [],
         "trips": [],
+        "eventsCatalog": [],
         "portraits": {},
     }
 
@@ -110,6 +117,12 @@ def serialize_vault_dir(vault_dir: str) -> dict:
                 sidecars[key].extend(d)
             elif d is not None:
                 sidecars[key].append(d)
+    for rel in files.get("events", []):
+        d = read_json(rel)
+        if isinstance(d, list):
+            sidecars["eventsCatalog"].extend(d)
+        elif d is not None:
+            sidecars["eventsCatalog"].append(d)
 
     for pid, rel in files.get("portraits", {}).items():
         p = os.path.join(vault_dir, rel)

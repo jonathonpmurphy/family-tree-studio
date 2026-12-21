@@ -1,0 +1,7 @@
+dist/
+node_modules/
+firebase-applet-config.json
+.firebaserc
+.env*
+__pycache__/
+*.pyc

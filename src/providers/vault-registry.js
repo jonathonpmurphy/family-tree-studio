@@ -122,6 +122,7 @@ export class VaultRegistry {
       date: story.date?.trim() || new Date().toISOString().slice(0, 10),
       place: story.place?.trim() || '',
       body: story.body?.trim() || '',
+      audioDataUrl: story.audioDataUrl || null,
       _draft: true,
     };
     if (!cur.draft.stories[personId]) cur.draft.stories[personId] = [];
