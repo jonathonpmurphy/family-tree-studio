@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.3" />
+  <link rel="stylesheet" href="./styles.css?v=3.4" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -187,6 +187,13 @@
               <span class="popover-copy">
                 <strong>Trees, Federation &amp; Invites</strong>
                 <span>Switch/join trees, Family Group &amp; private vaults</span>
+              </span>
+            </button>
+            <button id="open-tour-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">✨</span>
+              <span class="popover-copy">
+                <strong>Guided Walkthrough</strong>
+                <span>Animated cursor tour of all studio controls (?)</span>
               </span>
             </button>
           </div>
@@ -561,9 +568,39 @@
     </div>
   </div>
 
+  <!-- Guided Walkthrough Overlay (Spotlight + Animated Gliding Cursor + Coach Card) -->
+  <div id="tour-layer" class="tour-layer hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+    <div id="tour-backdrop" class="tour-backdrop"></div>
+    <div id="tour-spotlight" class="tour-spotlight" aria-hidden="true"></div>
+    <div id="tour-ripple" class="tour-ripple" aria-hidden="true"></div>
+    <div id="tour-cursor" class="tour-cursor" aria-hidden="true">
+      <svg class="tour-cursor-svg" width="28" height="28" viewBox="0 0 28 28" fill="none">
+        <path d="M4.5 3.5L22.5 13.8L14.2 15.8L11.4 23.8L4.5 3.5Z" fill="#1E4237" stroke="#FAF6EE" stroke-width="2" stroke-linejoin="round"/>
+      </svg>
+      <span class="tour-touch-dot"></span>
+    </div>
+    <div id="tour-card" class="tour-card">
+      <div class="tour-card-top">
+        <span id="tour-step-badge" class="tour-badge">Guided Tour</span>
+        <span id="tour-step-counter" class="tour-counter">1 / 7</span>
+      </div>
+      <h3 id="tour-title" class="tour-title">Welcome to Family Tree Studio</h3>
+      <p id="tour-body" class="tour-body"></p>
+      <div class="tour-footer">
+        <div id="tour-dots" class="tour-dots" aria-label="Walkthrough progress"></div>
+        <div class="tour-actions">
+          <button id="tour-try-btn" class="btn-pill btn-pill-secondary hidden" type="button" style="height:30px;font-size:12px">Try It</button>
+          <button id="tour-skip-btn" class="tour-skip-link" type="button">Skip</button>
+          <button id="tour-back-btn" class="btn-pill btn-pill-secondary hidden" type="button" style="height:30px;font-size:12px">Back</button>
+          <button id="tour-next-btn" class="btn-pill btn-pill-primary" type="button" style="height:30px;font-size:12px">Next →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.3"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.4"></script>
 </body>
 </html>

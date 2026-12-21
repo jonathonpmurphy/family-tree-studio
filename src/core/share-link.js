@@ -28,6 +28,8 @@ export const DEFAULT_USER_PREFS = {
   showSources: false,
   maskLiving: false,
   hiddenVaultIds: [],
+  tourWelcomeVersion: 0,
+  tourSigninVersion: 0,
 };
 
 export function loadUserPreferences() {
@@ -39,6 +41,8 @@ export function loadUserPreferences() {
       ...DEFAULT_USER_PREFS,
       ...parsed,
       hiddenVaultIds: Array.isArray(parsed.hiddenVaultIds) ? parsed.hiddenVaultIds : [],
+      tourWelcomeVersion: Number(parsed.tourWelcomeVersion) || 0,
+      tourSigninVersion: Number(parsed.tourSigninVersion) || 0,
       _hasSaved: true,
     };
   } catch {
@@ -59,6 +63,8 @@ export function saveUserPreferences(prefs) {
     showSources: Boolean(prefs.showSources),
     maskLiving: Boolean(prefs.maskLiving),
     hiddenVaultIds: Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [],
+    tourWelcomeVersion: Number(prefs.tourWelcomeVersion) || 0,
+    tourSigninVersion: Number(prefs.tourSigninVersion) || 0,
   };
   try {
     if (typeof localStorage !== 'undefined') {
@@ -93,6 +99,7 @@ export function buildStudioShareUrl(baseUrl, opts = {}) {
   if (opts.timeMachineYear != null) params.set('tm', String(opts.timeMachineYear));
   if (opts.tripId) params.set('trip', opts.tripId);
   if (opts.theater) params.set('theater', '1');
+  if (opts.tour) params.set('tour', '1');
   if (vaults.length > 1 && opts.promptVisibility !== false) params.set('pick', '1');
 
   const qs = params.toString();
@@ -122,13 +129,14 @@ export function parseStudioShareUrl(urlOrSearch) {
   const timeMachineYear = Number.isFinite(tmNum) ? tmNum : null;
   const tripId = p.get('trip')?.trim() || null;
   const theater = p.get('theater') === '1';
+  const tour = p.get('tour') === '1';
   const maskLiving = p.has('mask') ? p.get('mask') === '1' : null;
   const prefMode = p.get('pref') === 'apply' ? 'apply' : 'suggest';
   const promptVisibility = p.get('pick') === '1' || vaults.length > 1;
 
   const hasParams = Boolean(
     shortCode || vaults.length || remoteUrl || rootId || view || generations !== null ||
-    theme || crestPack || timeMachineYear !== null || tripId || theater || maskLiving !== null
+    theme || crestPack || timeMachineYear !== null || tripId || theater || tour || maskLiving !== null
   );
 
   return {
@@ -144,6 +152,7 @@ export function parseStudioShareUrl(urlOrSearch) {
     timeMachineYear,
     tripId,
     theater,
+    tour,
     maskLiving,
     prefMode,
     promptVisibility,

@@ -67,6 +67,11 @@ import {
   showVeteransAndEchoesModal,
   showPrivacyModal,
 } from './insights-modals.js';
+import {
+  createGuidedTourController,
+  shouldAutoStartTour,
+  saveLocalTourState,
+} from './onboarding-tour.js';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -108,6 +113,8 @@ const state = {
   maskLiving: false,
   customTitle: '',
   hiddenVaultIds: [],
+  tourWelcomeVersion: 0,
+  tourSigninVersion: 0,
   timeMachineActive: false,
   timeMachineYear: 1401,
   timeMachineMin: 1140,
@@ -167,6 +174,7 @@ const els = {
   openUtilitiesBtn: document.getElementById('open-utilities-btn'),
   openDraftsBtn: document.getElementById('open-drafts-btn'),
   openVaultsBtn: document.getElementById('open-vaults-btn'),
+  openTourBtn: document.getElementById('open-tour-btn'),
 
   exportBtn: document.getElementById('export-btn'),
   exportDropdown: document.getElementById('export-dropdown'),
@@ -1427,6 +1435,52 @@ function openUtilitiesHub(initialTab = 'exports') {
   });
 }
 
+let guidedTour = null;
+function getGuidedTour() {
+  if (guidedTour) return guidedTour;
+  guidedTour = createGuidedTourController({
+    getContext: () => ({
+      rootId: state.rootId,
+      openRootInspector: () => {
+        if (state.rootId) openInspector(state.rootId);
+        return '#inspector-drawer';
+      },
+      previewView: (nextView) => {
+        state.view = nextView;
+        els.viewTabs.forEach(t => {
+          const active = t.dataset.view === nextView;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        renderAndFocus(true);
+        return null;
+      },
+      toggleStylePreview: () => {
+        const opening = els.stylePanel.classList.contains('hidden');
+        setStylePanelOpen(opening);
+        return opening ? '#style-panel' : null;
+      },
+      openExplorePreview: () => {
+        els.insightsDropdown.classList.remove('hidden');
+        els.insightsBtn.setAttribute('aria-expanded', 'true');
+        return '#insights-dropdown';
+      },
+    }),
+    onBeforeStep: () => {
+      closeDropdowns();
+      setStylePanelOpen(false);
+      closeInspector(false);
+    },
+    onPersistTourState: (patch) => {
+      state.tourWelcomeVersion = Math.max(state.tourWelcomeVersion || 0, Number(patch.tourWelcomeVersion) || 0);
+      state.tourSigninVersion = Math.max(state.tourSigninVersion || 0, Number(patch.tourSigninVersion) || 0);
+      persistCurrentPrefs();
+    },
+    showToast,
+  });
+  return guidedTour;
+}
+
 function openIntegrationsHub(initialTab = 'account') {
   renderIntegrationsModal({
     tree: state.tree,
@@ -1443,15 +1497,21 @@ function openIntegrationsHub(initialTab = 'account') {
       }
       bridgeClient.setSession(res.idToken, res.user);
       syncAccountBadge();
+      let mergedPrefs = loadUserPreferences();
       try {
         const me = await bridgeClient.getMe();
         if (me?.prefs && Object.keys(me.prefs).length > 0) {
-          applyResolvedPrefsToState({ ...loadUserPreferences(), ...me.prefs });
+          mergedPrefs = { ...mergedPrefs, ...me.prefs };
+          applyResolvedPrefsToState(mergedPrefs);
           applyBodyTheme();
           syncThemeSelectionUI();
           renderDiagram(true);
         }
       } catch {}
+      if (shouldAutoStartTour('signin', { userPrefs: mergedPrefs }) && !getGuidedTour().isActive()) {
+        closeModal();
+        setTimeout(() => getGuidedTour().start('signin'), 280);
+      }
     },
     onOpenUtilitiesTab: (tab) => openUtilitiesHub(tab),
     onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
@@ -1540,6 +1600,8 @@ function persistCurrentPrefs() {
     showSources: state.showSources,
     maskLiving: state.maskLiving,
     hiddenVaultIds: state.hiddenVaultIds || [],
+    tourWelcomeVersion: state.tourWelcomeVersion || 0,
+    tourSigninVersion: state.tourSigninVersion || 0,
   };
   saveUserPreferences(prefs);
   // Mirror to Firestore automatically when signed into Cloud Run
@@ -2070,6 +2132,12 @@ function bindEvents() {
     renderDraftBasketModal({ registry, bridgeClient, openModal, showToast });
   });
   els.openVaultsBtn?.addEventListener('click', openTreeSwitcher);
+  els.openTourBtn?.addEventListener('click', () => {
+    closeDropdowns();
+    closeInspector(false);
+    setStylePanelOpen(false);
+    getGuidedTour().start('welcome');
+  });
   els.privacyBadgeBtn.addEventListener('click', () => showPrivacyModal({ openModal }));
 
   // Export actions
@@ -2306,12 +2374,19 @@ function bindEvents() {
       return;
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    if (getGuidedTour().isActive()) return;
     if (e.key === '+' || e.key === '=') zoomAt(1.22, null, null, true);
     else if (e.key === '-') zoomAt(1 / 1.22, null, null, true);
     else if (e.key === '0') fitToViewport(true);
     else if (e.key.toLowerCase() === 'r') focusOnRoot(true);
     else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
-    else if (e.key === 'Escape') {
+    else if (e.key === '?') {
+      e.preventDefault();
+      closeDropdowns();
+      closeInspector(false);
+      setStylePanelOpen(false);
+      getGuidedTour().start('welcome');
+    } else if (e.key === 'Escape') {
       if (activeLightbox) { closeMediaLightbox(); return; }
       closeModal();
       closeDropdowns();
@@ -2335,6 +2410,14 @@ function applyResolvedPrefsToState(prefs) {
   state.showSources = Boolean(prefs.showSources);
   state.maskLiving = Boolean(prefs.maskLiving);
   state.hiddenVaultIds = Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [];
+  state.tourWelcomeVersion = Math.max(state.tourWelcomeVersion || 0, Number(prefs.tourWelcomeVersion) || 0);
+  state.tourSigninVersion = Math.max(state.tourSigninVersion || 0, Number(prefs.tourSigninVersion) || 0);
+  if (state.tourWelcomeVersion > 0 || state.tourSigninVersion > 0) {
+    saveLocalTourState({
+      welcomeVersion: state.tourWelcomeVersion,
+      signinVersion: state.tourSigninVersion,
+    });
+  }
 
   if (els.optFlags) els.optFlags.checked = state.showFlags;
   if (els.optDates) els.optDates.checked = state.showDates;
@@ -2367,6 +2450,7 @@ async function resolveIncomingLinkSpec() {
       timeMachineYear: s.timeMachineYear ?? raw.timeMachineYear,
       tripId: s.tripId || raw.tripId,
       theater: Boolean(s.theater || raw.theater),
+      tour: Boolean(s.tour || raw.tour),
       maskLiving: s.maskLiving ?? raw.maskLiving,
       prefMode: s.prefMode === 'apply' ? 'apply' : 'suggest',
       promptVisibility: (Array.isArray(s.vaults) && s.vaults.length > 1) || raw.promptVisibility,
@@ -2481,6 +2565,11 @@ async function boot() {
           }
         },
       });
+    } else if (shouldAutoStartTour('welcome', { linkSpec, userPrefs: effPrefs })) {
+      setTimeout(() => {
+        if (!els.modalBackdrop.classList.contains('hidden')) return;
+        getGuidedTour().start('welcome');
+      }, 480);
     }
   } catch (err) {
     console.error('Failed to load initial Shire demo vault:', err);

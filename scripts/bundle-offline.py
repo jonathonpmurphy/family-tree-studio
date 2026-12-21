@@ -39,6 +39,7 @@ MODULES = [
     "src/features/vault-modals.js",
     "src/features/integrations-modal.js",
     "src/features/insights-modals.js",
+    "src/features/onboarding-tour.js",
     "src/features/studio-app.js",
 ]
 

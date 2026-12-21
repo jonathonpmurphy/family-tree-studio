@@ -42,6 +42,7 @@ export function renderQrShareModal({
   let includeStyle = true;
   let lockStyle = false;
   let includeTm = Boolean(state.timeMachineActive);
+  let includeTour = false;
   let shortCode = '';
   let lastQr = null;
 
@@ -77,6 +78,7 @@ export function renderQrShareModal({
       crestPack: state.crestPack,
       maskLiving: state.maskLiving,
       timeMachineYear: includeTm ? state.timeMachineYear : null,
+      tour: includeTour,
       promptVisibility: vList.length > 1,
     });
   }
@@ -133,6 +135,11 @@ export function renderQrShareModal({
               <button class="seg-btn ${!lockStyle ? 'active' : ''}" data-pref-mode="suggest" type="button">Respect Saved Prefs</button>
               <button class="seg-btn ${lockStyle ? 'active' : ''}" data-pref-mode="apply" type="button">Lock Card Theme</button>
             </div>` : ''}
+            <label class="switch-row">
+              <span>Auto-start Guided Walkthrough (?tour=1)</span>
+              <input id="qr-opt-tour" class="switch-input" type="checkbox" ${includeTour ? 'checked' : ''} />
+              <span class="switch-track"></span>
+            </label>
             ${state.timeMachineActive ? `<label class="switch-row">
               <span>Open at Time Machine Year ${state.timeMachineYear}</span>
               <input id="qr-opt-tm" class="switch-input" type="checkbox" ${includeTm ? 'checked' : ''} />
@@ -175,6 +182,7 @@ export function renderQrShareModal({
     });
     container.querySelector('#qr-opt-root')?.addEventListener('change', e => { shortCode = ''; includeRoot = e.target.checked; draw(); });
     container.querySelector('#qr-opt-style')?.addEventListener('change', e => { shortCode = ''; includeStyle = e.target.checked; draw(); });
+    container.querySelector('#qr-opt-tour')?.addEventListener('change', e => { shortCode = ''; includeTour = e.target.checked; draw(); });
     container.querySelector('#qr-opt-tm')?.addEventListener('change', e => { shortCode = ''; includeTm = e.target.checked; draw(); });
     container.querySelectorAll('[data-pref-mode]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -250,6 +258,7 @@ export function renderQrShareModal({
             crestPack: includeStyle ? state.crestPack : null,
             prefMode: lockStyle ? 'apply' : 'suggest',
             timeMachineYear: includeTm ? state.timeMachineYear : null,
+            tour: includeTour,
             maskLiving: state.maskLiving,
           }),
         });
