@@ -31,7 +31,7 @@ function extractRelativeMentions(text) {
   const found = [];
   const seen = new Set();
   const patterns = [
-    /(?:survived by|beloved (?:husband|wife|spouse|father|mother|son|daughter|brother|sister) of|preceded in death by|married to|loving parents?)\s+([^.;\n]{3,140})/gi,
+    /(?:survived by|beloved (?:husband|wife|spouse|father|mother|son|daughter|brother|sister) of|preceded in death by|married(?:\s+to)?|wed|loving parents?)\s+([^.;\n]{3,140})/gi,
   ];
   const nameRx = /\b([A-Z][a-z]+(?:\s+[A-Z]\.?)?(?:\s+[A-Z][a-z]+){1,2})\b/g;
   const stopWords = new Set(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'Memorial', 'Church', 'Cemetery', 'Funeral', 'Home', 'Services', 'Mass', 'United States']);
