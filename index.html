@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Family Tree Studio — Local-First Interactive Genealogy &amp; Poster Builder</title>
-  <meta name="description" content="Privacy-first, 100% browser-local interactive GEDCOM family tree explorer, pedigree and radial fan poster studio, Life Story generator, and Tree Health auditor. Zero cloud upload." />
+  <title>Family Tree Studio — Local-First Interactive Genealogy &amp; Archive Studio</title>
+  <meta name="description" content="Privacy-first, modular interactive GEDCOM family tree studio with portrait cards, animated trip replays, parallel timelines, Time Machine scrubber, contact & calendar utilities, and hermetic private vaults." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=2.2" />
+  <link rel="stylesheet" href="./styles.css?v=3.0" />
 </head>
 <body data-theme="parchment">
   <div class="studio-shell">
@@ -20,24 +20,23 @@
       </div>
     </main>
 
-    <!-- Floating Top HUD (Single sleek row on desktop & mobile) -->
+    <!-- Floating Top HUD (Single serene row on desktop & mobile) -->
     <header class="hud-top" role="banner">
-      <!-- Brand + Privacy Lock -->
+      <!-- Brand + Clickable Multi-Tree Vault Switcher + Privacy Lock -->
       <div class="hud-island brand-island">
-        <div class="brand-lockup">
+        <button id="brand-switcher-btn" class="brand-lockup brand-switcher-btn" type="button" title="Switch family tree or open a private archive vault">
           <span class="brand-emblem" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-              <path d="M12 19V10M12 11C12 8.4 9.6 7 7.4 6.5M12 11C12 8.4 14.4 7 16.6 6.5M12 14.2C9.9 13.7 8.4 12.6 7.4 11.6M12 14.2C14.1 13.7 15.6 12.6 16.6 11.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
-              <circle cx="7.2" cy="6.3" r="1.5" fill="#D4B263"/>
-              <circle cx="16.8" cy="6.3" r="1.5" fill="#D4B263"/>
-              <circle cx="12" cy="5" r="1.5" fill="#D4B263"/>
+            <svg id="brand-emblem-svg" width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path d="M5 19C7 11 12 6 19 5C18 12 13 17 5 19Z" stroke="currentColor" stroke-width="1.7" fill="rgba(212,178,99,0.25)"/>
+              <path d="M5 19L14 10" stroke="#D4B263" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="15.5" cy="8.5" r="1.3" fill="#D4B263"/>
             </svg>
           </span>
           <div class="brand-copy">
-            <h1 class="brand-title">Family Tree<span class="hide-xs"> Studio</span></h1>
-            <span id="tree-meta-sub" class="brand-sub">The Shire · 38 people</span>
+            <h1 class="brand-title">Family Tree<span class="hide-xs"> Studio</span> <span class="brand-caret" aria-hidden="true">▾</span></h1>
+            <span id="tree-meta-sub" class="brand-sub">Loading vault…</span>
           </div>
-        </div>
+        </button>
         <button id="privacy-badge-btn" class="privacy-chip" type="button" title="100% browser-local — your file never leaves your device">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           <span class="privacy-label">Local</span>
@@ -65,41 +64,91 @@
           <span class="btn-label-open">Open .ged</span>
         </button>
 
-        <!-- Unified Insights Menu (Tree Health, Kinship, Origins) -->
+        <!-- Organized Explore Menu (Story & Time, Research & Insights, Family Tools & Vaults) -->
         <div class="menu-anchor" id="insights-menu-wrap">
-          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Tree Health, Kinship Finder & Ancestral Origins">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-            <span class="hide-sm">Insights</span>
-            <span id="health-score-chip" class="score-dot">8.6</span>
+          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Trips, Timelines, Time Machine, Insights & Family Utilities">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span class="hide-sm">Explore</span>
+            <span id="health-score-chip" class="score-dot">9.4</span>
           </button>
-          <div id="insights-dropdown" class="glass-popover popover-right hidden" role="menu">
-            <div class="popover-eyebrow">Local Research Tools</div>
-            <button id="open-health-btn" class="popover-item" type="button" role="menuitem">
-              <span class="popover-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <div id="insights-dropdown" class="glass-popover popover-right popover-explore hidden" role="menu">
+            <div class="popover-eyebrow">Story &amp; Time</div>
+            <button id="open-trips-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🗺️</span>
+              <span class="popover-copy">
+                <strong>Animated Trip Replay</strong>
+                <span>Bilbo's Hobbit Quest &amp; animated life journeys</span>
               </span>
+            </button>
+            <button id="open-group-timeline-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">⏳</span>
+              <span class="popover-copy">
+                <strong>Multi-Person Story Timeline</strong>
+                <span>Parallel shared-years lifelines &amp; storybook</span>
+              </span>
+            </button>
+            <button id="toggle-time-machine-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🧭</span>
+              <span class="popover-copy">
+                <strong>Time Machine Scrubber</strong>
+                <span>Slide any year to see who was alive &amp; their age</span>
+              </span>
+            </button>
+
+            <div class="popover-divider"></div>
+            <div class="popover-eyebrow">Research &amp; Insights</div>
+            <button id="open-health-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🩺</span>
               <span class="popover-copy">
                 <strong>Tree Health Audit</strong>
                 <span>Source coverage &amp; date anomaly check</span>
               </span>
-              <span id="health-menu-score" class="score-pill">8.6/10</span>
+              <span id="health-menu-score" class="score-pill">9.4/10</span>
             </button>
             <button id="open-kinship-btn" class="popover-item" type="button" role="menuitem">
-              <span class="popover-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.5 8.5L15.5 15.5"/><circle cx="18" cy="6" r="3"/><path d="M8.5 6H15"/></svg>
-              </span>
+              <span class="popover-icon">🌿</span>
               <span class="popover-copy">
                 <strong>Kinship Finder</strong>
-                <span>Trace the relationship between any 2 people</span>
+                <span>Trace the exact link between any 2 people</span>
               </span>
             </button>
             <button id="open-origins-btn" class="popover-item" type="button" role="menuitem">
-              <span class="popover-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-              </span>
+              <span class="popover-icon">🌍</span>
               <span class="popover-copy">
-                <strong>Ancestral Origins</strong>
-                <span>Countries &amp; U.S. states across 8 generations</span>
+                <strong>Ancestral Origins &amp; DNA</strong>
+                <span>Countries, U.S. states &amp; heritage breakdown</span>
+              </span>
+            </button>
+            <button id="open-veterans-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🎖️</span>
+              <span class="popover-copy">
+                <strong>Veterans &amp; Family Echoes</strong>
+                <span>Military roll, longevity &amp; shared callings</span>
+              </span>
+            </button>
+
+            <div class="popover-divider"></div>
+            <div class="popover-eyebrow">Family Tools &amp; Vaults</div>
+            <button id="open-utilities-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🧰</span>
+              <span class="popover-copy">
+                <strong>Family Utilities &amp; EXIF</strong>
+                <span>vCards, Calendar .ics, Contacts Audit, Photo Book</span>
+              </span>
+            </button>
+            <button id="open-drafts-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">📝</span>
+              <span class="popover-copy">
+                <strong>Draft Basket &amp; Merged .GED</strong>
+                <span>Review edits &amp; export PR patch or merged tree</span>
+              </span>
+              <span id="draft-count-pill" class="score-pill hidden">0</span>
+            </button>
+            <button id="open-vaults-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">🔐</span>
+              <span class="popover-copy">
+                <strong>Family Trees &amp; Private Vaults</strong>
+                <span>Switch trees, load public repo, or set up archive</span>
               </span>
             </button>
           </div>
@@ -158,10 +207,22 @@
 
       <div id="demo-banner" class="demo-pill">
         <span class="demo-dot" aria-hidden="true"></span>
-        <span class="demo-text"><strong>Shire Demo</strong> <span class="hide-xs">— tap anyone to explore, or drop your <code>.ged</code> file</span></span>
-        <button id="banner-upload-btn" class="demo-action" type="button">Load mine</button>
+        <span class="demo-text"><strong>Shire Vault</strong> <span class="hide-xs">— tap any portrait, or</span></span>
+        <button id="banner-trip-btn" class="demo-action demo-action-subtle" type="button">▶ Hobbit Trip</button>
+        <button id="banner-upload-btn" class="demo-action" type="button">Load .ged</button>
         <button id="dismiss-banner-btn" class="demo-close" type="button" aria-label="Dismiss demo notice">✕</button>
       </div>
+    </div>
+
+    <!-- Floating Time Machine Year Scrubber (Shown only when toggled ON from Explore) -->
+    <div id="time-machine-bar" class="time-machine-bar hidden" aria-label="Time Machine Year Scrubber">
+      <button id="tm-play-btn" class="tm-icon-btn" type="button" title="Animate years forward">▶</button>
+      <div class="tm-meta">
+        <strong id="tm-year-label">S.R. 1401</strong>
+        <span id="tm-alive-label">14 alive</span>
+      </div>
+      <input id="tm-year-slider" class="studio-range tm-slider" type="range" min="1160" max="1485" value="1401" aria-label="Scrub historical year" />
+      <button id="tm-close-btn" class="tm-close-btn" type="button" aria-label="Close Time Machine">✕</button>
     </div>
 
     <!-- Floating Bottom-Center Studio Dock -->
@@ -175,7 +236,6 @@
 
       <span class="dock-sep hide-md" aria-hidden="true"></span>
 
-      <!-- Instant Generation Stepper (Desktop) -->
       <div class="gen-stepper hide-md" aria-label="Adjust generations shown">
         <button id="dock-gen-minus" class="step-btn" type="button" title="Fewer generations" aria-label="Fewer generations">−</button>
         <span id="dock-gen-label" class="step-val">4 gen</span>
@@ -184,8 +244,7 @@
 
       <span class="dock-sep" aria-hidden="true"></span>
 
-      <!-- Customize / Style Popover Trigger -->
-      <button id="toggle-style-btn" class="dock-style-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Customize theme, depth, and card details">
+      <button id="toggle-style-btn" class="dock-style-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Customize theme, crests, depth, and card details">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         <span class="hide-xs">Style</span>
       </button>
@@ -249,10 +308,8 @@
             </button>
           </div>
 
-          <!-- Saved Custom Themes -->
           <div id="custom-themes-list" class="theme-grid hidden"></div>
 
-          <!-- Interactive Custom Theme Designer -->
           <div id="theme-builder" class="theme-builder hidden">
             <input id="tb-name" class="studio-input" type="text" placeholder="Theme name (e.g. Highland Moss)" />
             <div class="color-grid">
@@ -275,6 +332,17 @@
           </div>
         </section>
 
+        <!-- Crest & Icon Pack -->
+        <section class="panel-section">
+          <div class="section-label">Crest &amp; Emblem Pack</div>
+          <div class="seg-control seg-4" id="crest-pack-group" role="radiogroup" aria-label="Family crest icon pack">
+            <button class="seg-btn" data-crest="classic" type="button">Oak</button>
+            <button class="seg-btn active" data-crest="shire" type="button">Shire</button>
+            <button class="seg-btn" data-crest="celtic" type="button">Celtic</button>
+            <button class="seg-btn" data-crest="compass" type="button">Atlas</button>
+          </div>
+        </section>
+
         <!-- Generations -->
         <section class="panel-section">
           <div class="section-row">
@@ -288,7 +356,6 @@
           </div>
         </section>
 
-        <!-- Fan Angle (only visible in Fan view) -->
         <section id="fan-angle-group" class="panel-section hidden">
           <div class="section-label">Fan Span</div>
           <div class="seg-control" role="radiogroup" aria-label="Fan chart angle">
@@ -298,7 +365,6 @@
           </div>
         </section>
 
-        <!-- Branch Connector Style (hidden in Fan view) -->
         <section id="connector-style-group" class="panel-section">
           <div class="section-label">Branch Lines</div>
           <div class="seg-control seg-2" role="radiogroup" aria-label="Branch connector style">
@@ -307,7 +373,7 @@
           </div>
         </section>
 
-        <!-- Sleek Toggle Switches -->
+        <!-- Display Switches -->
         <section class="panel-section">
           <div class="section-label">Card &amp; Canvas Details</div>
           <div class="switch-list">
@@ -332,6 +398,11 @@
               <span class="switch-track" aria-hidden="true"></span>
             </label>
             <label class="switch-row">
+              <span>Family pet badges 🐾</span>
+              <input id="opt-pets" class="switch-input" type="checkbox" checked />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+            <label class="switch-row">
               <span>Source citation badges</span>
               <input id="opt-sources" class="switch-input" type="checkbox" />
               <span class="switch-track" aria-hidden="true"></span>
@@ -352,14 +423,13 @@
           </div>
         </section>
 
-        <!-- Poster Title -->
         <section class="panel-section">
           <label class="section-label" for="opt-custom-title">Custom Poster Title</label>
           <input id="opt-custom-title" class="studio-input" type="text" placeholder="Auto (e.g. Ancestors of …)" />
         </section>
 
         <div class="panel-footer">
-          <button id="load-demo-btn" class="btn-subtle-full" type="button">Reload Shire Demo Tree</button>
+          <button id="load-demo-btn" class="btn-subtle-full" type="button">Switch to Shire Demo Vault</button>
         </div>
       </div>
     </aside>
@@ -385,7 +455,8 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
           <span>Center Tree Here</span>
         </button>
-        <button id="insp-copy-story-btn" class="btn-pill btn-pill-secondary" type="button">Copy Story</button>
+        <button id="insp-add-contrib-btn" class="btn-pill btn-pill-secondary" type="button" title="Add a story, fact, or pet to your local Draft Basket">+ Memory</button>
+        <button id="insp-copy-story-btn" class="btn-pill btn-pill-secondary" type="button">Copy</button>
       </div>
 
       <div id="inspector-body" class="inspector-scroll"></div>
@@ -403,7 +474,7 @@
     </div>
   </div>
 
-  <!-- Clean Modal Shell (Tree Health, Kinship, Origins, Privacy) -->
+  <!-- Clean Modal Shell (Trip Replay, Group Timeline, Utilities, Vaults, Health, Kinship, Origins, Veterans) -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="modal-header">
@@ -420,6 +491,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/app.js?v=2.2"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.0"></script>
 </body>
 </html>

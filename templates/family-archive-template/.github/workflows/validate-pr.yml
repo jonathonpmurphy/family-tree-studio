@@ -1,0 +1,37 @@
+name: Validate Family Archive PR
+
+on:
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate JSON sidecars, file sizes & privacy rules
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          errors = []
+          for root, _, files in os.walk("."):
+            if ".git" in root.split(os.sep):
+              continue
+            for fn in files:
+              p = os.path.join(root, fn)
+              if fn.endswith(".json"):
+                try:
+                  with open(p, encoding="utf-8") as f:
+                    json.load(f)
+                except Exception as e:
+                  errors.append(f"Invalid JSON in {p}: {e}")
+              # Guard against accidentally committing raw DNA genotype dumps
+              if root.startswith("./dna") and fn.endswith((".txt", ".csv", ".vcf")) and os.path.getsize(p) > 200_000:
+                errors.append(f"Blocked large raw DNA file in {p} — only structured summary JSON is allowed.")
+              if root.startswith("./media") and os.path.getsize(p) > 10_000_000:
+                errors.append(f"Media file too large (>10MB): {p}")
+          if errors:
+            print("\n".join(errors))
+            sys.exit(1)
+          print("All archive files passed validation!")
+          PY

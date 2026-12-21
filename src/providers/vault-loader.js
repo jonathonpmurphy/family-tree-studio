@@ -1,0 +1,187 @@
+/**
+ * vault-loader.js — Unified Manifest-Driven Vault Loader.
+ * Loads ANY Family Tree Studio vault (the public Shire demo in ./vaults/shire-demo,
+ * a standalone public GitHub vault repository, a local static vault, or an authenticated
+ * private GitHub family archive via Cloud Run proxy in M3) through one identical code path:
+ *   tree.manifest.json -> tree.ged -> sidecar JSONs -> media/portraits/* -> parseGedcom + applyVaultSidecars
+ */
+
+import { parseGedcom } from '../core/gedcom-parser.js';
+import { applyVaultSidecars } from '../core/vault-merger.js';
+
+export function normalizeVaultBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+
+  // Convenience: convert https://github.com/owner/repo[/tree/branch[/subpath]] -> raw.githubusercontent.com
+  const ghMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/tree\/([^/]+)(?:\/(.*))?)?$/i);
+  if (ghMatch) {
+    const [, owner, repo, branch = 'main', subpath = ''] = ghMatch;
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}${subpath ? '/' + subpath.replace(/\/+$/, '') : ''}`;
+  }
+  return trimmed;
+}
+
+function joinUrl(base, relPath) {
+  if (/^(https?:|data:|blob:|\/)/i.test(relPath)) return relPath;
+  return `${base.replace(/\/+$/, '')}/${relPath.replace(/^\/+/, '')}`;
+}
+
+function arrayBufferToBase64(buffer) {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(buffer).toString('base64');
+  }
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function guessImageMime(pathStr, headerMime = '') {
+  if (headerMime && headerMime.startsWith('image/')) return headerMime.split(';')[0];
+  const lower = String(pathStr || '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  return 'image/jpeg';
+}
+
+async function fetchText(fetcher, url) {
+  const res = await fetcher(url);
+  if (!res || !res.ok) {
+    throw new Error(`Failed to fetch ${url} (${res?.status ?? 'network error'})`);
+  }
+  return res.text();
+}
+
+async function fetchJsonOptional(fetcher, url) {
+  try {
+    const res = await fetcher(url);
+    if (!res || !res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function mergeRecordMap(target, incoming) {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return;
+  for (const [k, v] of Object.entries(incoming)) {
+    if (Array.isArray(v)) {
+      target[k] = [...(target[k] || []), ...v];
+    } else if (v && typeof v === 'object') {
+      target[k] = target[k]
+        ? {
+            ...target[k],
+            ...v,
+            events: [...(target[k].events || []), ...(v.events || [])],
+          }
+        : v;
+    }
+  }
+}
+
+export function loadVaultFromBundle(bundle, sourceUrl = '') {
+  const manifest = bundle?.manifest || {};
+  const vaultId = manifest.vaultId || 'vault';
+  const title = manifest.title || vaultId;
+  const tree = parseGedcom(bundle.gedcom || '', title, { vaultId });
+  tree.meta.isDemo = Boolean(manifest.isDemo);
+  if (manifest.defaultRootId && tree.individuals.has(manifest.defaultRootId)) {
+    tree.defaultRootId = manifest.defaultRootId;
+  }
+  applyVaultSidecars(tree, { manifest, ...(bundle.sidecars || {}) });
+
+  return {
+    id: vaultId,
+    label: manifest.isDemo ? 'The Shire (LOTR Demo)' : title,
+    kind: manifest.isDemo ? 'demo' : (sourceUrl ? 'remote' : 'bundle'),
+    sourceUrl,
+    manifest,
+    tree,
+    admins: manifest.access?.admins || [],
+    modules: manifest.modules || {},
+  };
+}
+
+export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
+  const fetcher = options.fetcher || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null);
+  if (!fetcher) throw new Error('No fetch implementation available');
+
+  const base = normalizeVaultBaseUrl(rawBaseUrl);
+  const inlinePortraits = options.inlinePortraits !== false;
+
+  const manifestText = await fetchText(fetcher, joinUrl(base, 'tree.manifest.json'));
+  const manifest = JSON.parse(manifestText);
+  const files = manifest.files || {};
+
+  const gedPath = files.gedcom || 'tree.ged';
+  const gedcom = await fetchText(fetcher, joinUrl(base, gedPath));
+
+  const sidecars = {
+    patches: {},
+    stories: {},
+    pets: [],
+    works: {},
+    heirlooms: [],
+    dna: {},
+    relations: [],
+    trips: [],
+    portraits: {},
+  };
+
+  const loadList = async (paths, onItem) => {
+    const list = Array.isArray(paths) ? paths : [];
+    const results = await Promise.all(list.map(p => fetchJsonOptional(fetcher, joinUrl(base, p))));
+    for (const data of results) {
+      if (data) onItem(data);
+    }
+  };
+
+  await Promise.all([
+    loadList(files.patches, d => mergeRecordMap(sidecars.patches, d)),
+    loadList(files.stories, d => mergeRecordMap(sidecars.stories, d)),
+    loadList(files.works, d => mergeRecordMap(sidecars.works, d)),
+    loadList(files.dna, d => Object.assign(sidecars.dna, d)),
+    loadList(files.pets, d => {
+      if (Array.isArray(d)) sidecars.pets.push(...d);
+      else sidecars.pets.push(d);
+    }),
+    loadList(files.heirlooms, d => {
+      if (Array.isArray(d)) sidecars.heirlooms.push(...d);
+      else sidecars.heirlooms.push(d);
+    }),
+    loadList(files.relations, d => {
+      if (Array.isArray(d)) sidecars.relations.push(...d);
+      else sidecars.relations.push(d);
+    }),
+    loadList(files.trips, d => {
+      if (Array.isArray(d)) sidecars.trips.push(...d);
+      else sidecars.trips.push(d);
+    }),
+    (async () => {
+      const portraitEntries = Object.entries(files.portraits || {});
+      await Promise.all(portraitEntries.map(async ([pid, relPath]) => {
+        const fullUrl = joinUrl(base, relPath);
+        if (!inlinePortraits) {
+          sidecars.portraits[pid] = fullUrl;
+          return;
+        }
+        try {
+          const res = await fetcher(fullUrl);
+          if (!res || !res.ok) return;
+          const buf = await res.arrayBuffer();
+          const mime = guessImageMime(relPath, res.headers?.get?.('content-type') || '');
+          sidecars.portraits[pid] = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+        } catch {
+          // Non-fatal: fallback to initials monogram if portrait fails to load
+        }
+      }));
+    })(),
+  ]);
+
+  return loadVaultFromBundle({ manifest, gedcom, sidecars }, base);
+}

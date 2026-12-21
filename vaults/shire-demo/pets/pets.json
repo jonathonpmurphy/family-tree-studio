@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pet-bill-pony",
+    "name": "Bill the Pony",
+    "species": "Pony",
+    "breed": "Bree-land Pack Pony",
+    "dates": "c. 1410 – 1425+",
+    "owners": [
+      "@I37@",
+      "@I1@"
+    ],
+    "story": "Rescued in Bree from Bill Ferny and lovingly nursed back to health by Samwise Gamgee. Carried the Fellowship's packs to the Doors of Durin before finding his own way safely back to Barliman Butterbur — and later retiring happily in Hobbiton."
+  }
+]

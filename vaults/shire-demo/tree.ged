@@ -1,10 +1,4 @@
-/**
- * demo-shire.js — Built-in Tolkien Shire Demo GEDCOM (Baggins · Took · Brandybuck · Gamgee).
- * Keeps the public GitHub Pages app 100% free of private family data while greeting
- * visitors with a playful Tolkien Shire Easter egg on first launch.
- */
-
-export const SHIRE_DEMO_GEDCOM = `0 HEAD
+0 HEAD
 1 SOUR Red Book of Westmarch
 2 NAME Red Book of Westmarch (Shire Archive)
 2 _TREE The Shire — Baggins & Took Lineage
@@ -759,4 +753,3 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 2 DATE 1 May 1420
 2 PLAC Hobbiton, The Shire
 0 TRLR
-`;

@@ -8,9 +8,32 @@
  * Supports live full-bleed canvas mode (posterFrame: false) AND museum-grade framed poster export (posterFrame: true).
  */
 
-import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from './gedcom.js';
-import { compactPlace, renderSvgFlag } from './places.js';
-import { generationLabel } from './analytics.js';
+import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from '../core/gedcom-parser.js';
+import { compactPlace, renderSvgFlag } from '../core/places.js';
+import { generationLabel } from '../core/analytics.js';
+
+export const CREST_PACKS = {
+  classic: {
+    id: 'classic',
+    name: 'Classic Oak',
+    svg: '<path d="M12 19V10M12 11C12 8.4 9.6 7 7.4 6.5M12 11C12 8.4 14.4 7 16.6 6.5M12 14.2C9.9 13.7 8.4 12.6 7.4 11.6M12 14.2C14.1 13.7 15.6 12.6 16.6 11.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="7.2" cy="6.3" r="1.5" fill="#D4B263"/><circle cx="16.8" cy="6.3" r="1.5" fill="#D4B263"/><circle cx="12" cy="5" r="1.5" fill="#D4B263"/>',
+  },
+  shire: {
+    id: 'shire',
+    name: 'Shire Leaf & Acorn',
+    svg: '<path d="M5 19C7 11 12 6 19 5C18 12 13 17 5 19Z" stroke="currentColor" stroke-width="1.7" fill="rgba(212,178,99,0.25)"/><path d="M5 19L14 10" stroke="#D4B263" stroke-width="1.6" stroke-linecap="round"/><circle cx="15.5" cy="8.5" r="1.3" fill="#D4B263"/>',
+  },
+  celtic: {
+    id: 'celtic',
+    name: 'Celtic Shamrock',
+    svg: '<circle cx="12" cy="8" r="3.4" stroke="currentColor" stroke-width="1.6" fill="rgba(212,178,99,0.22)"/><circle cx="8.4" cy="13.2" r="3.4" stroke="currentColor" stroke-width="1.6" fill="rgba(212,178,99,0.22)"/><circle cx="15.6" cy="13.2" r="3.4" stroke="currentColor" stroke-width="1.6" fill="rgba(212,178,99,0.22)"/><path d="M12 14V20" stroke="#D4B263" stroke-width="1.8" stroke-linecap="round"/>',
+  },
+  compass: {
+    id: 'compass',
+    name: 'Vintage Compass',
+    svg: '<circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/><polygon points="12,5 14.3,12 12,19 9.7,12" fill="#D4B263"/><circle cx="12" cy="12" r="1.6" fill="#1E4237"/>',
+  },
+};
 
 export const THEMES = {
   parchment: {
@@ -493,17 +516,41 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
       <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${hasSrc ? '#196B4A' : '#A45E10'}">${badgeTxt}</text>`;
     }
 
-    // Subtle FOCUS indicator dot on root card
-    if (isRoot && !opts.showSources) {
+    // Time Machine Live Age Badge (overrides top-right corner when scrubbing a year!)
+    const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
+    if (tmInfo && !masked) {
+      if (tmInfo.status === 'alive') {
+        const label = tmInfo.age !== null ? `Age ${tmInfo.age}` : 'Alive';
+        const bx = x + w - 54;
+        const by = y + 7;
+        content += `<rect x="${bx}" y="${by}" width="46" height="16" rx="8" fill="#1E4237"/>
+        <text x="${bx + 23}" y="${by + 11}" text-anchor="middle" class="poster-mono" font-size="8.5" font-weight="700" fill="#F9F6EE">${label}</text>`;
+      }
+    } else if (opts.showPets !== false && !masked && person.pets?.length > 0 && h >= 68 && !opts.showSources) {
+      const bx = x + w - 40;
+      const by = y + h - 22;
+      content += `<rect x="${bx}" y="${by}" width="32" height="15" rx="7.5" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="0.7"/>
+      <text x="${bx + 16}" y="${by + 10.5}" text-anchor="middle" class="poster-ui" font-size="8.5" font-weight="700" fill="${theme.headerText}">🐾${person.pets.length}</text>`;
+    }
+
+    // Subtle FOCUS indicator dot on root card (or DNA confirmed badge)
+    if (isRoot && !opts.showSources && !tmInfo) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="${theme.accentGold}"/>`;
+    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo) {
+      content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="#196B4A"/>`;
     }
   }
+
+  const tmInfoOuter = opts.timeMachineSnap?.byId?.get(person.id) || null;
+  const cardOpacity = tmInfoOuter
+    ? (tmInfoOuter.status === 'alive' ? 1 : tmInfoOuter.status === 'unborn' ? 0.28 : 0.52)
+    : 1;
 
   const selHalo = isSelected
     ? `<rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="${rx + 2.5}" fill="none" stroke="${theme.selectedStroke}" stroke-opacity="0.32" stroke-width="4"/>`
     : '';
 
-  return `<g class="node-card" data-person-id="${esc(person.id)}" filter="url(#${isSelected ? 'selectedShadow' : 'cardShadow'})">
+  return `<g class="node-card" data-person-id="${esc(person.id)}" opacity="${cardOpacity}" filter="url(#${isSelected ? 'selectedShadow' : 'cardShadow'})">
     ${selHalo}
     <rect class="card-frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${cardFill}" stroke="${borderCol}" stroke-width="${borderW}"/>
     ${content}

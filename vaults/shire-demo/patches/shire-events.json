@@ -1,0 +1,88 @@
+{
+  "@I21@": {
+    "events": [
+      {
+        "tag": "OCCU",
+        "label": "Author & Burglar",
+        "value": "Memoirist, Poet & Burglar of Thorin & Company",
+        "date": "1341",
+        "place": "Bag End, Hobbiton, The Shire"
+      },
+      {
+        "tag": "_MILT",
+        "label": "Military Service",
+        "value": "Battle of Five Armies (Erebor Campaign)",
+        "date": "Nov 1341",
+        "place": "Dale & Lonely Mountain, Wilderland"
+      },
+      {
+        "tag": "EVEN",
+        "label": "Eleventy-First Birthday Party",
+        "value": "Celebrated 111th birthday & departed Bag End for Rivendell",
+        "date": "22 Sep 1401",
+        "place": "Bag End, Hobbiton, The Shire"
+      },
+      {
+        "tag": "EVEN",
+        "label": "Voyage West",
+        "value": "Sailed from the Grey Havens at age 131",
+        "date": "29 Sep 1421",
+        "place": "Grey Havens, Gondor"
+      }
+    ]
+  },
+  "@I26@": {
+    "events": [
+      {
+        "tag": "_MILT",
+        "label": "Military Service",
+        "value": "Esquire of Rohan — Battle of the Pelennor Fields & Battle of Bywater",
+        "date": "15 Mar 1419",
+        "place": "Pelennor Fields, Gondor"
+      },
+      {
+        "tag": "OCCU",
+        "label": "Master of Buckland",
+        "value": "Master of Buckland & Scholar of Shire-lore",
+        "date": "1432",
+        "place": "Brandy Hall, Buckland, The Shire"
+      }
+    ]
+  },
+  "@I32@": {
+    "events": [
+      {
+        "tag": "_MILT",
+        "label": "Military Service",
+        "value": "Guard of the Citadel of Gondor — Battle of the Morannon & Battle of Bywater",
+        "date": "25 Mar 1419",
+        "place": "Minas Tirith, Gondor"
+      },
+      {
+        "tag": "OCCU",
+        "label": "Thain of the Shire",
+        "value": "32nd Thain of the Shire",
+        "date": "1434",
+        "place": "Great Smials, Tuckborough, The Shire"
+      }
+    ]
+  },
+  "@I37@": {
+    "events": [
+      {
+        "tag": "_MILT",
+        "label": "Military Service",
+        "value": "War of the Ring & Battle of Bywater",
+        "date": "3 Nov 1419",
+        "place": "Bywater, The Shire"
+      },
+      {
+        "tag": "OCCU",
+        "label": "Mayor of Michel Delving",
+        "value": "Master Gardener of Bag End & Seven-Term Mayor of the Shire",
+        "date": "1427",
+        "place": "Michel Delving, The Shire"
+      }
+    ]
+  }
+}

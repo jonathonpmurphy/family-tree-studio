@@ -1,19 +1,50 @@
 /**
- * app.js — Interactive Controller for Family Tree Studio v2.
- * 100% client-side, zero cloud upload:
- * - Full-bleed infinite canvas with smart readable camera framing & multi-touch pinch-to-zoom
- * - Per-view remembered generation depths & focus navigation history breadcrumbs
- * - Live Custom Theme Designer (with localStorage persistence & JSON export)
- * - Local portrait photo attachment (renders inside live SVG cards & exported posters)
- * - Life Story drawer, GEDCOM media viewer, Tree Health, Kinship & Origins tools
+ * studio-app.js — Modular v3 Interactive Controller for Family Tree Studio.
+ * Loads canonical file-backed vaults (./vaults/shire-demo/, local .ged files, or public vault URLs)
+ * through VaultRegistry + vault-loader.js, and orchestrates:
+ * - Full-bleed infinite canvas with smart readable camera framing & multi-touch pinch-zoom
+ * - Live Time Machine Year Scrubber bar on canvas
+ * - Rich Person Inspector (watercolor/local portraits, At-Your-Age Mirror, Pets, Works,
+ *   Heirlooms, DNA Summary, Maps + Street View, Ancestry.com deep links, + Add Memory/Fact/Pet)
+ * - Modular Feature Modals: Animated Trip Replay, Multi-Person Story Timeline,
+ *   Family Utilities (vCard/ICS/Contacts Auditor/EXIF/Photo Book), Multi-Tree Switcher,
+ *   Private Vault Wizard, Draft Basket & Merged .GED Compiler, Tree Health, Kinship, Origins & Veterans.
  */
 
-import { parseGedcom, getParentPair, getSpousesAndChildren, getSiblings, displayName, formatLifespan } from './gedcom.js?v=2.2';
-import { SHIRE_DEMO_GEDCOM } from './demo-shire.js?v=2.2';
-import { renderChart, THEMES, buildCustomTheme } from './renderer.js?v=2.2';
-import { generateLifeStory, auditTreeHealth, findKinship, computeAncestralOrigins } from './analytics.js?v=2.2';
-import { renderInlineFlagHtml } from './places.js?v=2.2';
-import { exportSvg, exportPng, exportPrintPdf } from './exporter.js?v=2.2';
+import {
+  getParentPair,
+  getSpousesAndChildren,
+  getSiblings,
+  displayName,
+  formatLifespan,
+} from '../core/gedcom-parser.js';
+import {
+  generateLifeStory,
+  auditTreeHealth,
+  computeTimeMachineSnapshot,
+  computeAtYourAgeMirror,
+  buildTripFromPerson,
+} from '../core/analytics.js';
+import { renderInlineFlagHtml } from '../core/places.js';
+import { renderChart, THEMES, CREST_PACKS, buildCustomTheme } from '../renderers/chart-renderer.js';
+import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
+import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
+import { isFictionalPlace, buildPlaceMapLinks, buildResearchLinks } from '../integrations/family-utilities.js';
+import { renderTripReplayModal } from './trip-replay.js';
+import { renderGroupTimelineModal } from './group-timeline.js';
+import { renderUtilitiesModal } from './utilities-modal.js';
+import {
+  renderTreeSwitcherModal,
+  renderDraftBasketModal,
+  renderAddContributionModal,
+} from './vault-modals.js';
+import {
+  showTreeHealthModal,
+  showKinshipModal,
+  showOriginsModal,
+  showVeteransAndEchoesModal,
+  showPrivacyModal,
+} from './insights-modals.js';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -25,6 +56,8 @@ const VIEW_BOUNDS = {
   descendants: { min: 1, max: 6 },
 };
 
+const registry = new VaultRegistry();
+
 const state = {
   tree: null,
   rootId: null,
@@ -35,18 +68,25 @@ const state = {
     ? { pedigree: 2, fan: 3, hourglass: 2, descendants: 2 }
     : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3 },
   fanAngle: 240,
-  lineStyle: 'curved', // curved | classic
+  lineStyle: 'curved',
   theme: 'parchment',
-  customTheme: null, // active custom theme spec when designing/using custom theme
+  crestPack: 'shire',
+  customTheme: null,
   savedThemes: [],
   showFlags: true,
   showDates: true,
   showPlaces: true,
   showHeaders: true,
   showSources: false,
+  showPets: true,
   posterFrame: false,
   maskLiving: false,
   customTitle: '',
+  timeMachineActive: false,
+  timeMachineYear: 1401,
+  timeMachineMin: 1140,
+  timeMachineMax: 1490,
+  timeMachineSnap: null,
   lastRender: { svg: '', width: 1200, height: 800, focusPoint: { x: 600, y: 400 }, nodePositions: {} },
   healthCache: null,
   tx: 0,
@@ -55,6 +95,8 @@ const state = {
 };
 
 const els = {
+  brandSwitcherBtn: document.getElementById('brand-switcher-btn'),
+  brandEmblemSvg: document.getElementById('brand-emblem-svg'),
   treeMetaSub: document.getElementById('tree-meta-sub'),
   privacyBadgeBtn: document.getElementById('privacy-badge-btn'),
 
@@ -67,6 +109,7 @@ const els = {
   gedFileInput: document.getElementById('ged-file-input'),
   openGedBtn: document.getElementById('open-ged-btn'),
   bannerUploadBtn: document.getElementById('banner-upload-btn'),
+  bannerTripBtn: document.getElementById('banner-trip-btn'),
   dismissBannerBtn: document.getElementById('dismiss-banner-btn'),
   demoBanner: document.getElementById('demo-banner'),
   loadDemoBtn: document.getElementById('load-demo-btn'),
@@ -75,9 +118,17 @@ const els = {
   insightsDropdown: document.getElementById('insights-dropdown'),
   healthScoreChip: document.getElementById('health-score-chip'),
   healthMenuScore: document.getElementById('health-menu-score'),
+  draftCountPill: document.getElementById('draft-count-pill'),
+  openTripsBtn: document.getElementById('open-trips-btn'),
+  openGroupTimelineBtn: document.getElementById('open-group-timeline-btn'),
+  toggleTimeMachineBtn: document.getElementById('toggle-time-machine-btn'),
   openHealthBtn: document.getElementById('open-health-btn'),
   openKinshipBtn: document.getElementById('open-kinship-btn'),
   openOriginsBtn: document.getElementById('open-origins-btn'),
+  openVeteransBtn: document.getElementById('open-veterans-btn'),
+  openUtilitiesBtn: document.getElementById('open-utilities-btn'),
+  openDraftsBtn: document.getElementById('open-drafts-btn'),
+  openVaultsBtn: document.getElementById('open-vaults-btn'),
 
   exportBtn: document.getElementById('export-btn'),
   exportDropdown: document.getElementById('export-dropdown'),
@@ -88,6 +139,13 @@ const els = {
   breadcrumbPill: document.getElementById('breadcrumb-pill'),
   historyBackBtn: document.getElementById('history-back-btn'),
   focusChipName: document.getElementById('focus-chip-name'),
+
+  tmBar: document.getElementById('time-machine-bar'),
+  tmPlayBtn: document.getElementById('tm-play-btn'),
+  tmYearLabel: document.getElementById('tm-year-label'),
+  tmAliveLabel: document.getElementById('tm-alive-label'),
+  tmSlider: document.getElementById('tm-year-slider'),
+  tmCloseBtn: document.getElementById('tm-close-btn'),
 
   viewTabs: document.querySelectorAll('.view-tab'),
   dockGenMinus: document.getElementById('dock-gen-minus'),
@@ -113,6 +171,7 @@ const els = {
   tbFontBtns: document.querySelectorAll('#tb-font-group .seg-btn'),
   tbSaveBtn: document.getElementById('tb-save-btn'),
   tbExportBtn: document.getElementById('tb-export-btn'),
+  crestBtns: document.querySelectorAll('#crest-pack-group .seg-btn'),
 
   genSlider: document.getElementById('gen-slider'),
   genValueLabel: document.getElementById('gen-value-label'),
@@ -129,6 +188,7 @@ const els = {
   optHeaders: document.getElementById('opt-headers'),
   optHeadersRow: document.getElementById('opt-headers-row'),
   optSources: document.getElementById('opt-sources'),
+  optPets: document.getElementById('opt-pets'),
   optPosterFrame: document.getElementById('opt-poster-frame'),
   optMaskLiving: document.getElementById('opt-mask-living'),
   optCustomTitle: document.getElementById('opt-custom-title'),
@@ -150,6 +210,7 @@ const els = {
   inspName: document.getElementById('insp-name'),
   inspLifespan: document.getElementById('insp-lifespan'),
   inspMakeRootBtn: document.getElementById('insp-make-root-btn'),
+  inspAddContribBtn: document.getElementById('insp-add-contrib-btn'),
   inspCopyStoryBtn: document.getElementById('insp-copy-story-btn'),
   inspectorBody: document.getElementById('inspector-body'),
 
@@ -188,11 +249,18 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 3100);
+  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 3200);
 }
 
-/* ---------- Custom Theme Persistence & Live Atmosphere ---------- */
+/* ---------- Crest Pack & Custom Theme Persistence ---------- */
 let activeBuilderFont = 'editorial';
+
+function applyCrestPack(packId) {
+  const pack = CREST_PACKS[packId] || CREST_PACKS.classic;
+  state.crestPack = pack.id;
+  if (els.brandEmblemSvg) els.brandEmblemSvg.innerHTML = pack.svg;
+  els.crestBtns.forEach(b => b.classList.toggle('active', b.dataset.crest === pack.id));
+}
 
 function loadSavedThemes() {
   try {
@@ -273,7 +341,78 @@ function seedBuilderFromCurrentTheme() {
   els.tbFemale.value = toHex(cur.femaleAccent, '#9F5456');
 }
 
-/* ---------- Tree Loading ---------- */
+/* ---------- Draft Badge & Time Machine ---------- */
+function syncDraftBadge() {
+  const count = registry.getDraftCount();
+  if (els.draftCountPill) {
+    els.draftCountPill.textContent = String(count);
+    els.draftCountPill.classList.toggle('hidden', count === 0);
+  }
+}
+
+let tmTimer = null;
+function stopTimeMachinePlay() {
+  if (tmTimer) {
+    clearInterval(tmTimer);
+    tmTimer = null;
+  }
+  if (els.tmPlayBtn) els.tmPlayBtn.textContent = '▶';
+}
+
+function computeTreeYearRange(tree) {
+  const years = [];
+  for (const p of tree.list) {
+    if (p.birth?.date?.year) years.push(p.birth.date.year);
+    if (p.death?.date?.year) years.push(p.death.date.year);
+  }
+  const isShire = tree.list.some(p => p.origin?.countryCode === 'SHIRE');
+  if (isShire) {
+    return { min: 1160, max: 1485, initial: 1401 };
+  }
+  if (years.length === 0) return { min: 1900, max: new Date().getFullYear(), initial: 1950 };
+  years.sort((a, b) => a - b);
+  const min = Math.max(1600, years[Math.floor(years.length * 0.05)] || years[0]);
+  const max = Math.min(new Date().getFullYear(), Math.max(years[years.length - 1], new Date().getFullYear()));
+  const initial = Math.max(min, Math.min(max, 1950));
+  return { min, max, initial };
+}
+
+function updateTimeMachineUi() {
+  if (!state.timeMachineActive || !state.tree) {
+    els.tmBar?.classList.add('hidden');
+    state.timeMachineSnap = null;
+    return;
+  }
+  state.timeMachineSnap = computeTimeMachineSnapshot(state.tree, state.timeMachineYear);
+  const isShire = state.tree.list.some(p => p.origin?.countryCode === 'SHIRE');
+  els.tmBar.classList.remove('hidden');
+  els.tmSlider.min = String(state.timeMachineMin);
+  els.tmSlider.max = String(state.timeMachineMax);
+  els.tmSlider.value = String(state.timeMachineYear);
+  els.tmYearLabel.textContent = isShire ? `S.R. ${state.timeMachineYear}` : String(state.timeMachineYear);
+  els.tmAliveLabel.textContent = `${state.timeMachineSnap.aliveCount.toLocaleString()} alive`;
+}
+
+function setTimeMachineActive(active) {
+  if (!state.tree) return;
+  stopTimeMachinePlay();
+  state.timeMachineActive = active;
+  document.body.classList.toggle('tm-open', active);
+  if (active) {
+    const r = computeTreeYearRange(state.tree);
+    state.timeMachineMin = r.min;
+    state.timeMachineMax = r.max;
+    state.timeMachineYear = r.initial;
+    updateTimeMachineUi();
+    showToast(`Time Machine active — scrubbing year ${state.timeMachineYear}`);
+  } else {
+    state.timeMachineSnap = null;
+    els.tmBar?.classList.add('hidden');
+  }
+  renderDiagram(true);
+}
+
+/* ---------- Active Vault / Tree Activation ---------- */
 function currentGen() {
   return state.viewGens[state.view] ?? 3;
 }
@@ -283,13 +422,15 @@ function setCurrentGen(val) {
   state.viewGens[state.view] = Math.max(b.min, Math.min(b.max, val));
 }
 
-function loadGedcomText(text, fileName, isDemo = false) {
-  const tree = parseGedcom(text, fileName);
-  if (tree.individuals.size === 0) {
-    showToast('No individuals found in that .ged file — please verify it is a valid GEDCOM export.');
-    return;
-  }
-  tree.meta.isDemo = isDemo;
+function activateVaultEntry(entry, silent = false) {
+  if (!entry || !entry.tree) return;
+  stopTimeMachinePlay();
+  state.timeMachineActive = false;
+  state.timeMachineSnap = null;
+  document.body.classList.remove('tm-open');
+  els.tmBar?.classList.add('hidden');
+
+  const tree = entry.tree;
   state.tree = tree;
   state.rootId = tree.defaultRootId;
   state.selectedId = null;
@@ -298,12 +439,14 @@ function loadGedcomText(text, fileName, isDemo = false) {
   els.optCustomTitle.value = '';
   state.healthCache = null;
 
-  // Apply Shire Woodland automatically on Shire Demo if user hasn't picked another?
-  // Keep Parchment crisp & neutral by default, or let them switch freely!
+  applyCrestPack(entry.manifest?.crestPack || (tree.meta.isDemo ? 'shire' : 'classic'));
+
+  const isDemo = Boolean(tree.meta.isDemo);
   els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people`;
   els.demoBanner.classList.toggle('hidden', !isDemo);
   closeInspector(false);
   updateBreadcrumbs();
+  syncDraftBadge();
 
   state.healthCache = auditTreeHealth(tree, state.rootId, state.maskLiving);
   els.healthScoreChip.textContent = state.healthCache.score;
@@ -311,7 +454,7 @@ function loadGedcomText(text, fileName, isDemo = false) {
 
   renderAndFocus(false);
 
-  if (!isDemo) {
+  if (!silent && !isDemo) {
     const mediaNote = tree.stats.media > 0 ? ` · ${tree.stats.media} media links` : '';
     showToast(`Loaded ${tree.stats.people.toLocaleString()} people locally in ${tree.stats.parseMs} ms${mediaNote}`);
   }
@@ -345,7 +488,12 @@ function handleFileObject(file) {
 
   const reader = new FileReader();
   reader.onload = () => {
-    loadGedcomText(String(reader.result || ''), file.name, false);
+    const entry = registry.addLocalGedcom(String(reader.result || ''), file.name);
+    if (!entry) {
+      showToast('No individuals found in that .ged file — please verify it is a valid GEDCOM export.');
+      return;
+    }
+    activateVaultEntry(entry, false);
   };
   reader.onerror = () => showToast('Could not read file locally.');
   reader.readAsText(file, 'UTF-8');
@@ -389,16 +537,19 @@ function buildRenderOptions(forExport = false) {
     fanAngle: state.fanAngle,
     lineStyle: state.lineStyle,
     theme: state.theme,
+    crestPack: state.crestPack,
     customTheme: state.customTheme,
     showFlags: state.showFlags,
     showDates: state.showDates,
     showPlaces: state.showPlaces,
     showHeaders: state.showHeaders,
     showSources: state.showSources,
+    showPets: state.showPets,
     posterFrame: forExport ? true : state.posterFrame,
     maskLiving: state.maskLiving,
     customTitle: state.customTitle,
     selectedId: forExport ? null : state.selectedId,
+    timeMachineSnap: forExport ? null : state.timeMachineSnap,
   };
 }
 
@@ -426,9 +577,12 @@ function renderAndFocus(animate = true) {
 function getSafeCanvasInsets() {
   const mobile = isMobileViewport();
   const inspOpen = !els.inspector.classList.contains('hidden');
+  const tmOpen = state.timeMachineActive;
   return {
     top: mobile ? 96 : 104,
-    bottom: mobile ? (inspOpen ? Math.round(window.innerHeight * 0.48) : 86) : 86,
+    bottom: mobile
+      ? (inspOpen ? Math.round(window.innerHeight * 0.48) : (tmOpen ? 140 : 86))
+      : (tmOpen ? 144 : 86),
     left: mobile ? 14 : 24,
     right: mobile ? 14 : (inspOpen ? 414 : 24),
   };
@@ -455,10 +609,6 @@ function fitToViewport(animate = true) {
   applyTransform(animate);
 }
 
-/**
- * Smart initial framing: fits the full diagram when cards remain comfortably legible,
- * OR smoothly frames around the Focus Person at a crisp readable scale (never a tiny 23% blur!).
- */
 function focusOnRoot(animate = true) {
   const rect = els.viewport.getBoundingClientRect();
   const ins = getSafeCanvasInsets();
@@ -480,7 +630,6 @@ function focusOnRoot(animate = true) {
   state.scale = minReadable;
 
   if (isMobileViewport() && rootPos && (state.view === 'pedigree' || state.view === 'descendants')) {
-    // Keep Focus Person completely unclipped on left edge of phone screen with Parents right beside them!
     const rootLeft = rootPos.x - (rootPos.w || 254) / 2;
     state.tx = ins.left + 4 - rootLeft * state.scale;
   } else {
@@ -561,7 +710,19 @@ function closeInspector(rerender = true) {
   if (rerender && state.tree) renderDiagram(true);
 }
 
-/* ---------- Person Inspector, Portraits & Life Story Sheet ---------- */
+/* ---------- Rich Person Inspector ---------- */
+function computeSmartReferenceAge(subject) {
+  if (!subject?.birth?.date?.year) return 35;
+  const bY = subject.birth.date.year;
+  if (subject.death?.date?.year) return Math.max(10, Math.min(90, subject.death.date.year - bY));
+  if (bY < 1600) {
+    // Historical or Shire Reckoning (e.g. Frodo leaving Bag End at 50!)
+    const maxEv = (subject.events || []).reduce((m, e) => Math.max(m, e.date?.year || 0), bY);
+    return maxEv > bY ? Math.min(85, maxEv - bY) : 50;
+  }
+  return Math.max(10, Math.min(90, new Date().getFullYear() - bY));
+}
+
 function openInspector(personId) {
   const person = state.tree?.individuals.get(personId);
   if (!person) return;
@@ -574,7 +735,6 @@ function openInspector(personId) {
   const story = generateLifeStory(person, state.tree, state.maskLiving);
   const masked = state.maskLiving && person.isLiving;
 
-  // Avatar button (shows attached photo OR crisp monogram!)
   if (!masked && person.photoDataUrl) {
     els.inspAvatar.innerHTML = `<img src="${person.photoDataUrl}" alt="${escHtml(story.name)}" />`;
     els.inspAvatar.title = 'Click to replace local portrait photo';
@@ -612,21 +772,122 @@ function openInspector(personId) {
 
   let html = '';
 
-  if (relChips.length > 0) {
+  // Immediate Family + Typed Companions
+  if (relChips.length > 0 || (!masked && person.relations?.length > 0)) {
+    const customChips = !masked ? (person.relations || []).map(r => {
+      const target = state.tree.individuals.get(r.targetId);
+      if (!target) return '';
+      return `<button class="rel-chip rel-chip-accent" type="button" data-jump-id="${escHtml(target.id)}"><small>${escHtml(r.label)}</small><span>${escHtml(displayName(target, state.maskLiving))}</span></button>`;
+    }).join('') : '';
+
     html += `<div class="insp-section">
-      <h3>Immediate Family</h3>
+      <h3>Family &amp; Companions</h3>
       <div class="rel-chips">
         ${relChips.map(r => `<button class="rel-chip" type="button" data-jump-id="${escHtml(r.p.id)}"><small>${escHtml(r.role)}</small><span>${escHtml(displayName(r.p, state.maskLiving))}</span></button>`).join('')}
+        ${customChips}
       </div>
     </div>`;
   }
 
+  // "At Your Age..." Mirror (compares Focus Person's age vs this relative!)
+  if (!masked && personId !== state.rootId) {
+    const subject = state.tree.individuals.get(state.rootId);
+    const refAge = computeSmartReferenceAge(subject);
+    const mirror = computeAtYourAgeMirror(state.tree, state.rootId, personId, { referenceAge: refAge });
+    if (mirror && mirror.highlights.length > 0) {
+      const top = mirror.highlights[0];
+      html += `<div class="mirror-card">
+        <div class="mirror-eyebrow">At ${escHtml(displayName(subject, state.maskLiving))}'s Age (${mirror.age}) · Year ${mirror.targetYear}</div>
+        <div class="mirror-text">${escHtml(top.label)}${top.detail ? ` — ${escHtml(top.detail)}` : ''}</div>
+      </div>`;
+    }
+  }
+
+  // Life Story Draft
   html += `<div class="insp-section">
     <h3>Life Story Draft</h3>
     <p class="story-lead">${escHtml(story.summary)}</p>
   </div>`;
 
-  if (!masked && person.media && person.media.length > 0) {
+  // Family Pets
+  if (!masked && person.pets?.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Family Pets 🐾 (${person.pets.length})</h3>
+      <div class="rich-card-list">
+        ${person.pets.map(pt => `<div class="rich-card">
+          <div class="rich-card-head">
+            <strong>🐾 ${escHtml(pt.name)}</strong>
+            <span class="sev-pill sev-info">${escHtml([pt.species, pt.breed].filter(Boolean).join(' · ') || 'Pet')}</span>
+          </div>
+          ${pt.dates ? `<div class="rich-card-sub">${escHtml(pt.dates)}</div>` : ''}
+          ${pt.story ? `<p class="rich-card-body">${escHtml(pt.story)}</p>` : ''}
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  // Works & Publications
+  if (!masked && person.works?.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Works &amp; Publications (${person.works.length})</h3>
+      <div class="rich-card-list">
+        ${person.works.map(w => `<div class="rich-card">
+          <div class="rich-card-head">
+            <strong>${escHtml(w.title)}</strong>
+            <span class="sev-pill sev-info">${escHtml(w.kind || 'Work')}</span>
+          </div>
+          ${w.year ? `<div class="rich-card-sub">${escHtml(w.year)}</div>` : ''}
+          ${w.detail ? `<p class="rich-card-body">${escHtml(w.detail)}</p>` : ''}
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  // Heirlooms
+  if (!masked && person.heirlooms?.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Heirlooms &amp; Artifacts (${person.heirlooms.length})</h3>
+      <div class="rich-card-list">
+        ${person.heirlooms.map(hl => `<div class="rich-card">
+          <div class="rich-card-head">
+            <strong>✦ ${escHtml(hl.name)}</strong>
+          </div>
+          ${hl.provenance ? `<div class="rich-card-sub">${escHtml(hl.provenance)}</div>` : ''}
+          ${hl.note ? `<p class="rich-card-body">${escHtml(hl.note)}</p>` : ''}
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  // DNA / Heritage Breakdown
+  if (!masked && person.dna?.ethnicity?.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Lineage &amp; DNA Summary</h3>
+      <div class="rich-card">
+        <div class="rich-card-sub" style="margin-bottom:6px">${escHtml(person.dna.provider || 'Heritage Summary')}</div>
+        ${person.dna.ethnicity.map(e => `<div class="dna-bar-row">
+          <div class="dna-bar-top"><span>${escHtml(e.region)}</span><strong>${e.pct}%</strong></div>
+          <div class="origin-track"><div class="origin-fill" style="width:${e.pct}%;background:var(--brass)"></div></div>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  // Vault / Draft Stories + GEDCOM Notes
+  const allStories = !masked ? (person.stories || []) : [];
+  if (allStories.length > 0 || story.notes.length > 0) {
+    html += `<div class="insp-section">
+      <h3>Stories &amp; Notes (${allStories.length + story.notes.length})</h3>
+      ${allStories.map(st => `<div class="note-box">
+        <div class="story-meta"><strong>${escHtml(st.title)}</strong><span>${escHtml([st.author, st.date].filter(Boolean).join(' · '))}</span></div>
+        <div>${escHtml(st.body)}</div>
+      </div>`).join('')}
+      ${story.notes.map(n => `<div class="note-box">${escHtml(n)}</div>`).join('')}
+    </div>`;
+  }
+
+  // Linked GEDCOM Media
+  if (!masked && person.media?.length > 0) {
     html += `<div class="insp-section">
       <h3>Linked GEDCOM Media (${person.media.length})</h3>
       <div class="media-tag-list">
@@ -641,16 +902,8 @@ function openInspector(personId) {
     </div>`;
   }
 
-  if (story.notes.length > 0) {
-    html += `<div class="insp-section">
-      <h3>Stories &amp; Notes (${story.notes.length})</h3>
-      ${story.notes.map(n => `<div class="note-box">${escHtml(n)}</div>`).join('')}
-    </div>`;
-  }
-
+  // Chronological Timeline + Maps + Street View + Trip Replay trigger
   if (story.timeline.length > 0) {
-    const isFictionalPlace = (pl) => /\b(shire|gondor|hobbiton|buckland|michel delving|great smials|brandy hall|longbottom|budgeford|middle-earth)\b/i.test(pl || '');
-    const mapsUrl = (pl) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pl)}`;
     const uniqueRealPlaces = [];
     for (const ev of story.timeline) {
       const pl = (ev.place || '').trim();
@@ -658,19 +911,25 @@ function openInspector(personId) {
         uniqueRealPlaces.push(pl);
       }
     }
+    const hasVaultTrip = (state.tree.trips || []).some(t => (t.participants || []).includes(personId));
+    const personTrip = buildTripFromPerson(state.tree, personId, state.maskLiving);
+    const canReplayTrip = hasVaultTrip || (personTrip && personTrip.stops.length >= 2);
     const journeyLink = uniqueRealPlaces.length >= 2
-      ? `<a class="map-pin-link" href="https://www.google.com/maps/dir/${uniqueRealPlaces.slice(0, 8).map(p => encodeURIComponent(p)).join('/')}" target="_blank" rel="noopener noreferrer" title="Open chronological life journey route in Google Maps">Journey Map (${Math.min(8, uniqueRealPlaces.length)}) ↗</a>`
+      ? `<a class="map-pin-link" href="https://www.google.com/maps/dir/${uniqueRealPlaces.slice(0, 8).map(p => encodeURIComponent(p)).join('/')}" target="_blank" rel="noopener noreferrer" title="Open chronological life journey route in Google Maps">Journey (${Math.min(8, uniqueRealPlaces.length)}) ↗</a>`
+      : '';
+    const replayBtn = canReplayTrip
+      ? `<button class="map-pin-link" type="button" data-replay-person="${escHtml(personId)}">▶ Replay Trip</button>`
       : '';
 
     html += `<div class="insp-section">
       <div class="insp-section-head">
         <h3>Chronological Timeline (${story.timeline.length})</h3>
-        ${journeyLink}
+        <div style="display:flex;gap:5px;flex-wrap:wrap">${replayBtn}${journeyLink}</div>
       </div>
       <ul class="timeline-list">
         ${story.timeline.map(ev => {
           const pl = (ev.place || '').trim();
-          const showMap = Boolean(pl) && !isFictionalPlace(pl);
+          const mapLinks = buildPlaceMapLinks(pl);
           const metaText = [ev.detail, ev.place].filter(Boolean).join(' · ');
           return `<li class="timeline-item">
           <div class="tl-head">
@@ -679,11 +938,28 @@ function openInspector(personId) {
           </div>
           ${metaText ? `<div class="tl-place-row">
             <div class="tl-meta">${escHtml(metaText)}</div>
-            ${showMap ? `<a class="map-pin-link" href="${mapsUrl(pl)}" target="_blank" rel="noopener noreferrer" title="Open address in Google Maps">Map ↗</a>` : ''}
+            ${mapLinks ? `<div class="tl-map-links">
+              <a class="map-pin-link" href="${mapLinks.mapsUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Maps">Map ↗</a>
+              <a class="map-pin-link" href="${mapLinks.streetViewUrl}" target="_blank" rel="noopener noreferrer" title="Open in Google Street View">Street ↗</a>
+            </div>` : ''}
           </div>` : ''}
         </li>`;
         }).join('')}
       </ul>
+    </div>`;
+  }
+
+  // Ancestry.com & Historical Research Deep Links
+  const researchLinks = !masked ? buildResearchLinks(person) : [];
+  if (researchLinks.length > 0 || (!masked && person.ancestryRecords?.length > 0)) {
+    html += `<div class="insp-section">
+      <h3>Ancestry &amp; Archival Research</h3>
+      <div class="rel-chips">
+        ${researchLinks.map(l => `<a class="rel-chip ${l.primary ? 'rel-chip-accent' : ''}" href="${l.url}" target="_blank" rel="noopener noreferrer"><span>${escHtml(l.label)} ↗</span></a>`).join('')}
+      </div>
+      ${person.ancestryRecords?.length > 0 ? `<ul class="source-list" style="margin-top:8px">
+        ${person.ancestryRecords.slice(0, 8).map(r => `<li><a class="ext-link" href="${r.url}" target="_blank" rel="noopener noreferrer">${escHtml(r.title)} ↗</a></li>`).join('')}
+      </ul>` : ''}
     </div>`;
   }
 
@@ -721,7 +997,9 @@ function attachLocalPhotoToSelected(file) {
       const sx = (img.width - minSide) / 2;
       const sy = (img.height - minSide) / 2;
       ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-      person.photoDataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      registry.setDraftPortrait(person.id, dataUrl);
+      syncDraftBadge();
       renderDiagram(true);
       openInspector(person.id);
       showToast(`Attached local portrait for ${displayName(person, state.maskLiving)}!`);
@@ -745,8 +1023,14 @@ function centerTreeOn(personId, recordHistory = true) {
   renderAndFocus(true);
 }
 
-/* ---------- Modals (Tree Health, Kinship, Origins, Privacy) ---------- */
+/* ---------- Modals Lifecycle (with cleanup hook for animations) ---------- */
+let modalCleanupFn = null;
+
 function openModal(title, subtitle, bodyHtml) {
+  if (modalCleanupFn) {
+    try { modalCleanupFn(); } catch {}
+    modalCleanupFn = null;
+  }
   closeDropdowns();
   els.modalTitle.textContent = title;
   els.modalSubtitle.textContent = subtitle;
@@ -755,178 +1039,39 @@ function openModal(title, subtitle, bodyHtml) {
 }
 
 function closeModal() {
+  if (modalCleanupFn) {
+    try { modalCleanupFn(); } catch {}
+    modalCleanupFn = null;
+  }
   els.modalBackdrop.classList.add('hidden');
 }
 
-function showTreeHealthModal() {
-  const audit = auditTreeHealth(state.tree, state.rootId, state.maskLiving);
-  state.healthCache = audit;
-  els.healthScoreChip.textContent = audit.score;
-  els.healthMenuScore.textContent = `${audit.score}/10`;
-
-  const anomalyHtml = audit.anomalies.length === 0
-    ? `<p style="color:var(--ok);font-weight:600;margin:0">Zero date or parent-age anomalies detected across ${audit.totalPeople.toLocaleString()} people.</p>`
-    : `<div class="audit-list">
-        ${audit.anomalies.slice(0, 40).map(a => `
-          <button class="audit-row" type="button" data-modal-jump="${escHtml(a.personId)}">
-            <div>
-              <strong>${escHtml(a.personName)}</strong>
-              <div style="font-size:12px;color:var(--ink-secondary)">${escHtml(a.message)}</div>
-            </div>
-            <span class="sev-pill ${a.severity === 'error' ? 'sev-error' : 'sev-warning'}">${escHtml(a.category)}</span>
-          </button>`).join('')}
-      </div>`;
-
-  const unsourcedHtml = audit.unsourcedAncestors.length === 0
-    ? `<p style="color:var(--ok);font-weight:600;margin:0">Every direct ancestor of the current focus person has at least one documented source citation!</p>`
-    : `<div class="audit-list">
-        ${audit.unsourcedAncestors.slice(0, 30).map(u => `
-          <button class="audit-row" type="button" data-modal-jump="${escHtml(u.personId)}">
-            <div>
-              <strong>${escHtml(u.personName)}</strong>
-              <div style="font-size:12px;color:var(--ink-secondary)">${escHtml(u.lifespan)}</div>
-            </div>
-            <span class="sev-pill sev-info">${escHtml(u.genLabel)}</span>
-          </button>`).join('')}
-      </div>`;
-
-  openModal(
-    'Local Tree Health & Documentation Audit',
-    'Runs 100% locally in your browser — click any flagged person to jump straight to them.',
-    `
-      <div class="stat-row">
-        <div class="stat-tile"><strong>${audit.score} / 10</strong><span>Tree Quality Score</span></div>
-        <div class="stat-tile"><strong>${audit.sourcedPct}%</strong><span>Sourced (${audit.sourcedCount.toLocaleString()})</span></div>
-        <div class="stat-tile"><strong>${audit.unsourcedCount.toLocaleString()}</strong><span>Needs Documentation</span></div>
-        <div class="stat-tile"><strong>${audit.anomalies.length}</strong><span>Date / Age Alerts</span></div>
-      </div>
-      <div class="insp-section">
-        <h3>Date &amp; Parent-Age Anomalies (${audit.anomalies.length})</h3>
-        ${anomalyHtml}
-      </div>
-      <div class="insp-section">
-        <h3>Closest Unsourced Direct Ancestors (${audit.unsourcedAncestors.length})</h3>
-        ${unsourcedHtml}
-      </div>
-    `
-  );
+function openTripReplay(forPersonId = null) {
+  renderTripReplayModal({
+    tree: state.tree,
+    rootId: forPersonId || state.rootId,
+    maskLiving: state.maskLiving,
+    openModal,
+    showToast,
+    onCleanupRegister: (fn) => { modalCleanupFn = fn; },
+  });
 }
 
-function showKinshipModal() {
-  const people = state.tree.list;
-  const defaultA = state.rootId;
-  const defaultB = people.find(p => p.id !== defaultA && p.surname && p.id !== state.selectedId)?.id || people[Math.min(1, people.length - 1)]?.id;
-
-  const optsHtml = (selected) => people
-    .slice()
-    .sort((a, b) => displayName(a, state.maskLiving).localeCompare(displayName(b, state.maskLiving)))
-    .map(p => {
-      const yr = p.birth?.date?.year ? ` (${p.birth.date.year})` : '';
-      return `<option value="${escHtml(p.id)}" ${p.id === selected ? 'selected' : ''}>${escHtml(displayName(p, state.maskLiving))}${yr}</option>`;
-    })
-    .join('');
-
-  openModal(
-    'Kinship Relationship Finder',
-    'Discover the exact family path connecting any two people in your tree.',
-    `
-      <div class="kinship-grid">
-        <div>
-          <label class="section-label" for="kin-a">Person A</label>
-          <select id="kin-a" class="studio-input" style="margin-top:6px">${optsHtml(defaultA)}</select>
-        </div>
-        <div>
-          <label class="section-label" for="kin-b">Person B</label>
-          <select id="kin-b" class="studio-input" style="margin-top:6px">${optsHtml(defaultB)}</select>
-        </div>
-      </div>
-      <div id="kinship-output" class="kinship-result"></div>
-    `
-  );
-
-  function updateKinship() {
-    const idA = document.getElementById('kin-a').value;
-    const idB = document.getElementById('kin-b').value;
-    const res = findKinship(state.tree, idA, idB, state.maskLiving);
-    const out = document.getElementById('kinship-output');
-    if (!res) { out.innerHTML = ''; return; }
-    const pA = displayName(state.tree.individuals.get(idA), state.maskLiving);
-    const pB = displayName(state.tree.individuals.get(idB), state.maskLiving);
-    const chain = res.steps.map((s, idx) => {
-      const btn = `<button class="rel-chip" type="button" data-modal-jump="${escHtml(s.id)}"><strong>${escHtml(s.name)}</strong>${s.lifespan ? ` <small>${escHtml(s.lifespan)}</small>` : ''}</button>`;
-      return idx === 0 ? btn : `<span class="chain-arrow">→ ${escHtml(s.edge)} →</span>${btn}`;
-    }).join('');
-    out.innerHTML = `
-      <div style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:4px"><strong>${escHtml(pB)}</strong> is ${escHtml(pA)}'s:</div>
-      <div class="kinship-headline">${escHtml(res.relationship)}</div>
-      ${chain ? `<div class="kinship-chain">${chain}</div>` : ''}
-    `;
-  }
-
-  document.getElementById('kin-a').addEventListener('change', updateKinship);
-  document.getElementById('kin-b').addEventListener('change', updateKinship);
-  updateKinship();
-}
-
-function showOriginsModal() {
-  const root = state.tree.individuals.get(state.rootId);
-  const data = computeAncestralOrigins(state.tree, state.rootId, 8, state.maskLiving);
-  const maxC = Math.max(1, data.countries[0]?.count || 1);
-
-  const countryBars = data.countries.map(c => {
-    const pct = Math.round((c.count / Math.max(1, data.totalAncestors)) * 100);
-    const widthPct = Math.max(4, Math.round((c.count / maxC) * 100));
-    const flag = c.code !== 'UNKNOWN' ? renderInlineFlagHtml(c.code, 20, 13) : '';
-    const sampleNames = c.people.slice(0, 4).map(p => p.name).join(', ');
-    return `<div class="origin-bar-row">
-      <div class="origin-bar-top">
-        <span class="origin-name-wrap">${flag}<span>${escHtml(c.name)}</span></span>
-        <span>${c.count} ancestor${c.count === 1 ? '' : 's'} (${pct}%)</span>
-      </div>
-      <div class="origin-track"><div class="origin-fill" style="width:${widthPct}%"></div></div>
-      <div style="font-size:11.5px;color:var(--ink-muted)">e.g. ${escHtml(sampleNames)}${c.people.length > 4 ? ` +${c.people.length - 4} more` : ''}</div>
-    </div>`;
-  }).join('');
-
-  const statesHtml = data.usStates.length > 0
-    ? `<div class="insp-section">
-        <h3>Top U.S. States Represented</h3>
-        <div class="rel-chips">
-          ${data.usStates.slice(0, 14).map(s => `<span class="rel-chip"><strong>${escHtml(s.state)}</strong> <small>${s.count}</small></span>`).join('')}
-        </div>
-      </div>`
-    : '';
-
-  openModal(
-    `Ancestral Origins of ${displayName(root, state.maskLiving)}`,
-    `Inferred from birthplaces across ${data.totalAncestors} recorded direct ancestors (up to 8 generations).`,
-    `
-      <div class="insp-section">
-        <h3>Countries &amp; Regions</h3>
-        <div class="audit-list">${countryBars || '<p>No birthplace locations recorded for ancestors yet.</p>'}</div>
-      </div>
-      ${statesHtml}
-    `
-  );
-}
-
-function showPrivacyModal() {
-  openModal(
-    '100% Local · Zero Cloud Privacy Guarantee',
-    'Built specifically with cybersecurity and family privacy first.',
-    `
-      <p style="margin:0;line-height:1.6">
-        <strong>Your family tree file never leaves your computer.</strong> When you open or drag-and-drop a <code>.ged</code> file or attach a local portrait photo, the browser reads and renders everything strictly inside local memory.
-      </p>
-      <ul class="source-list" style="font-size:13px;gap:8px;margin-top:4px">
-        <li><strong>Zero backend servers:</strong> Static client-side studio — there is no server to receive, log, or store uploads.</li>
-        <li><strong>Zero analytics or trackers:</strong> No cookies, no telemetry, no third-party scripts inspecting your tree.</li>
-        <li><strong>Works offline:</strong> Once loaded (or opened via the offline HTML bundle), you can disconnect Wi-Fi completely.</li>
-        <li><strong>Verify it yourself:</strong> Open DevTools → <em>Network</em> while dropping a <code>.ged</code> file — zero outbound requests occur.</li>
-        <li><strong>Living-person protection:</strong> Flip <em>Mask living people</em> in the Style menu before exporting posters.</li>
-      </ul>
-    `
-  );
+function openTreeSwitcher() {
+  renderTreeSwitcherModal({
+    registry,
+    openModal,
+    closeModal,
+    showToast,
+    onTriggerUpload: () => els.gedFileInput.click(),
+    onSelectVault: (vid) => {
+      const entry = registry.setActive(vid);
+      if (entry) activateVaultEntry(entry, false);
+    },
+    onLoadedRemoteVault: (entry) => {
+      activateVaultEntry(entry, false);
+    },
+  });
 }
 
 /* ---------- Instant Fuzzy Search ---------- */
@@ -959,8 +1104,11 @@ function runSearch(query) {
       const flag = p.origin.countryCode ? renderInlineFlagHtml(p.origin.countryCode, 18, 12) : '';
       const avBg = p.sex === 'F' ? 'rgba(159,84,86,0.14)' : 'rgba(45,90,112,0.14)';
       const avFg = p.sex === 'F' ? '#9F5456' : '#2D5A70';
+      const avatarInner = (!state.maskLiving && p.photoDataUrl)
+        ? `<img src="${p.photoDataUrl}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" />`
+        : escHtml(getInitials(p));
       return `<button class="search-item ${idx === 0 ? 'active' : ''}" type="button" role="option" data-search-id="${escHtml(p.id)}">
-        <span class="search-avatar" style="background:${avBg};color:${avFg}">${escHtml(getInitials(p))}</span>
+        <span class="search-avatar" style="background:${avBg};color:${avFg};overflow:hidden">${avatarInner}</span>
         <div class="search-item-main">
           <span class="search-item-name">${escHtml(displayName(p, state.maskLiving))}</span>
           <span class="search-item-meta">${escHtml([life, pl].filter(Boolean).join(' · ') || 'No dates recorded')}</span>
@@ -978,18 +1126,20 @@ function jumpToPerson(personId, centerTree = true) {
   els.searchInput.value = '';
   els.searchIsland.classList.remove('mobile-open');
 
-  if (centerTree) {
-    centerTreeOn(personId, true);
-  }
+  if (centerTree) centerTreeOn(personId, true);
   openInspector(personId);
 }
 
 /* ---------- Wire All Events ---------- */
 function bindEvents() {
+  // Brand Tree Switcher
+  els.brandSwitcherBtn?.addEventListener('click', openTreeSwitcher);
+
   // File open
   const triggerOpen = () => els.gedFileInput.click();
   els.openGedBtn.addEventListener('click', triggerOpen);
   els.bannerUploadBtn.addEventListener('click', triggerOpen);
+  els.bannerTripBtn?.addEventListener('click', () => openTripReplay());
   els.gedFileInput.addEventListener('change', e => {
     const f = e.target.files?.[0];
     if (f) handleFileObject(f);
@@ -997,22 +1147,25 @@ function bindEvents() {
   });
 
   els.dismissBannerBtn.addEventListener('click', () => els.demoBanner.classList.add('hidden'));
-  els.loadDemoBtn.addEventListener('click', () => {
-    loadGedcomText(SHIRE_DEMO_GEDCOM, 'The Shire — Baggins & Took Lineage', true);
-    setStylePanelOpen(false);
-    showToast('Reloaded the Shire Demo Tree.');
+  els.loadDemoBtn.addEventListener('click', async () => {
+    try {
+      const entry = registry.setActive('shire-demo') || await registry.loadDemoVault(DEFAULT_DEMO_VAULT_URL);
+      activateVaultEntry(entry, true);
+      setStylePanelOpen(false);
+      showToast('Switched to the Shire Demo Vault.');
+    } catch {
+      showToast('Could not reload Shire Demo Vault.');
+    }
   });
 
-  // History back button
+  // History back
   els.historyBackBtn.addEventListener('click', () => {
     const prev = state.history.pop();
-    if (prev && state.tree?.individuals.has(prev)) {
-      centerTreeOn(prev, false);
-    }
+    if (prev && state.tree?.individuals.has(prev)) centerTreeOn(prev, false);
     updateBreadcrumbs();
   });
 
-  // Drag & drop anywhere in window (.ged OR theme .json)
+  // Drag & drop anywhere (.ged or theme .json)
   let dragDepth = 0;
   window.addEventListener('dragenter', e => {
     e.preventDefault();
@@ -1032,7 +1185,7 @@ function bindEvents() {
     if (f) handleFileObject(f);
   });
 
-  // Mobile search expand/collapse
+  // Mobile search
   els.mobileSearchBtn.addEventListener('click', () => {
     closeDropdowns();
     els.searchIsland.classList.add('mobile-open');
@@ -1044,7 +1197,33 @@ function bindEvents() {
     els.searchInput.value = '';
   });
 
-  // View tabs (preserves per-view generation depths!)
+  // Time Machine Bar
+  els.tmSlider?.addEventListener('input', e => {
+    stopTimeMachinePlay();
+    state.timeMachineYear = parseInt(e.target.value, 10);
+    updateTimeMachineUi();
+    renderDiagram(true);
+  });
+  els.tmPlayBtn?.addEventListener('click', () => {
+    if (tmTimer) {
+      stopTimeMachinePlay();
+    } else {
+      if (state.timeMachineYear >= state.timeMachineMax) state.timeMachineYear = state.timeMachineMin;
+      els.tmPlayBtn.textContent = '❚❚';
+      tmTimer = setInterval(() => {
+        if (state.timeMachineYear >= state.timeMachineMax) {
+          stopTimeMachinePlay();
+          return;
+        }
+        state.timeMachineYear += 2;
+        updateTimeMachineUi();
+        renderDiagram(true);
+      }, 260);
+    }
+  });
+  els.tmCloseBtn?.addEventListener('click', () => setTimeMachineActive(false));
+
+  // View tabs
   els.viewTabs.forEach(tab => {
     tab.addEventListener('click', () => {
       state.view = tab.dataset.view;
@@ -1057,7 +1236,7 @@ function bindEvents() {
     });
   });
 
-  // Dock quick generation stepper
+  // Quick generation stepper
   els.dockGenMinus.addEventListener('click', () => {
     setCurrentGen(currentGen() - 1);
     renderAndFocus(true);
@@ -1067,11 +1246,10 @@ function bindEvents() {
     renderAndFocus(true);
   });
 
-  // Style Studio popover / mobile bottom sheet
+  // Style panel
   els.toggleStyleBtn.addEventListener('click', e => {
     e.stopPropagation();
-    const isClosed = els.stylePanel.classList.contains('hidden');
-    setStylePanelOpen(isClosed);
+    setStylePanelOpen(els.stylePanel.classList.contains('hidden'));
   });
   els.closeStyleBtn.addEventListener('click', () => setStylePanelOpen(false));
   els.sheetBackdrop.addEventListener('click', () => {
@@ -1079,13 +1257,11 @@ function bindEvents() {
     closeInspector(true);
   });
 
-  // Generations slider
   els.genSlider.addEventListener('input', () => {
     setCurrentGen(parseInt(els.genSlider.value, 10));
     renderAndFocus(true);
   });
 
-  // Fan angle
   els.fanAngleBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       state.fanAngle = parseInt(btn.dataset.angle, 10);
@@ -1094,7 +1270,6 @@ function bindEvents() {
     });
   });
 
-  // Connector style (Curved vs Classic Bracket)
   els.lineStyleBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       state.lineStyle = btn.dataset.line;
@@ -1103,7 +1278,14 @@ function bindEvents() {
     });
   });
 
-  // Built-in & Saved Themes delegation
+  els.crestBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      applyCrestPack(btn.dataset.crest);
+      renderDiagram(true);
+    });
+  });
+
+  // Themes & Custom Builder
   const onThemePick = (e) => {
     const btn = e.target.closest('.theme-card');
     if (!btn) return;
@@ -1126,7 +1308,6 @@ function bindEvents() {
   els.themePicker.addEventListener('click', onThemePick);
   els.customThemesList.addEventListener('click', onThemePick);
 
-  // Interactive Custom Theme Builder
   els.toggleThemeBuilderBtn.addEventListener('click', () => {
     const opening = els.themeBuilder.classList.toggle('hidden') === false;
     els.toggleThemeBuilderBtn.textContent = opening ? 'Done' : '+ Design Theme';
@@ -1176,6 +1357,7 @@ function bindEvents() {
 
   // Display switches
   const wireSwitch = (el, key, refit = false) => {
+    if (!el) return;
     el.addEventListener('change', () => {
       state[key] = el.checked;
       renderDiagram(!refit, refit);
@@ -1189,6 +1371,7 @@ function bindEvents() {
   wireSwitch(els.optPlaces, 'showPlaces');
   wireSwitch(els.optHeaders, 'showHeaders', true);
   wireSwitch(els.optSources, 'showSources');
+  wireSwitch(els.optPets, 'showPets');
   wireSwitch(els.optPosterFrame, 'posterFrame');
   wireSwitch(els.optMaskLiving, 'maskLiving');
 
@@ -1222,13 +1405,12 @@ function bindEvents() {
       item.classList.toggle('active', i === searchActiveIdx);
     });
   });
-
   els.searchResults.addEventListener('click', e => {
     const btn = e.target.closest('[data-search-id]');
     if (btn) jumpToPerson(btn.dataset.searchId, true);
   });
 
-  // Insights & Export dropdown toggles
+  // Explore & Export dropdowns
   els.insightsBtn.addEventListener('click', e => {
     e.stopPropagation();
     const opening = els.insightsDropdown.classList.contains('hidden');
@@ -1238,7 +1420,6 @@ function bindEvents() {
       els.insightsBtn.setAttribute('aria-expanded', 'true');
     }
   });
-
   els.exportBtn.addEventListener('click', e => {
     e.stopPropagation();
     const opening = els.exportDropdown.classList.contains('hidden');
@@ -1263,7 +1444,89 @@ function bindEvents() {
     }
   });
 
-  // Export actions (ALWAYS render framed print-quality poster with no selection halo!)
+  // Explore menu actions
+  els.openTripsBtn?.addEventListener('click', () => openTripReplay());
+  els.openGroupTimelineBtn?.addEventListener('click', () => {
+    renderGroupTimelineModal({
+      tree: state.tree,
+      rootId: state.rootId,
+      maskLiving: state.maskLiving,
+      openModal,
+      onJumpPerson: (pid) => { closeModal(); jumpToPerson(pid, true); },
+    });
+  });
+  els.toggleTimeMachineBtn?.addEventListener('click', () => {
+    closeDropdowns();
+    setTimeMachineActive(!state.timeMachineActive);
+  });
+  els.openHealthBtn.addEventListener('click', () => {
+    showTreeHealthModal({
+      tree: state.tree,
+      rootId: state.rootId,
+      maskLiving: state.maskLiving,
+      openModal,
+      onScoreUpdate: (audit) => {
+        state.healthCache = audit;
+        els.healthScoreChip.textContent = audit.score;
+        els.healthMenuScore.textContent = `${audit.score}/10`;
+      },
+    });
+  });
+  els.openKinshipBtn.addEventListener('click', () => {
+    showKinshipModal({
+      tree: state.tree,
+      rootId: state.rootId,
+      selectedId: state.selectedId,
+      maskLiving: state.maskLiving,
+      openModal,
+    });
+  });
+  els.openOriginsBtn.addEventListener('click', () => {
+    showOriginsModal({
+      tree: state.tree,
+      rootId: state.rootId,
+      maskLiving: state.maskLiving,
+      openModal,
+    });
+  });
+  els.openVeteransBtn?.addEventListener('click', () => {
+    showVeteransAndEchoesModal({
+      tree: state.tree,
+      maskLiving: state.maskLiving,
+      openModal,
+    });
+  });
+  els.openUtilitiesBtn?.addEventListener('click', () => {
+    renderUtilitiesModal({
+      tree: state.tree,
+      rootId: state.rootId,
+      openModal,
+      showToast,
+      onAttachExifPhoto: (pid, item) => {
+        registry.setDraftPortrait(pid, item.previewUrl);
+        if (item.exif?.dateTaken) {
+          registry.addDraftFact(pid, {
+            tag: 'EVEN',
+            label: 'Photo Taken',
+            date: item.exif.dateTaken.slice(0, 10),
+            value: item.fileName,
+            place: item.exif.lat !== null ? `${item.exif.lat.toFixed(4)}, ${item.exif.lng.toFixed(4)}` : '',
+          });
+        }
+        syncDraftBadge();
+        renderDiagram(true);
+        const p = state.tree.individuals.get(pid);
+        showToast(`Attached photo to ${displayName(p, false)}!`);
+      },
+    });
+  });
+  els.openDraftsBtn?.addEventListener('click', () => {
+    renderDraftBasketModal({ registry, openModal, showToast });
+  });
+  els.openVaultsBtn?.addEventListener('click', openTreeSwitcher);
+  els.privacyBadgeBtn.addEventListener('click', () => showPrivacyModal({ openModal }));
+
+  // Export actions
   const exportBaseTitle = () => {
     const root = state.tree?.individuals.get(state.rootId);
     return state.customTitle.trim() || `${state.view}-${displayName(root, state.maskLiving)}`;
@@ -1293,7 +1556,7 @@ function bindEvents() {
     exportPrintPdf(poster.svg, exportBaseTitle());
   });
 
-  // Inspector actions + local portrait upload
+  // Inspector actions
   els.closeInspectorBtn.addEventListener('click', () => closeInspector(true));
   els.inspAvatar.addEventListener('click', () => els.personPhotoInput.click());
   els.personPhotoInput.addEventListener('change', e => {
@@ -1310,6 +1573,23 @@ function bindEvents() {
     showToast(`Centered tree on ${displayName(state.tree.individuals.get(id), state.maskLiving)}`);
   });
 
+  els.inspAddContribBtn?.addEventListener('click', () => {
+    const person = state.tree?.individuals.get(state.selectedId);
+    if (!person) return;
+    renderAddContributionModal({
+      person,
+      registry,
+      openModal,
+      closeModal,
+      showToast,
+      onSaved: () => {
+        syncDraftBadge();
+        renderDiagram(true);
+        openInspector(person.id);
+      },
+    });
+  });
+
   els.inspCopyStoryBtn.addEventListener('click', async () => {
     const txt = els.inspectorBody.dataset.plainText || '';
     try {
@@ -1321,15 +1601,13 @@ function bindEvents() {
   });
 
   els.inspectorBody.addEventListener('click', e => {
-    const btn = e.target.closest('[data-jump-id]');
-    if (btn) openInspector(btn.dataset.jumpId);
+    const jump = e.target.closest('[data-jump-id]');
+    if (jump) { openInspector(jump.dataset.jumpId); return; }
+    const replay = e.target.closest('[data-replay-person]');
+    if (replay) openTripReplay(replay.dataset.replayPerson);
   });
 
-  // Modals
-  els.openHealthBtn.addEventListener('click', showTreeHealthModal);
-  els.openKinshipBtn.addEventListener('click', showKinshipModal);
-  els.openOriginsBtn.addEventListener('click', showOriginsModal);
-  els.privacyBadgeBtn.addEventListener('click', showPrivacyModal);
+  // Modal shell
   els.closeModalBtn.addEventListener('click', closeModal);
   els.modalBackdrop.addEventListener('click', e => {
     if (e.target === els.modalBackdrop) closeModal();
@@ -1419,7 +1697,6 @@ function bindEvents() {
     els.viewport.classList.remove('panning');
 
     if (activePointers.size === 1) {
-      // Seamlessly continue 1-finger pan after lifting second finger from pinch
       const [rem] = activePointers.values();
       panStart = { x: rem.x, y: rem.y, tx: state.tx, ty: state.ty };
       pinchStart = null;
@@ -1432,7 +1709,6 @@ function bindEvents() {
       if (nodeEl?.dataset.personId) {
         openInspector(nodeEl.dataset.personId);
       } else if (!isMobileViewport() && !els.inspector.classList.contains('hidden')) {
-        // Gentle click on empty canvas clears selection & closes inspector
         closeInspector(true);
       }
     }
@@ -1449,7 +1725,6 @@ function bindEvents() {
     }
   });
 
-  // Wheel & Trackpad Pinch-to-Zoom
   els.viewport.addEventListener('wheel', e => {
     e.preventDefault();
     const intensity = e.ctrlKey ? 0.012 : 0.0022;
@@ -1484,13 +1759,21 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('resize', () => {
-    syncBackdrop();
-  });
+  window.addEventListener('resize', () => syncBackdrop());
 }
 
-/* ---------- Boot ---------- */
-loadSavedThemes();
-applyBodyTheme();
-bindEvents();
-loadGedcomText(SHIRE_DEMO_GEDCOM, 'The Shire — Baggins & Took Lineage', true);
+/* ---------- Async Boot (loads real file-backed ./vaults/shire-demo/ via vault-loader.js) ---------- */
+async function boot() {
+  loadSavedThemes();
+  applyBodyTheme();
+  bindEvents();
+  try {
+    const demo = await registry.loadDemoVault(DEFAULT_DEMO_VAULT_URL);
+    activateVaultEntry(demo, true);
+  } catch (err) {
+    console.error('Failed to load initial Shire demo vault:', err);
+    showToast('Drop a .ged file to open your family tree.');
+  }
+}
+
+boot();

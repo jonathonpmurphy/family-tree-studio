@@ -1,0 +1,213 @@
+/**
+ * utilities-modal.js — Clean Tabbed Family Utilities Studio:
+ * 1) Contact Cards (.vcf), Family Birthdays/Anniversaries Calendar (.ics) & Household Mailing CSV
+ * 2) Apple (.vcf) & Google (.csv) Contacts Auditor (100% browser-local!)
+ * 3) EXIF Photo Scanner (extracts DateTimeOriginal & GPS coords locally to link photos to timelines!)
+ * 4) Large-Print "Family Faces & Names" Cognitive / Keepsake Photo Book PDF
+ */
+
+import {
+  exportVCard,
+  exportCalendarIcs,
+  auditContactsAgainstTree,
+  exportHouseholdMailingCsv,
+  parseExifFromJpegBuffer,
+  buildLargePrintPhotoBookHtml,
+} from '../integrations/family-utilities.js';
+import { displayName } from '../core/gedcom-parser.js';
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function downloadBlob(text, filename, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+export function renderUtilitiesModal({ tree, rootId, openModal, showToast, onAttachExifPhoto }) {
+  let activeTab = 'exports';
+  let lastAudit = null;
+  let lastExifResults = [];
+
+  openModal(
+    'Family Utilities & Exports',
+    '100% browser-local contact cards, birthday calendars, contact audits, EXIF photo context & keepsake books.',
+    '<div id="util-modal-root"></div>'
+  );
+
+  const root = document.getElementById('util-modal-root');
+  const slug = (tree.meta?.treeName || 'family').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  const livingCount = tree.list.filter(p => p.isLiving).length;
+  const peopleForBook = livingCount > 0 ? tree.list.filter(p => p.isLiving) : tree.list.slice(0, 24);
+
+  function draw() {
+    let body = '';
+    if (activeTab === 'exports') {
+      body = `
+        <div class="util-grid">
+          <div class="util-card">
+            <h3>📇 Contact Cards (.vcf)</h3>
+            <p>Import into iPhone, Android, Mac, or Google Contacts with birthdays, addresses, portraits &amp; computed kinship notes.</p>
+            <div class="util-actions">
+              <button id="u-vcf-living" class="btn-pill btn-pill-primary" type="button">Living (${livingCount || tree.list.length})</button>
+              <button id="u-vcf-all" class="btn-pill btn-pill-secondary" type="button">Entire Tree (${tree.list.length})</button>
+            </div>
+          </div>
+          <div class="util-card">
+            <h3>📅 Family Calendar (.ics)</h3>
+            <p>One-click yearly recurring birthdays &amp; wedding anniversaries for Apple Calendar or Google Calendar.</p>
+            <div class="util-actions">
+              <button id="u-ics-living" class="btn-pill btn-pill-primary" type="button">Birthdays &amp; Anniversaries</button>
+              <button id="u-ics-all" class="btn-pill btn-pill-secondary" type="button">+ Ancestor Memorials</button>
+            </div>
+          </div>
+          <div class="util-card">
+            <h3>✉️ Holiday Card Mailing List (.csv)</h3>
+            <p>Automatically deduplicates living spouses sharing an address into clean household labels for Avery or Minted.</p>
+            <div class="util-actions">
+              <button id="u-mail-csv" class="btn-pill btn-pill-primary" type="button">Download Household CSV</button>
+            </div>
+          </div>
+          <div class="util-card">
+            <h3>📖 Large-Print Faces &amp; Names Book</h3>
+            <p>High-contrast printable photo &amp; relationship cue book — tailored for memory care and kids learning family names.</p>
+            <div class="util-actions">
+              <button id="u-photo-book" class="btn-pill btn-pill-primary" type="button">Open Printable Book (${peopleForBook.length})</button>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (activeTab === 'audit') {
+      body = `
+        <div class="util-card">
+          <h3>🔍 Audit Apple or Google Contacts Locally</h3>
+          <p>Export your contacts as <code>.vcf</code> (iPhone/Mac/iCloud) or <code>.csv</code> (Google Contacts) and drop it below. Nothing ever leaves your browser.</p>
+          <input id="u-audit-file" type="file" accept=".vcf,.csv,text/vcard,text/csv" class="studio-input" />
+        </div>
+        ${lastAudit ? `
+          <div class="stat-row">
+            <div class="stat-tile"><strong>${lastAudit.totalContactsParsed}</strong><span>Contacts Scanned</span></div>
+            <div class="stat-tile"><strong>${lastAudit.matchedCount}</strong><span>Matched in Tree</span></div>
+            <div class="stat-tile"><strong>${lastAudit.birthdayMismatches.length}</strong><span>Birthday Conflicts</span></div>
+            <div class="stat-tile"><strong>${lastAudit.missingBirthdaysInContacts.length}</strong><span>Missing Birthdays</span></div>
+          </div>
+          ${lastAudit.birthdayMismatches.length ? `<div class="insp-section"><h3>Birthday Conflicts</h3><div class="audit-list">${lastAudit.birthdayMismatches.map(m => `<div class="audit-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">Tree: ${esc(m.treeBirthday)} vs Contacts: ${esc(m.contactBirthday)}</div></div><span class="sev-pill sev-error">Mismatch</span></div>`).join('')}</div></div>` : ''}
+          ${lastAudit.missingBirthdaysInContacts.length ? `<div class="insp-section"><h3>Missing Birthdays in Your Phone (${lastAudit.missingBirthdaysInContacts.length})</h3><div class="audit-list">${lastAudit.missingBirthdaysInContacts.slice(0, 15).map(m => `<div class="audit-row"><div><strong>${esc(m.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">Tree Birthday: ${esc(m.treeBirthday)}</div></div><span class="sev-pill sev-info">Can Enrich</span></div>`).join('')}</div></div>` : ''}
+          ${lastAudit.contactsNotInTree.length ? `<div class="insp-section"><h3>Contacts Sharing Family Surnames Not Yet in Tree (${lastAudit.contactsNotInTree.length})</h3><div class="audit-list">${lastAudit.contactsNotInTree.slice(0, 15).map(c => `<div class="audit-row"><div><strong>${esc(c.name)}</strong><div style="font-size:12px;color:var(--ink-secondary)">${esc(c.email || c.address || 'In your address book')}</div></div><span class="sev-pill sev-warning">Not in Tree</span></div>`).join('')}</div></div>` : ''}
+        ` : ''}
+      `;
+    } else if (activeTab === 'exif') {
+      const sortedPeople = tree.list.slice().sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)));
+      body = `
+        <div class="util-card">
+          <h3>📷 Smart Photo EXIF &amp; Geo-Context Scanner</h3>
+          <p>Select one or more JPEG photos from your device, Apple Photos picker, or folder. Reads capture date &amp; GPS coordinates 100% locally so you can tag people and auto-enrich timelines.</p>
+          <input id="u-exif-files" type="file" accept="image/jpeg,image/*" multiple class="studio-input" />
+        </div>
+        ${lastExifResults.length ? `<div class="audit-list">${lastExifResults.map((r, idx) => `
+          <div class="util-card" style="display:flex;gap:12px;align-items:center">
+            <img src="${r.previewUrl}" alt="${esc(r.fileName)}" style="width:60px;height:60px;border-radius:10px;object-fit:cover;flex-shrink:0" />
+            <div style="flex:1;min-width:0">
+              <strong style="display:block;font-size:13px">${esc(r.fileName)}</strong>
+              <div style="font-size:12px;color:var(--ink-secondary)">
+                ${r.exif.dateTaken ? `📅 ${esc(r.exif.dateTaken)}` : 'No EXIF date'}
+                ${r.exif.lat !== null ? ` · 📍 <a href="https://www.google.com/maps/search/?api=1&query=${r.exif.lat.toFixed(5)},${r.exif.lng.toFixed(5)}" target="_blank" rel="noopener noreferrer">${r.exif.lat.toFixed(3)}, ${r.exif.lng.toFixed(3)} ↗</a>` : ''}
+              </div>
+              <div style="display:flex;gap:6px;margin-top:6px">
+                <select class="studio-input exif-person-sel" data-idx="${idx}" style="padding:5px 8px;font-size:12px">
+                  <option value="">Attach portrait to person…</option>
+                  ${sortedPeople.slice(0, 200).map(p => `<option value="${esc(p.id)}">${esc(displayName(p, false))}</option>`).join('')}
+                </select>
+                <button class="btn-pill btn-pill-primary exif-attach-btn" data-idx="${idx}" type="button" style="height:30px;font-size:11.5px">Attach</button>
+              </div>
+            </div>
+          </div>`).join('')}</div>` : ''}
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="seg-control" style="margin-bottom:4px">
+        <button class="seg-btn ${activeTab === 'exports' ? 'active' : ''}" data-utab="exports" type="button">Contacts, Calendar &amp; Book</button>
+        <button class="seg-btn ${activeTab === 'audit' ? 'active' : ''}" data-utab="audit" type="button">Contacts Auditor</button>
+        <button class="seg-btn ${activeTab === 'exif' ? 'active' : ''}" data-utab="exif" type="button">EXIF Photo Scanner</button>
+      </div>
+      ${body}
+    `;
+
+    root.querySelectorAll('[data-utab]').forEach(btn => {
+      btn.addEventListener('click', () => { activeTab = btn.dataset.utab; draw(); });
+    });
+
+    root.querySelector('#u-vcf-living')?.addEventListener('click', () => {
+      const target = livingCount > 0 ? tree.list.filter(p => p.isLiving) : tree.list;
+      downloadBlob(exportVCard(tree, target, { referenceRootId: rootId }), `${slug}-contacts.vcf`, 'text/vcard;charset=utf-8');
+      showToast(`Exported ${target.length} contact cards (.vcf)!`);
+    });
+    root.querySelector('#u-vcf-all')?.addEventListener('click', () => {
+      downloadBlob(exportVCard(tree, tree.list, { referenceRootId: rootId }), `${slug}-all-contacts.vcf`, 'text/vcard;charset=utf-8');
+      showToast(`Exported ${tree.list.length} contact cards (.vcf)!`);
+    });
+    root.querySelector('#u-ics-living')?.addEventListener('click', () => {
+      downloadBlob(exportCalendarIcs(tree, { livingOnly: livingCount > 0 }), `${slug}-birthdays.ics`, 'text/calendar;charset=utf-8');
+      showToast('Downloaded Family Birthdays & Anniversaries Calendar (.ics)!');
+    });
+    root.querySelector('#u-ics-all')?.addEventListener('click', () => {
+      downloadBlob(exportCalendarIcs(tree, { livingOnly: false, includeMemorials: true }), `${slug}-full-calendar.ics`, 'text/calendar;charset=utf-8');
+      showToast('Downloaded Full Family Calendar with Memorials (.ics)!');
+    });
+    root.querySelector('#u-mail-csv')?.addEventListener('click', () => {
+      downloadBlob(exportHouseholdMailingCsv(tree, { livingOnly: livingCount > 0 }), `${slug}-households.csv`, 'text/csv;charset=utf-8');
+      showToast('Downloaded deduplicated Household Mailing List (.csv)!');
+    });
+    root.querySelector('#u-photo-book')?.addEventListener('click', () => {
+      const html = buildLargePrintPhotoBookHtml(tree, peopleForBook, { referenceRootId: rootId });
+      const win = window.open('', '_blank', 'width=980,height=800');
+      if (win) { win.document.open(); win.document.write(html); win.document.close(); }
+      else { downloadBlob(html, `${slug}-faces-and-names-book.html`, 'text/html;charset=utf-8'); showToast('Downloaded Printable Keepsake Book HTML!'); }
+    });
+    root.querySelector('#u-audit-file')?.addEventListener('change', async e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      lastAudit = auditContactsAgainstTree(tree, txt, f.name);
+      draw();
+      showToast(`Audited ${lastAudit.totalContactsParsed} contacts locally!`);
+    });
+    root.querySelector('#u-exif-files')?.addEventListener('change', async e => {
+      const files = Array.from(e.target.files || []).slice(0, 12);
+      lastExifResults = [];
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        const exif = parseExifFromJpegBuffer(new Uint8Array(buf));
+        const previewUrl = await new Promise(res => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result || ''));
+          fr.readAsDataURL(f);
+        });
+        lastExifResults.push({ fileName: f.name, exif, previewUrl, file: f });
+      }
+      draw();
+      showToast(`Scanned EXIF metadata on ${lastExifResults.length} photo(s) locally!`);
+    });
+    root.querySelectorAll('.exif-attach-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.idx, 10);
+        const sel = root.querySelector(`.exif-person-sel[data-idx="${idx}"]`);
+        const pid = sel?.value;
+        if (!pid) { showToast('Select a person first.'); return; }
+        const item = lastExifResults[idx];
+        if (onAttachExifPhoto) onAttachExifPhoto(pid, item);
+      });
+    });
+  }
+
+  draw();
+}

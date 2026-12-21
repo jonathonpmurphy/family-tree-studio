@@ -1,8 +1,10 @@
 /**
- * gedcom.js — Blazing-fast, 100% client-side GEDCOM 5.5.1 & 7.0 parser.
- * Tested against 9.6 MB / 216,000+ line Ancestry.com exports (<150ms in browser).
- * Handles CONC/CONT continuations, Ancestry custom tags (_MILT, _APID, _TREE),
- * rich life events, source citation counts, living detection, and multi-marriage families.
+ * gedcom-parser.js — Fast, 100% client-side GEDCOM 5.5.1 & 7.0 parser.
+ * v3 upgrades:
+ * - Namespaced Entity IDs (`vaultId:nodeId`) for zero-leakage multi-tree federation
+ * - Automatic Ancestry.com deep-link extraction (`HEAD._TREE.RIN` + `INDI @P...@` + `SOUR._APID`)
+ * - Full media (`OBJE`), address (`ADDR`), physical description (`DSCR`), military (`_MILT`),
+ *   stories, pets, works, heirlooms, DNA summaries, and typed relation edge slots.
  */
 
 import { detectPlaceOrigin } from './places.js';
@@ -47,10 +49,6 @@ const EVENT_LABELS = {
   RELI: 'Religion',
 };
 
-/**
- * Parse GEDCOM & Ancestry freeform date strings ("4 May 1925", "August 6, 1961",
- * "ABT 1842", "BET 1850 AND 1855", "1999-2006", "SR 1368") into structured sortable fields.
- */
 export function parseGedcomDate(raw) {
   if (!raw || typeof raw !== 'string') {
     return { raw: '', year: null, month: null, day: null, sortKey: null, approx: false, display: '' };
@@ -58,7 +56,6 @@ export function parseGedcomDate(raw) {
   const s = raw.trim();
   const approx = /^(abt|about|est|cal|bef|before|aft|after|bet|between|c\.|ca\.|~)/i.test(s);
 
-  // Extract 3-4 digit year (supports Shire Reckoning SR 1368 or 1700-2026)
   const yearMatches = s.match(/\b(\d{3,4})\b/g);
   let year = null;
   if (yearMatches) {
@@ -113,9 +110,7 @@ function parseName(rawName, givn, surn) {
     }
   }
 
-  if (!clean && (given || surname)) {
-    clean = [given, surname].filter(Boolean).join(' ');
-  }
+  if (!clean && (given || surname)) clean = [given, surname].filter(Boolean).join(' ');
   if (!clean) clean = 'Unknown';
 
   if (!given && !surname && clean !== 'Unknown') {
@@ -131,12 +126,24 @@ function parseName(rawName, givn, surn) {
   return { full: clean, given, surname };
 }
 
-/**
- * Main GEDCOM parser. Returns a clean graph object:
- * { meta, individuals: Map<id, Person>, families: Map<id, Family>, sources: Map<id, Source>, list: Person[], stats }
- */
-export function parseGedcom(text, fileName = 'Family Tree.ged') {
+function parseAncestryApid(rawApid, sourceTitle) {
+  // Ancestry _APID format: "1,6224::12345678" or "6224::12345678"
+  const m = String(rawApid || '').trim().match(/(?:^|,)(\d+)::(\d+)/);
+  if (!m) return null;
+  const dbId = m[1];
+  const recId = m[2];
+  return {
+    apid: rawApid.trim(),
+    dbId,
+    recId,
+    title: sourceTitle || `Ancestry Record #${dbId}`,
+    url: `https://www.ancestry.com/discoveryui-content/view/${recId}:${dbId}`,
+  };
+}
+
+export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const vaultId = options.vaultId || 'local';
   const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const lines = cleanText.split(/\r?\n/);
 
@@ -146,28 +153,27 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
   const notes = new Map();
   const media = new Map();
   const meta = {
+    vaultId,
     fileName,
     treeName: fileName.replace(/\.ged$/i, '').replace(/[_-]+/g, ' '),
     sourceApp: '',
     gedcomVersion: '',
     exportDate: '',
+    ancestryTreeId: null,
     isDemo: false,
   };
 
-  // Stack-free fast parser over level 0, 1, 2, 3+
   let recType = null;
-  let recId = null;
   let curObj = null;
   let lvl1Tag = null;
+  let lvl2Tag = null;
   let curEvent = null;
   let curNoteTarget = null;
-  let curSourCite = null;
   let curInlineMedia = null;
+  let lastSourceRef = null;
 
   function flushEvent() {
-    if (curEvent && curObj && recType === 'INDI') {
-      curObj.events.push(curEvent);
-    } else if (curEvent && curObj && recType === 'FAM') {
+    if (curEvent && curObj && (recType === 'INDI' || recType === 'FAM')) {
       curObj.events.push(curEvent);
     }
     curEvent = null;
@@ -181,8 +187,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     const line = lines[i];
     if (!line || line.length < 3) continue;
 
-    // Parse "<level> [@xref@] <tag> [value]"
-    let sp1 = line.indexOf(' ');
+    const sp1 = line.indexOf(' ');
     if (sp1 === -1) continue;
     const lvl = parseInt(line.slice(0, sp1), 10);
     if (Number.isNaN(lvl)) continue;
@@ -194,41 +199,33 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     let val = '';
     let xref = null;
 
-    if (lvl === 0 && rest.charCodeAt(0) === 64) { // '@'
+    if (lvl === 0 && rest.charCodeAt(0) === 64) {
       const sp2 = rest.indexOf(' ');
       if (sp2 === -1) continue;
       xref = rest.slice(0, sp2);
       const afterXref = rest.slice(sp2 + 1).trimStart();
       const sp3 = afterXref.indexOf(' ');
-      if (sp3 === -1) {
-        tag = afterXref;
-        val = '';
-      } else {
-        tag = afterXref.slice(0, sp3);
-        val = afterXref.slice(sp3 + 1);
-      }
+      if (sp3 === -1) { tag = afterXref; val = ''; }
+      else { tag = afterXref.slice(0, sp3); val = afterXref.slice(sp3 + 1); }
     } else {
       const sp2 = rest.indexOf(' ');
-      if (sp2 === -1) {
-        tag = rest;
-        val = '';
-      } else {
-        tag = rest.slice(0, sp2);
-        val = rest.slice(sp2 + 1);
-      }
+      if (sp2 === -1) { tag = rest; val = ''; }
+      else { tag = rest.slice(0, sp2); val = rest.slice(sp2 + 1); }
     }
 
     if (lvl === 0) {
       flushEvent();
       recType = tag;
-      recId = xref;
       lvl1Tag = null;
+      lvl2Tag = null;
       curNoteTarget = null;
-      curSourCite = null;
+      lastSourceRef = null;
 
       if (tag === 'INDI' && xref) {
         curObj = {
           id: xref,
+          vaultId,
+          uid: `${vaultId}:${xref}`,
           rawName: '',
           givn: '',
           surn: '',
@@ -241,12 +238,21 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
           burial: null,
           events: [],
           notes: [],
+          stories: [],
           mediaIds: [],
           inlineMedia: [],
           media: [],
           photoDataUrl: null,
-          famc: [], // Family IDs where child
-          fams: [], // Family IDs where spouse
+          pets: [],
+          works: [],
+          heirlooms: [],
+          dna: null,
+          relations: [],
+          ancestryUrl: null,
+          ancestryApids: [],
+          ancestryRecords: [],
+          famc: [],
+          fams: [],
           sourceIds: new Set(),
           citationCount: 0,
           origin: { countryCode: null, countryName: null, state: null, cleanPlace: '' },
@@ -256,6 +262,8 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       } else if (tag === 'FAM' && xref) {
         curObj = {
           id: xref,
+          vaultId,
+          uid: `${vaultId}:${xref}`,
           husb: null,
           wife: null,
           children: [],
@@ -281,23 +289,28 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       continue;
     }
 
-    // Header metadata
     if (recType === 'HEAD') {
       if (lvl === 1) {
         lvl1Tag = tag;
+        lvl2Tag = null;
         if (tag === 'DATE' && val) meta.exportDate = val.trim();
         if (tag === 'SOUR' && val) meta.sourceApp = val.trim();
       } else if (lvl === 2) {
+        lvl2Tag = tag;
         if (lvl1Tag === 'SOUR' && tag === '_TREE' && val) meta.treeName = val.trim();
         if (lvl1Tag === 'SOUR' && tag === 'NAME' && val) meta.sourceApp = val.trim();
         if (lvl1Tag === 'GEDC' && tag === 'VERS' && val) meta.gedcomVersion = val.trim();
+      } else if (lvl === 3) {
+        if (lvl1Tag === 'SOUR' && lvl2Tag === '_TREE' && tag === 'RIN' && val) {
+          const digits = val.trim().replace(/[^0-9]/g, '');
+          if (digits) meta.ancestryTreeId = digits;
+        }
       }
       continue;
     }
 
     if (!curObj) continue;
 
-    // Source record
     if (recType === 'SOUR') {
       if (lvl === 1 && tag === 'TITL') { curObj.title = val; curNoteTarget = { obj: curObj, key: 'title' }; }
       else if (lvl === 1 && tag === 'AUTH') { curObj.author = val; curNoteTarget = { obj: curObj, key: 'author' }; }
@@ -308,7 +321,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       continue;
     }
 
-    // Top-level Note record
     if (recType === 'NOTE') {
       if (tag === 'CONC' || tag === 'CONT') {
         curObj.text += (tag === 'CONT' ? '\n' : '') + val;
@@ -316,7 +328,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       continue;
     }
 
-    // Top-level Media Object record (Ancestry & GEDCOM 5.5.1/7.0)
     if (recType === 'OBJE') {
       if (lvl === 1) {
         lvl1Tag = tag;
@@ -343,13 +354,13 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       continue;
     }
 
-    // Individual record
     if (recType === 'INDI') {
       if (lvl === 1) {
         flushEvent();
         lvl1Tag = tag;
+        lvl2Tag = null;
         curNoteTarget = null;
-        curSourCite = null;
+        lastSourceRef = null;
 
         if (tag === 'NAME') {
           if (!curObj.rawName) curObj.rawName = val;
@@ -361,15 +372,15 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
           curObj.fams.push(val.trim());
         } else if (tag === 'SOUR') {
           curObj.citationCount++;
-          if (val) curObj.sourceIds.add(val.trim());
-          curSourCite = { id: val.trim(), page: '' };
+          if (val) {
+            const ref = val.trim();
+            curObj.sourceIds.add(ref);
+            lastSourceRef = ref;
+          }
         } else if (tag === 'OBJE') {
           const ref = (val || '').trim();
-          if (ref.startsWith('@')) {
-            curObj.mediaIds.push(ref);
-          } else {
-            curInlineMedia = { id: `inline_${curObj.inlineMedia.length}`, file: '', form: '', title: '', description: '', mtype: 'portrait', date: '', place: '' };
-          }
+          if (ref.startsWith('@')) curObj.mediaIds.push(ref);
+          else curInlineMedia = { id: `inline_${curObj.inlineMedia.length}`, file: '', form: '', title: '', description: '', mtype: 'portrait', date: '', place: '' };
         } else if (tag === 'NOTE') {
           const noteEntry = { text: val || '' };
           curObj.notes.push(noteEntry);
@@ -386,13 +397,16 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
           };
         }
       } else if (lvl === 2) {
+        lvl2Tag = tag;
         if (lvl1Tag === 'NAME') {
           if (tag === 'GIVN' && !curObj.givn) curObj.givn = val;
           else if (tag === 'SURN' && !curObj.surn) curObj.surn = val;
           else if (tag === 'SOUR') {
             curObj.citationCount++;
-            if (val) curObj.sourceIds.add(val.trim());
+            if (val) { const ref = val.trim(); curObj.sourceIds.add(ref); lastSourceRef = ref; }
           }
+        } else if (lvl1Tag === 'SOUR' && tag === '_APID' && val) {
+          curObj.ancestryApids.push({ apid: val.trim(), sourceId: lastSourceRef });
         } else if (lvl1Tag === 'OBJE' && curInlineMedia) {
           if (tag === 'FILE') curInlineMedia.file = val.trim();
           else if (tag === 'FORM') curInlineMedia.form = val.trim().toLowerCase();
@@ -413,23 +427,26 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
           } else if (tag === 'SOUR') {
             curObj.citationCount++;
             if (val) {
-              curObj.sourceIds.add(val.trim());
-              curEvent.sources.push(val.trim());
+              const ref = val.trim();
+              curObj.sourceIds.add(ref);
+              curEvent.sources.push(ref);
+              lastSourceRef = ref;
             }
           }
         }
       } else if (lvl >= 3) {
         if ((tag === 'CONC' || tag === 'CONT') && curNoteTarget) {
           curNoteTarget.obj[curNoteTarget.key] += (tag === 'CONT' ? '\n' : '') + val;
+        } else if (tag === '_APID' && val) {
+          curObj.ancestryApids.push({ apid: val.trim(), sourceId: lastSourceRef });
         } else if (tag === 'SOUR') {
           curObj.citationCount++;
-          if (val) curObj.sourceIds.add(val.trim());
+          if (val) { const ref = val.trim(); curObj.sourceIds.add(ref); lastSourceRef = ref; }
         }
       }
       continue;
     }
 
-    // Family record
     if (recType === 'FAM') {
       if (lvl === 1) {
         flushEvent();
@@ -470,7 +487,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
 
   flushEvent();
 
-  // Post-process individuals & families
   const currentYear = new Date().getFullYear();
 
   for (const fam of families.values()) {
@@ -484,7 +500,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     person.given = parsed.given;
     person.surname = parsed.surname;
 
-    // Resolve top-level NOTE references (@N123@)
     person.notes = person.notes
       .map(n => {
         const t = n.text.trim();
@@ -493,7 +508,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       })
       .filter(Boolean);
 
-    // Resolve OBJE media records linked to this individual
     const resolvedMedia = [];
     for (const mid of person.mediaIds) {
       if (media.has(mid)) resolvedMedia.push(media.get(mid));
@@ -503,27 +517,39 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     }
     person.media = resolvedMedia;
 
+    // Build automatic Ancestry.com profile & record deep links when present!
+    if (meta.ancestryTreeId) {
+      const pidMatch = person.id.match(/^@[PI](\d+)@$/i);
+      if (pidMatch) {
+        person.ancestryUrl = `https://www.ancestry.com/family-tree/person/tree/${meta.ancestryTreeId}/person/${pidMatch[1]}/facts`;
+      }
+    }
+    const seenRecs = new Set();
+    for (const entry of person.ancestryApids) {
+      const sTitle = entry.sourceId ? (sources.get(entry.sourceId)?.title || '') : '';
+      const rec = parseAncestryApid(entry.apid, sTitle);
+      if (rec && !seenRecs.has(rec.url)) {
+        seenRecs.add(rec.url);
+        person.ancestryRecords.push(rec);
+      }
+    }
+
     person.birth = person.events.find(e => e.tag === 'BIRT') || person.events.find(e => e.tag === 'BAPM' || e.tag === 'CHR') || null;
     person.death = person.events.find(e => e.tag === 'DEAT') || null;
     person.burial = person.events.find(e => e.tag === 'BURI') || null;
 
-    // Infer country / state origin from birth place first, then early residence / burial
     const birthPlace = person.birth?.place || '';
     let origin = detectPlaceOrigin(birthPlace);
     if (!origin.countryCode) {
       for (const ev of person.events) {
         if (ev.place) {
           const cand = detectPlaceOrigin(ev.place);
-          if (cand.countryCode) {
-            origin = cand;
-            break;
-          }
+          if (cand.countryCode) { origin = cand; break; }
         }
       }
     }
     person.origin = origin;
 
-    // Infer likely living status (for Privacy Mask toggle!)
     const hasDeath = Boolean(person.death || person.burial || person.events.some(e => e.tag === 'PROB'));
     const bYear = person.birth?.date?.year ?? null;
     const isShire = person.origin.countryCode === 'SHIRE' || person.origin.countryCode === 'GONDOR';
@@ -539,7 +565,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       person.isLiving = false;
     }
 
-    // Sort events chronologically
     person.events.sort((a, b) => {
       const order = { BIRT: 1, BAPM: 2, CHR: 2, DEAT: 98, BURI: 99, PROB: 100 };
       const sa = a.date?.sortKey ?? (order[a.tag] ? order[a.tag] * 1000000 : 50000000);
@@ -547,7 +572,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       return sa - sb;
     });
 
-    // Attach search haystack
     person._search = [
       person.name,
       person.birth?.date?.display || '',
@@ -559,7 +583,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     ].join(' ').toLowerCase();
   }
 
-  // Second pass on living heuristic for undated people whose parents were born > 1925
   for (const person of individuals.values()) {
     if (!person.isLiving && !person.death && !person.burial && !person.birth?.date?.year) {
       const parents = getParents(person, families, individuals);
@@ -568,9 +591,6 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
     }
   }
 
-  // Pick smart default root person:
-  // If first INDI in Ancestry export has parents (common: tree owner is #1!), prefer them;
-  // otherwise pick the individual with the deepest ancestor chain.
   const list = Array.from(individuals.values());
   let defaultRootId = list[0]?.id || null;
   if (list.length > 0) {
@@ -581,10 +601,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
       let bestScore = -1;
       for (const p of list.slice(0, 250)) {
         const score = countAncestorDepth(p.id, individuals, families, 0, new Set());
-        if (score > bestScore) {
-          bestScore = score;
-          defaultRootId = p.id;
-        }
+        if (score > bestScore) { bestScore = score; defaultRootId = p.id; }
       }
     }
   }
@@ -592,11 +609,17 @@ export function parseGedcom(text, fileName = 'Family Tree.ged') {
   const parseMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
 
   return {
+    vaultId,
     meta,
+    manifest: null,
     individuals,
     families,
     sources,
     media,
+    trips: [],
+    eventsCatalog: [],
+    heirlooms: [],
+    pets: [],
     list,
     defaultRootId,
     stats: {
@@ -619,10 +642,7 @@ export function getSiblings(person, families, individuals) {
     for (const cid of fam.children) {
       if (seen.has(cid)) continue;
       const sib = individuals.get(cid);
-      if (sib) {
-        seen.add(cid);
-        res.push(sib);
-      }
+      if (sib) { seen.add(cid); res.push(sib); }
     }
   }
   return res.sort((a, b) => (a.birth?.date?.year || 9999) - (b.birth?.date?.year || 9999));
@@ -636,21 +656,26 @@ export function getParents(person, families, individuals) {
     if (!fam) continue;
     if (fam.husb && individuals.has(fam.husb)) res.push(individuals.get(fam.husb));
     if (fam.wife && individuals.has(fam.wife)) res.push(individuals.get(fam.wife));
-    if (res.length > 0) break; // Primary birth family
+    if (res.length > 0) break;
   }
   return res;
 }
 
 export function getParentPair(person, families, individuals) {
   if (!person) return { father: null, mother: null, family: null };
+  let father = null;
+  let mother = null;
+  let firstFam = null;
+  // Support federated vaults where father & mother may live in separate joined parent families!
   for (const fid of person.famc) {
     const fam = families.get(fid);
     if (!fam) continue;
-    const father = fam.husb ? individuals.get(fam.husb) || null : null;
-    const mother = fam.wife ? individuals.get(fam.wife) || null : null;
-    if (father || mother) return { father, mother, family: fam };
+    if (!firstFam) firstFam = fam;
+    if (!father && fam.husb && individuals.has(fam.husb)) father = individuals.get(fam.husb);
+    if (!mother && fam.wife && individuals.has(fam.wife)) mother = individuals.get(fam.wife);
+    if (father && mother) break;
   }
-  return { father: null, mother: null, family: null };
+  return { father, mother, family: firstFam };
 }
 
 export function getSpousesAndChildren(person, families, individuals) {
@@ -688,7 +713,7 @@ export function formatLifespan(person, maskLiving = false) {
   const b = person.birth?.date?.year;
   const d = person.death?.date?.year;
   if (b && d) return `${b} – ${d}`;
-  if (b) return person.death ? `b. ${b}` : `b. ${b}`;
+  if (b) return `b. ${b}`;
   if (d) return `d. ${d}`;
   return '';
 }

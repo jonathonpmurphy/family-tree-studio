@@ -1,0 +1,54 @@
+{
+  "@I1@": {
+    "provider": "Shire Archival Lineage",
+    "haplogroupPaternal": "Baggins-Harfoot",
+    "haplogroupMaternal": "Took-Fallohide / Buckland-Stoor",
+    "confirmedMatches": 6,
+    "ethnicity": [
+      {
+        "region": "Harfoot (Westfarthing)",
+        "pct": 44
+      },
+      {
+        "region": "Fallohide (Took & Bolger)",
+        "pct": 34
+      },
+      {
+        "region": "Stoor (Buckland & Marish)",
+        "pct": 22
+      }
+    ]
+  },
+  "@I21@": {
+    "provider": "Shire Archival Lineage",
+    "haplogroupPaternal": "Baggins-Harfoot",
+    "haplogroupMaternal": "Took-Fallohide",
+    "confirmedMatches": 5,
+    "ethnicity": [
+      {
+        "region": "Harfoot (Hobbiton)",
+        "pct": 50
+      },
+      {
+        "region": "Fallohide (Great Smials)",
+        "pct": 50
+      }
+    ]
+  },
+  "@I37@": {
+    "provider": "Shire Archival Lineage",
+    "haplogroupPaternal": "Gamgee-Harfoot",
+    "haplogroupMaternal": "Goodchild-Harfoot",
+    "confirmedMatches": 4,
+    "ethnicity": [
+      {
+        "region": "Harfoot (Westfarthing)",
+        "pct": 88
+      },
+      {
+        "region": "Stoor (Southfarthing)",
+        "pct": 12
+      }
+    ]
+  }
+}

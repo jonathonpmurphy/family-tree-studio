@@ -1,0 +1,821 @@
+/**
+ * analytics.js — v3 Client-Side Genealogy Intelligence & Storytelling Engine:
+ * 1) Auto "Life Story" Chronological Biography & Copyable Draft
+ * 2) Tree Health & Documentation Auditor (Score / 10, impossible parent ages, unsourced ancestors)
+ * 3) BFS + LCA Kinship Relationship Finder
+ * 4) Ancestral Origins Breakdown (Countries & US States)
+ * 5) Multi-Person Group Story Timeline (Parallel Lifelines, Shared Years Overlap, Historical Anchors)
+ * 6) Tree Time Machine Year Scrubber Snapshot (Alive/Age/Residence in any Year)
+ * 7) "At Your Age..." Parallel Mirror (What an ancestor was doing at your exact age)
+ * 8) Veterans Honor Roll & Family Echoes / Superlatives / Ocean Crossings
+ * 9) Deterministic Transport Mode Inference & Person Trip Builder
+ */
+
+import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from './gedcom-parser.js';
+
+const WORLD_ERA_ANCHORS = [
+  { year: 1776, label: 'U.S. Declaration of Independence' },
+  { year: 1845, label: 'Great Irish Famine begins' },
+  { year: 1861, label: 'American Civil War begins' },
+  { year: 1892, label: 'Ellis Island opens' },
+  { year: 1914, label: 'World War I begins' },
+  { year: 1929, label: 'Great Depression begins' },
+  { year: 1945, label: 'End of World War II' },
+  { year: 1969, label: 'Apollo 11 Moon Landing' },
+  { year: 1989, label: 'Fall of the Berlin Wall' },
+  { year: 2001, label: 'Dawn of the 21st Century' },
+];
+
+const SHIRE_ERA_ANCHORS = [
+  { year: 1147, label: 'Battle of Greenfields (Bullroarer Took)' },
+  { year: 1341, label: 'Quest of Erebor ("There and Back Again")' },
+  { year: 1401, label: 'Bilbo\'s Eleventy-First Birthday Party' },
+  { year: 1418, label: 'The Fellowship Departs Rivendell' },
+  { year: 1419, label: 'Downfall of Barad-dûr & Scouring of the Shire' },
+  { year: 1421, label: 'Ring-bearers Sail from the Grey Havens' },
+];
+
+export function generationLabel(gen) {
+  if (gen === 0) return 'Selected Person';
+  if (gen === 1) return 'Parents';
+  if (gen === 2) return 'Grandparents';
+  if (gen === 3) return 'Great-Grandparents';
+  const n = gen - 2;
+  const suffix = n === 2 ? 'nd' : n === 3 ? 'rd' : 'th';
+  return `${n}${suffix} Great-Grandparents`;
+}
+
+export function generateLifeStory(person, tree, maskLiving = false) {
+  if (!person) return null;
+  const masked = maskLiving && person.isLiving;
+  const name = displayName(person, maskLiving);
+  const { father, mother } = getParentPair(person, tree.families, tree.individuals);
+  const spouseGroups = getSpousesAndChildren(person, tree.families, tree.individuals);
+
+  if (masked) {
+    return {
+      name,
+      summary: `${name} is marked as living. Turn off "Mask living people" in Style to view personal details locally.`,
+      timeline: [],
+      notes: [],
+      sources: [],
+      plainText: `${name} (Living — details hidden by Privacy Mode)`,
+    };
+  }
+
+  const timeline = [];
+  for (const ev of person.events) {
+    timeline.push({
+      tag: ev.tag,
+      label: ev.label,
+      date: ev.date?.display || '',
+      year: ev.date?.year ?? null,
+      sortKey: ev.date?.sortKey ?? (ev.tag === 'BIRT' ? 0 : ev.tag === 'DEAT' ? 99999998 : ev.tag === 'BURI' ? 99999999 : 50000000),
+      place: ev.place || '',
+      detail: ev.value || '',
+      notes: (ev.notes || []).map(n => n.text).filter(Boolean),
+    });
+  }
+
+  for (const g of spouseGroups) {
+    const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'spouse';
+    if (g.family.marriage) {
+      const m = g.family.marriage;
+      timeline.push({
+        tag: 'MARR',
+        label: `Married ${spName}`,
+        date: m.date?.display || '',
+        year: m.date?.year ?? null,
+        sortKey: m.date?.sortKey ?? 45000000,
+        place: m.place || '',
+        detail: '',
+        notes: [],
+      });
+    } else if (g.spouse) {
+      timeline.push({
+        tag: 'MARR',
+        label: `Partner / Spouse: ${spName}`,
+        date: '',
+        year: null,
+        sortKey: 45000000,
+        place: '',
+        detail: '',
+        notes: [],
+      });
+    }
+
+    for (const ch of g.children) {
+      const cName = displayName(ch, maskLiving);
+      const b = ch.birth;
+      timeline.push({
+        tag: 'CHILD',
+        label: `Child born: ${cName}`,
+        date: b?.date?.display || '',
+        year: b?.date?.year ?? null,
+        sortKey: b?.date?.sortKey ?? 48000000,
+        place: b?.place || '',
+        detail: '',
+        notes: [],
+      });
+    }
+  }
+
+  timeline.sort((a, b) => a.sortKey - b.sortKey);
+
+  const parts = [];
+  const bDate = person.birth?.date?.display;
+  const bPlace = person.birth?.place;
+  const bPrep = bDate && /^\d{3,4}$/.test(bDate.trim()) ? 'in' : 'on';
+  let intro = `${name}`;
+  if (bDate && bPlace) intro += ` was born ${bPrep} ${bDate} in ${bPlace}`;
+  else if (bDate) intro += ` was born ${bPrep} ${bDate}`;
+  else if (bPlace) intro += ` was born in ${bPlace}`;
+  else intro += ` appears in the family archive`;
+
+  if (father && mother) {
+    intro += `, the ${person.sex === 'F' ? 'daughter' : person.sex === 'M' ? 'son' : 'child'} of ${displayName(father, maskLiving)} and ${displayName(mother, maskLiving)}.`;
+  } else if (father) {
+    intro += `, child of ${displayName(father, maskLiving)}.`;
+  } else if (mother) {
+    intro += `, child of ${displayName(mother, maskLiving)}.`;
+  } else {
+    intro += '.';
+  }
+  parts.push(intro);
+
+  const occus = person.events.filter(e => e.tag === 'OCCU' && e.value).map(e => e.value);
+  if (occus.length > 0) parts.push(`Recorded occupations / roles: ${[...new Set(occus)].join('; ')}.`);
+
+  if (spouseGroups.length > 0) {
+    const spDesc = spouseGroups.map(g => {
+      const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'their spouse';
+      const my = g.family.marriage?.date?.display ? ` (${g.family.marriage.date.display})` : '';
+      const chCount = g.children.length;
+      return `${spName}${my}${chCount ? ` — ${chCount} ${chCount === 1 ? 'child' : 'children'}` : ''}`;
+    });
+    parts.push(`Family: Married ${spDesc.join('; ')}.`);
+  }
+
+  if (person.death) {
+    const dDate = person.death.date?.display;
+    const dPlace = person.death.place;
+    const dPrep = dDate && /^\d{3,4}$/.test(dDate.trim()) ? 'in' : 'on';
+    const bY = person.birth?.date?.year;
+    const dY = person.death.date?.year;
+    const ageStr = bY && dY && dY >= bY ? ` at age ${dY - bY}` : '';
+    if (dDate && dPlace) parts.push(`Passed away ${dPrep} ${dDate} in ${dPlace}${ageStr}.`);
+    else if (dDate) parts.push(`Passed away ${dPrep} ${dDate}${ageStr}.`);
+    else if (dPlace) parts.push(`Passed away in ${dPlace}${ageStr}.`);
+  }
+
+  const resolvedSources = Array.from(person.sourceIds || [])
+    .map(sid => tree.sources.get(sid)?.title || sid)
+    .filter(Boolean);
+
+  const draftLines = [
+    `LIFE STORY: ${name.toUpperCase()}`,
+    formatLifespan(person, maskLiving) ? `(${formatLifespan(person, maskLiving)})` : '',
+    '',
+    parts.join(' '),
+    '',
+  ];
+  if (person.notes.length > 0) {
+    draftLines.push('NOTES:');
+    for (const n of person.notes) draftLines.push(`• ${n}`);
+    draftLines.push('');
+  }
+  if (person.stories?.length > 0) {
+    draftLines.push('FAMILY MEMORIES:');
+    for (const st of person.stories) draftLines.push(`• ${st.title || 'Memory'}: ${st.body}`);
+    draftLines.push('');
+  }
+  if (timeline.length > 0) {
+    draftLines.push('CHRONOLOGICAL TIMELINE:');
+    for (const item of timeline) {
+      const bits = [item.date, item.label, item.detail, item.place].filter(Boolean);
+      draftLines.push(`• ${bits.join(' — ')}`);
+    }
+    draftLines.push('');
+  }
+  if (resolvedSources.length > 0) {
+    draftLines.push(`DOCUMENTED SOURCES (${person.citationCount} citations across ${resolvedSources.length} records):`);
+    for (const s of resolvedSources.slice(0, 20)) draftLines.push(`• ${s}`);
+  }
+
+  return {
+    name,
+    summary: parts.join(' '),
+    timeline,
+    notes: person.notes,
+    sources: resolvedSources,
+    plainText: draftLines.join('\n').trim(),
+  };
+}
+
+export function auditTreeHealth(tree, rootId, maskLiving = false) {
+  const anomalies = [];
+  const unsourcedAncestors = [];
+  let sourcedCount = 0;
+  let datedCount = 0;
+
+  const ancestorGen = new Map();
+  if (rootId && tree.individuals.has(rootId)) {
+    const q = [{ id: rootId, gen: 0 }];
+    while (q.length > 0) {
+      const { id, gen } = q.shift();
+      if (ancestorGen.has(id) || gen > 8) continue;
+      ancestorGen.set(id, gen);
+      const p = tree.individuals.get(id);
+      const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+      if (father) q.push({ id: father.id, gen: gen + 1 });
+      if (mother) q.push({ id: mother.id, gen: gen + 1 });
+    }
+  }
+
+  for (const p of tree.individuals.values()) {
+    const isShire = p.origin.countryCode === 'SHIRE' || p.origin.countryCode === 'GONDOR';
+    if (p.citationCount > 0) sourcedCount++;
+    if (p.birth?.date?.year || p.death?.date?.year) datedCount++;
+
+    const pName = displayName(p, maskLiving);
+    const bY = p.birth?.date?.year;
+    const dY = p.death?.date?.year;
+
+    if (bY && dY && dY < bY) {
+      anomalies.push({ severity: 'error', category: 'Date Anomaly', personId: p.id, personName: pName, message: `Death year (${dY}) is earlier than birth year (${bY}).` });
+    }
+    if (!isShire && bY && dY && (dY - bY) > 112) {
+      anomalies.push({ severity: 'warning', category: 'Lifespan Check', personId: p.id, personName: pName, message: `Recorded lifespan of ${dY - bY} years (${bY}–${dY}) — verify dates.` });
+    }
+    if (bY) {
+      const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+      if (mother?.birth?.date?.year) {
+        const mAge = bY - mother.birth.date.year;
+        const maxMom = isShire ? 86 : 56;
+        if (mAge < 13 || mAge > maxMom) {
+          anomalies.push({ severity: 'error', category: 'Parent Age Check', personId: p.id, personName: pName, message: `Mother (${displayName(mother, maskLiving)}) would be age ${mAge} at ${pName}'s birth (${bY}).` });
+        }
+      }
+      if (father?.birth?.date?.year) {
+        const fAge = bY - father.birth.date.year;
+        const maxDad = isShire ? 95 : 80;
+        if (fAge < 13 || fAge > maxDad) {
+          anomalies.push({ severity: 'warning', category: 'Parent Age Check', personId: p.id, personName: pName, message: `Father (${displayName(father, maskLiving)}) would be age ${fAge} at ${pName}'s birth (${bY}).` });
+        }
+      }
+      if (mother?.death?.date?.year && bY > mother.death.date.year) {
+        anomalies.push({ severity: 'error', category: 'Parent Date Check', personId: p.id, personName: pName, message: `Born (${bY}) after mother's recorded death (${mother.death.date.year}).` });
+      }
+    }
+    if (ancestorGen.has(p.id) && p.citationCount === 0 && !p.isLiving) {
+      const g = ancestorGen.get(p.id);
+      unsourcedAncestors.push({ personId: p.id, personName: pName, gen: g, genLabel: generationLabel(g), lifespan: formatLifespan(p, maskLiving) || 'No dates' });
+    }
+  }
+
+  unsourcedAncestors.sort((a, b) => a.gen - b.gen);
+  anomalies.sort((a, b) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1));
+
+  const total = Math.max(1, tree.individuals.size);
+  const sourcedPct = Math.round((sourcedCount / total) * 100);
+  const datedPct = Math.round((datedCount / total) * 100);
+  const errorPenalty = Math.min(2.5, anomalies.filter(a => a.severity === 'error').length * 0.15);
+  const score = Math.max(1.0, Math.min(10.0, (sourcedPct * 0.065 + datedPct * 0.035) - errorPenalty));
+
+  return {
+    score: score.toFixed(1),
+    totalPeople: tree.individuals.size,
+    sourcedCount,
+    unsourcedCount: tree.individuals.size - sourcedCount,
+    sourcedPct,
+    datedPct,
+    anomalies,
+    unsourcedAncestors,
+  };
+}
+
+export function findKinship(tree, startId, targetId, maskLiving = false) {
+  if (!startId || !targetId || !tree.individuals.has(startId) || !tree.individuals.has(targetId)) return null;
+  if (startId === targetId) {
+    const p = tree.individuals.get(startId);
+    return { relationship: 'Same Person', steps: [{ id: startId, name: displayName(p, maskLiving), edge: 'Start' }] };
+  }
+
+  const ancA = collectAncestorsMap(tree, startId, 10);
+  const ancB = collectAncestorsMap(tree, targetId, 10);
+
+  let bestLCA = null;
+  for (const [aid, infoA] of ancA.entries()) {
+    if (ancB.has(aid)) {
+      const infoB = ancB.get(aid);
+      const dist = infoA.depth + infoB.depth;
+      if (!bestLCA || dist < bestLCA.dist) {
+        bestLCA = { id: aid, up: infoA.depth, down: infoB.depth, pathUp: infoA.path, pathDown: infoB.path, dist };
+      }
+    }
+  }
+
+  if (bestLCA) {
+    const targetPerson = tree.individuals.get(targetId);
+    const label = labelBloodKinship(bestLCA.up, bestLCA.down, targetPerson.sex);
+    const fullPathIds = [...bestLCA.pathUp, ...bestLCA.pathDown.slice(0, -1).reverse()];
+    const steps = fullPathIds.map((id, idx) => {
+      const p = tree.individuals.get(id);
+      let edge = 'Start';
+      if (idx > 0) edge = idx < bestLCA.pathUp.length ? 'Parent' : 'Child';
+      return { id, name: displayName(p, maskLiving), lifespan: formatLifespan(p, maskLiving), edge };
+    });
+    return { relationship: label, steps };
+  }
+
+  const visited = new Set([startId]);
+  const queue = [{ id: startId, path: [{ id: startId, edge: 'Start' }] }];
+
+  while (queue.length > 0) {
+    const { id, path } = queue.shift();
+    if (path.length > 14) continue;
+    const p = tree.individuals.get(id);
+    if (!p) continue;
+
+    const neighbors = [];
+    const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+    if (father) neighbors.push({ id: father.id, edge: 'Father' });
+    if (mother) neighbors.push({ id: mother.id, edge: 'Mother' });
+    for (const g of getSpousesAndChildren(p, tree.families, tree.individuals)) {
+      if (g.spouse) neighbors.push({ id: g.spouse.id, edge: 'Spouse' });
+      for (const ch of g.children) neighbors.push({ id: ch.id, edge: 'Child' });
+    }
+    for (const rel of p.relations || []) {
+      neighbors.push({ id: rel.targetId, edge: rel.label || rel.type || 'Friend' });
+    }
+
+    for (const nb of neighbors) {
+      if (visited.has(nb.id)) continue;
+      const nextPath = [...path, nb];
+      if (nb.id === targetId) {
+        const steps = nextPath.map(s => {
+          const sp = tree.individuals.get(s.id);
+          return { id: s.id, name: displayName(sp, maskLiving), lifespan: formatLifespan(sp, maskLiving), edge: s.edge };
+        });
+        return { relationship: summarizeGeneralPath(nextPath), steps };
+      }
+      visited.add(nb.id);
+      queue.push({ id: nb.id, path: nextPath });
+    }
+  }
+
+  return { relationship: 'No direct connection found in this tree', steps: [] };
+}
+
+function collectAncestorsMap(tree, startId, maxDepth) {
+  const map = new Map();
+  const queue = [{ id: startId, depth: 0, path: [startId] }];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    if (map.has(cur.id) || cur.depth > maxDepth) continue;
+    map.set(cur.id, cur);
+    const p = tree.individuals.get(cur.id);
+    if (!p) continue;
+    const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+    if (father && !map.has(father.id)) queue.push({ id: father.id, depth: cur.depth + 1, path: [...cur.path, father.id] });
+    if (mother && !map.has(mother.id)) queue.push({ id: mother.id, depth: cur.depth + 1, path: [...cur.path, mother.id] });
+  }
+  return map;
+}
+
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function labelBloodKinship(up, down, targetSex) {
+  const isM = targetSex === 'M';
+  const isF = targetSex === 'F';
+  if (up === 0 && down === 0) return 'Same Person';
+  if (down === 0) {
+    if (up === 1) return isM ? 'Father' : isF ? 'Mother' : 'Parent';
+    if (up === 2) return isM ? 'Grandfather' : isF ? 'Grandmother' : 'Grandparent';
+    const greats = up - 2;
+    const prefix = greats === 1 ? 'Great-' : `${ordinal(greats)} Great-`;
+    return `${prefix}${isM ? 'Grandfather' : isF ? 'Grandmother' : 'Grandparent'}`;
+  }
+  if (up === 0) {
+    if (down === 1) return isM ? 'Son' : isF ? 'Daughter' : 'Child';
+    if (down === 2) return isM ? 'Grandson' : isF ? 'Granddaughter' : 'Grandchild';
+    const greats = down - 2;
+    const prefix = greats === 1 ? 'Great-' : `${ordinal(greats)} Great-`;
+    return `${prefix}${isM ? 'Grandson' : isF ? 'Granddaughter' : 'Grandchild'}`;
+  }
+  if (up === 1 && down === 1) return isM ? 'Brother' : isF ? 'Sister' : 'Sibling';
+  if (up === 1 && down > 1) {
+    const base = isM ? 'Nephew' : isF ? 'Niece' : 'Nibling';
+    if (down === 2) return base;
+    if (down === 3) return `Great-${base}`;
+    return `${ordinal(down - 2)} Great-${base}`;
+  }
+  if (down === 1 && up > 1) {
+    const base = isM ? 'Uncle' : isF ? 'Aunt' : 'Aunt / Uncle';
+    if (up === 2) return base;
+    if (up === 3) return `Great-${base}`;
+    return `${ordinal(up - 2)} Great-${base}`;
+  }
+  const cousinNum = Math.min(up, down) - 1;
+  const removed = Math.abs(up - down);
+  const base = `${ordinal(cousinNum)} Cousin`;
+  if (removed === 0) return base;
+  if (removed === 1) return `${base} Once Removed`;
+  if (removed === 2) return `${base} Twice Removed`;
+  return `${base} ${removed}× Removed`;
+}
+
+function summarizeGeneralPath(path) {
+  const edges = path.slice(1).map(s => s.edge);
+  if (edges.length === 1 && edges[0] === 'Spouse') return 'Spouse';
+  if (edges.length === 1) return edges[0];
+  if (edges.length === 2 && edges[0] === 'Spouse' && (edges[1] === 'Father' || edges[1] === 'Mother')) return `${edges[1]}-in-Law`;
+  if (edges.length === 2 && edges[0] === 'Child' && edges[1] === 'Spouse') return 'Child-in-Law';
+  return `Connected in ${edges.length} steps (${edges.join(' → ')})`;
+}
+
+export function computeAncestralOrigins(tree, rootId, maxGen = 8, maskLiving = false) {
+  const countries = new Map();
+  const usStates = new Map();
+  const visited = new Set();
+
+  if (rootId && tree.individuals.has(rootId)) {
+    const q = [{ id: rootId, gen: 0 }];
+    while (q.length > 0) {
+      const { id, gen } = q.shift();
+      if (visited.has(id) || gen > maxGen) continue;
+      visited.add(id);
+      const p = tree.individuals.get(id);
+      if (gen > 0) {
+        const code = p.origin.countryCode || 'UNKNOWN';
+        const name = p.origin.countryName || 'Unrecorded / Other';
+        if (!countries.has(code)) countries.set(code, { code, name, count: 0, people: [] });
+        const entry = countries.get(code);
+        entry.count++;
+        entry.people.push({ id: p.id, name: displayName(p, maskLiving), gen });
+
+        if (p.origin.state) {
+          usStates.set(p.origin.state, (usStates.get(p.origin.state) || 0) + 1);
+        }
+      }
+      const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+      if (father) q.push({ id: father.id, gen: gen + 1 });
+      if (mother) q.push({ id: mother.id, gen: gen + 1 });
+    }
+  }
+
+  return {
+    totalAncestors: Math.max(0, visited.size - 1),
+    countries: Array.from(countries.values()).sort((a, b) => b.count - a.count),
+    usStates: Array.from(usStates.entries()).map(([state, count]) => ({ state, count })).sort((a, b) => b.count - a.count),
+  };
+}
+
+/**
+ * Multi-Person Group Story Timeline (2-12 people):
+ * Parallel lifelines, exact shared-years overlap, interleaved chronological milestones + era anchors!
+ */
+export function buildGroupStoryTimeline(tree, personIds, opts = {}) {
+  const maskLiving = Boolean(opts.maskLiving);
+  const currentYear = new Date().getFullYear();
+  const isShireTree = tree.list.some(p => p.origin.countryCode === 'SHIRE');
+  const maxDefaultEnd = isShireTree ? 1422 : currentYear;
+
+  const palette = ['#1E4237', '#2D5A70', '#9F5456', '#9B7A38', '#5B4B8A', '#2B7A78', '#B85D3B', '#3E6B48'];
+  const people = [];
+  const milestones = [];
+
+  personIds.slice(0, 12).forEach((pid, idx) => {
+    const p = tree.individuals.get(pid);
+    if (!p) return;
+    const masked = maskLiving && p.isLiving;
+    const name = displayName(p, maskLiving);
+    const color = palette[idx % palette.length];
+    const birthYear = masked ? null : (p.birth?.date?.year ?? null);
+    const deathYear = masked ? null : (p.death?.date?.year ?? null);
+    const eventYears = (p.events || []).map(e => e.date?.year).filter(y => typeof y === 'number');
+    const maxEventYear = eventYears.length ? Math.max(...eventYears) : null;
+    const baseEnd = deathYear ?? (birthYear ? Math.min(maxDefaultEnd, birthYear + (isShireTree ? 131 : 95)) : maxDefaultEnd);
+    const endYear = maxEventYear ? Math.max(baseEnd, maxEventYear) : baseEnd;
+    const startYear = birthYear ?? (deathYear ? deathYear - 70 : maxDefaultEnd - 50);
+
+    people.push({
+      id: p.id,
+      name,
+      color,
+      startYear,
+      endYear,
+      birthYear,
+      deathYear,
+      lifespan: formatLifespan(p, maskLiving),
+    });
+
+    if (masked) return;
+    const story = generateLifeStory(p, tree, maskLiving);
+    for (const ev of story.timeline) {
+      if (ev.year === null && !ev.date) continue;
+      const age = birthYear && ev.year ? ev.year - birthYear : null;
+      milestones.push({
+        type: 'event',
+        personId: p.id,
+        personName: name,
+        color,
+        year: ev.year,
+        date: ev.date || (ev.year ? String(ev.year) : ''),
+        sortKey: ev.sortKey || (ev.year ? ev.year * 10000 : 50000000),
+        label: ev.label,
+        detail: ev.detail,
+        place: ev.place,
+        age: age !== null && age >= 0 ? age : null,
+      });
+    }
+    for (const st of p.stories || []) {
+      const y = parseInt(String(st.date || '').match(/\d{3,4}/)?.[0] || '', 10) || null;
+      milestones.push({
+        type: 'story',
+        personId: p.id,
+        personName: name,
+        color,
+        year: y,
+        date: st.date || (y ? String(y) : 'Story'),
+        sortKey: y ? y * 10000 + 500 : (birthYear ? (birthYear + 25) * 10000 : 50000000),
+        label: st.title || 'Family Memory',
+        detail: st.body,
+        author: st.author || '',
+        place: st.place || '',
+        age: birthYear && y && y >= birthYear ? y - birthYear : null,
+      });
+    }
+  });
+
+  // Compute global span & exact shared-years overlap across ALL selected people
+  const minYear = people.length ? Math.min(...people.map(p => p.startYear)) : 1900;
+  const maxYear = people.length ? Math.max(...people.map(p => p.endYear)) : maxDefaultEnd;
+  const overlapStart = people.length ? Math.max(...people.map(p => p.startYear)) : 0;
+  const overlapEnd = people.length ? Math.min(...people.map(p => p.endYear)) : 0;
+  const overlapYears = Math.max(0, overlapEnd - overlapStart);
+
+  // Inject subtle historical era anchors within span
+  const anchors = (isShireTree ? SHIRE_ERA_ANCHORS : WORLD_ERA_ANCHORS)
+    .filter(a => a.year >= minYear && a.year <= maxYear);
+  for (const a of anchors) {
+    milestones.push({
+      type: 'era',
+      personId: null,
+      personName: isShireTree ? 'Middle-earth History' : 'World History',
+      color: '#9B7A38',
+      year: a.year,
+      date: String(a.year),
+      sortKey: a.year * 10000 + 1,
+      label: a.label,
+      detail: '',
+      place: '',
+      age: null,
+    });
+  }
+
+  milestones.sort((a, b) => a.sortKey - b.sortKey);
+
+  return {
+    people,
+    minYear,
+    maxYear,
+    overlap: {
+      start: overlapYears > 0 ? overlapStart : null,
+      end: overlapYears > 0 ? overlapEnd : null,
+      years: overlapYears,
+    },
+    milestones,
+  };
+}
+
+/**
+ * Tree "Time Machine" Year Scrubber:
+ * Computes living status, exact age, and latest residence for every person in `year`.
+ */
+export function computeTimeMachineSnapshot(tree, year) {
+  const byId = new Map();
+  let aliveCount = 0;
+  const isShireTree = tree.list.some(p => p.origin.countryCode === 'SHIRE');
+  const maxLifespan = isShireTree ? 131 : 102;
+
+  for (const p of tree.individuals.values()) {
+    const bY = p.birth?.date?.year ?? null;
+    const dY = p.death?.date?.year ?? null;
+    let status = 'unknown';
+    let age = null;
+
+    if (bY !== null) {
+      if (year < bY) {
+        status = 'unborn';
+      } else if (dY !== null && year > dY) {
+        status = 'deceased';
+      } else if (dY === null && (year - bY) > maxLifespan) {
+        status = 'deceased';
+      } else {
+        status = 'alive';
+        age = year - bY;
+        aliveCount++;
+      }
+    } else if (dY !== null) {
+      status = year > dY ? 'deceased' : (year >= dY - 85 ? 'alive' : 'unborn');
+      if (status === 'alive') aliveCount++;
+    }
+
+    let residence = '';
+    if (status === 'alive') {
+      const datedPlaces = (p.events || []).filter(e => e.place && (e.date?.year ?? 9999) <= year);
+      if (datedPlaces.length > 0) residence = datedPlaces[datedPlaces.length - 1].place;
+      else if (p.birth?.place) residence = p.birth.place;
+    }
+
+    byId.set(p.id, { status, age, residence });
+  }
+
+  return { year, aliveCount, byId };
+}
+
+/**
+ * "At Your Age..." Parallel Mirror:
+ * Shows what `targetId` was experiencing at `subjectId`'s current (or provided) age!
+ */
+export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
+  const subject = tree.individuals.get(subjectId);
+  const target = tree.individuals.get(targetId);
+  if (!subject || !target) return null;
+
+  const currentYear = new Date().getFullYear();
+  const subBirth = subject.birth?.date?.year;
+  const subAge = opts.referenceAge ?? (subBirth ? Math.max(1, Math.min(95, (subject.death?.date?.year || currentYear) - subBirth)) : 35);
+  const tgtBirth = target.birth?.date?.year;
+  if (!tgtBirth) return null;
+
+  const targetYear = tgtBirth + subAge;
+  const tgtDeath = target.death?.date?.year;
+  const livedPastAge = !tgtDeath || targetYear <= tgtDeath;
+
+  const highlights = [];
+  for (const ev of target.events || []) {
+    const ey = ev.date?.year;
+    if (ey !== null && Math.abs(ey - targetYear) <= 4) {
+      highlights.push({ year: ey, label: ev.label, detail: ev.value || '', place: ev.place || '' });
+    }
+  }
+  const spGroups = getSpousesAndChildren(target, tree.families, tree.individuals);
+  let kidsByThen = 0;
+  for (const g of spGroups) {
+    const my = g.family.marriage?.date?.year;
+    if (my && Math.abs(my - targetYear) <= 4) {
+      highlights.push({ year: my, label: `Married ${g.spouse ? g.spouse.name : 'spouse'}`, detail: '', place: g.family.marriage.place || '' });
+    }
+    for (const ch of g.children) {
+      if (ch.birth?.date?.year && ch.birth.date.year <= targetYear) kidsByThen++;
+    }
+  }
+  if (kidsByThen > 0) {
+    highlights.push({ year: targetYear, label: `Parent of ${kidsByThen} ${kidsByThen === 1 ? 'child' : 'children'} by age ${subAge}`, detail: '', place: '' });
+  }
+  if (highlights.length === 0) {
+    const snap = computeTimeMachineSnapshot(tree, targetYear).byId.get(targetId);
+    highlights.push({
+      year: targetYear,
+      label: livedPastAge ? `Living in ${snap?.residence || target.birth?.place || 'recorded hometown'}` : `Had passed away in ${tgtDeath}`,
+      detail: '',
+      place: snap?.residence || '',
+    });
+  }
+
+  return {
+    subjectName: subject.name,
+    targetName: target.name,
+    age: subAge,
+    targetYear,
+    livedPastAge,
+    highlights,
+  };
+}
+
+/**
+ * Veterans Honor Roll — auto-extracted from `_MILT` service records & military notes!
+ */
+export function computeVeteransRoll(tree, maskLiving = false) {
+  const vets = [];
+  for (const p of tree.individuals.values()) {
+    if (maskLiving && p.isLiving) continue;
+    const miltEvents = (p.events || []).filter(e => e.tag === '_MILT');
+    if (miltEvents.length === 0) continue;
+    vets.push({
+      id: p.id,
+      name: displayName(p, maskLiving),
+      lifespan: formatLifespan(p, maskLiving),
+      origin: p.origin,
+      records: miltEvents.map(e => ({
+        date: e.date?.display || '',
+        detail: e.value || e.label || 'Military Service',
+        place: e.place || '',
+      })),
+    });
+  }
+  vets.sort((a, b) => (a.records[0]?.date || '9999').localeCompare(b.records[0]?.date || '9999'));
+  return vets;
+}
+
+/**
+ * Family Echoes & Superlatives — Longest-Lived, Earliest, Top Surnames, Occupations, Ocean Crossings, Birthday Months!
+ */
+export function computeFamilyEchoes(tree, maskLiving = false) {
+  const lifespans = [];
+  const earliest = [];
+  const surnames = new Map();
+  const occupations = new Map();
+  const oceanCrossings = [];
+  const birthdayMonths = new Map();
+
+  for (const p of tree.individuals.values()) {
+    if (maskLiving && p.isLiving) continue;
+    const name = displayName(p, maskLiving);
+    const bY = p.birth?.date?.year;
+    const dY = p.death?.date?.year;
+    if (bY && dY && dY >= bY && (dY - bY) <= 135) {
+      lifespans.push({ id: p.id, name, age: dY - bY, span: `${bY}–${dY}` });
+    }
+    if (bY) earliest.push({ id: p.id, name, year: bY, place: p.birth?.place || '' });
+    if (p.surname) surnames.set(p.surname, (surnames.get(p.surname) || 0) + 1);
+    if (p.birth?.date?.month) {
+      const m = p.birth.date.month;
+      if (!birthdayMonths.has(m)) birthdayMonths.set(m, []);
+      birthdayMonths.get(m).push({ id: p.id, name, day: p.birth.date.day });
+    }
+    for (const ev of p.events || []) {
+      if (ev.tag === 'OCCU' && ev.value) {
+        const key = ev.value.trim();
+        occupations.set(key, (occupations.get(key) || 0) + 1);
+      }
+      if (ev.tag === 'IMMI' || ev.tag === 'EMIG' || /arrival|departure|voyage/i.test(ev.label || '')) {
+        oceanCrossings.push({ id: p.id, name, date: ev.date?.display || '', label: ev.label, place: ev.place || '' });
+      }
+    }
+  }
+
+  lifespans.sort((a, b) => b.age - a.age);
+  earliest.sort((a, b) => a.year - b.year);
+
+  return {
+    longestLived: lifespans.slice(0, 8),
+    earliestDocumented: earliest.slice(0, 8),
+    topSurnames: Array.from(surnames.entries()).map(([surname, count]) => ({ surname, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    topOccupations: Array.from(occupations.entries()).map(([occupation, count]) => ({ occupation, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    oceanCrossings: oceanCrossings.slice(0, 20),
+    birthdayMonths: Array.from(birthdayMonths.entries()).map(([month, people]) => ({ month, people })).sort((a, b) => a.month - b.month),
+  };
+}
+
+/**
+ * Deterministic transport mode inference from leg distance (miles) & optional duration (hours).
+ */
+export function inferTransportMode(miles, hours = null) {
+  const speed = hours && hours > 0 ? miles / hours : null;
+  if (miles < 3) return { id: 'walk', label: 'On Foot', emoji: '🚶' };
+  if (miles > 400 || (speed !== null && speed > 120)) return { id: 'flight', label: 'Flight', emoji: '✈️' };
+  return { id: 'drive', label: 'Road Trip', emoji: '🚗' };
+}
+
+/**
+ * Deterministically builds a playable Trip Replay from any individual's chronological places.
+ */
+export function buildTripFromPerson(tree, personId, maskLiving = false) {
+  const person = tree.individuals.get(personId);
+  if (!person) return null;
+  const story = generateLifeStory(person, tree, maskLiving);
+  const stops = [];
+  let lastPlace = '';
+
+  for (const ev of story.timeline) {
+    const pl = (ev.place || '').trim();
+    if (!pl || pl.toLowerCase() === lastPlace.toLowerCase()) continue;
+    lastPlace = pl;
+    stops.push({
+      id: `stop_${stops.length + 1}`,
+      title: pl,
+      date: ev.date || (ev.year ? String(ev.year) : ''),
+      subtitle: ev.label,
+      story: ev.detail || `${story.name} — ${ev.label} in ${pl}.`,
+      mode: stops.length === 0 ? { id: 'home', label: 'Origin', emoji: '🏡' } : { id: 'drive', label: 'Journey', emoji: '🧭' },
+      x: 12 + (stops.length * 14) % 76,
+      y: 28 + ((stops.length * 23) % 44),
+    });
+  }
+
+  return {
+    id: `life-journey-${person.id}`,
+    title: `Life Journey of ${story.name}`,
+    subtitle: `${stops.length} documented places across ${formatLifespan(person, maskLiving) || 'recorded history'}`,
+    mapTheme: person.origin.countryCode === 'SHIRE' ? 'middle-earth' : 'atlas',
+    participants: [person.id],
+    stops,
+  };
+}

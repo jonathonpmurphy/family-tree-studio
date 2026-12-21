@@ -1,0 +1,46 @@
+{
+  "@I21@": [
+    {
+      "title": "There and Back Again: A Hobbit's Holiday",
+      "kind": "Memoir",
+      "year": "1342–1403",
+      "detail": "Original red-leather diary chronicling the Quest of Erebor."
+    },
+    {
+      "title": "Translations from the Elvish (3 Volumes)",
+      "kind": "Scholarship",
+      "year": "1403–1418",
+      "detail": "Compiled in Rivendell from Elven histories of the Elder Days."
+    }
+  ],
+  "@I1@": [
+    {
+      "title": "The Downfall of the Lord of the Rings (Red Book of Westmarch)",
+      "kind": "Chronicle",
+      "year": "1420–1421",
+      "detail": "Primary firsthand chronicle of the War of the Ring, bequeathed to Samwise Gamgee."
+    }
+  ],
+  "@I26@": [
+    {
+      "title": "Herblore of the Shire",
+      "kind": "Treatise",
+      "year": "1430",
+      "detail": "Definitive botanical history of pipe-weed and Shire flora."
+    },
+    {
+      "title": "Old Words and Names in the Shire",
+      "kind": "Linguistics",
+      "year": "1435",
+      "detail": "Comparative study linking Shire dialect with the tongue of Rohan."
+    }
+  ],
+  "@I32@": [
+    {
+      "title": "The Thain's Book",
+      "kind": "Archive",
+      "year": "1450",
+      "detail": "Annotated copy of the Red Book of Westmarch preserved at Great Smials."
+    }
+  ]
+}

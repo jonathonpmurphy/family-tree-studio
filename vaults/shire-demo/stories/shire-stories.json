@@ -1,0 +1,32 @@
+{
+  "@I21@": [
+    {
+      "id": "st-unexpected-party",
+      "title": "An Unexpected Party at Bag End",
+      "author": "Bilbo Baggins",
+      "date": "26 Apr 1341",
+      "place": "Bag End, Hobbiton, The Shire",
+      "body": "Thirteen Dwarves and Gandalf the Grey arrived unannounced for tea, emptied the pantry of seed-cakes and cold chicken, and convinced Bilbo to dash out the green round door without even a pocket-handkerchief."
+    }
+  ],
+  "@I1@": [
+    {
+      "id": "st-long-expected",
+      "title": "Inheriting Bag End on a Shared Birthday",
+      "author": "Samwise Gamgee",
+      "date": "22 Sep 1401",
+      "place": "Bag End, Hobbiton, The Shire",
+      "body": "Frodo came of age at 33 on the very night Bilbo turned 111 beneath the Party Tree. Bilbo left him Bag End, the Red Book diary, and a plain gold ring tucked in a sealed envelope on the mantelpiece."
+    }
+  ],
+  "@I37@": [
+    {
+      "id": "st-mallorn-tree",
+      "title": "Planting the Golden Mallorn in Hobbiton",
+      "author": "Elanor Fairbairn",
+      "date": "Spring 1420",
+      "place": "Hobbiton, The Shire",
+      "body": "With a single silver nut and box of grey dust gifted by Lady Galadriel, Samwise replanted every felled tree in the Shire — and in the Party Field sprouted the only golden Mallorn tree west of the Misty Mountains."
+    }
+  ]
+}

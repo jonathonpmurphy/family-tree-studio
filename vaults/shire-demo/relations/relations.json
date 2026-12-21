@@ -1,0 +1,26 @@
+[
+  {
+    "from": "@I1@",
+    "to": "@I37@",
+    "type": "friend",
+    "label": "Best Friend & Companion"
+  },
+  {
+    "from": "@I1@",
+    "to": "@I26@",
+    "type": "friend",
+    "label": "Fellowship Companion"
+  },
+  {
+    "from": "@I1@",
+    "to": "@I32@",
+    "type": "friend",
+    "label": "Fellowship Companion"
+  },
+  {
+    "from": "@I1@",
+    "to": "@I21@",
+    "type": "mentor",
+    "label": "Adopted Uncle & Mentor"
+  }
+]
