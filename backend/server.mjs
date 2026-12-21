@@ -21,7 +21,8 @@ const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 
 const publicConfig = {
-  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientId: process.env.GOOGLE_CLIENT_ID || process.env.GOOGLE_OAUTH_CLIENT_ID || '',
+  emailNotificationsEnabled: Boolean(process.env.RESEND_API_KEY),
   firebase: process.env.FIREBASE_API_KEY
     ? {
         apiKey: process.env.FIREBASE_API_KEY,

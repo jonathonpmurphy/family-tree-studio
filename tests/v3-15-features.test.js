@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { parseGedcom } from '../src/core/gedcom-parser.js';
 import {
   createPersonInTree,
@@ -34,6 +36,10 @@ import {
   buildVCardSuggestions,
   parseLinkedInResumeText,
 } from '../src/core/profile-importers.js';
+import {
+  parseHistoricalDocumentText,
+  extractVoiceTranscriptFacts,
+} from '../src/core/scan-ocr.js';
 import { renderChart, collectMigrationAtlasData } from '../src/renderers/chart-renderer.js';
 import { buildArchivalWallPosterSvg, buildGreetingCardInsertHtml } from '../src/renderers/exporter.js';
 import { extractYouTubeVideoId, getWorkYouTubeId } from '../src/features/showcase-modal.js';
@@ -633,4 +639,67 @@ test('5x7 Greeting Card Insert HTML, PWA manifest/SW privacy boundary, and stati
     srv.close();
   }
 });
+
+test('Newspaper & Obituary Scan OCR parser extracts birth, death, cemetery burial, military, marriage & relatives', () => {
+  const sampleObit = `
+    ARTHUR SULLIVAN — Obituary
+    Arthur Sullivan, 76, born March 15, 1938 in Chicago, Illinois, passed away peacefully
+    on November 10, 2014 in Chicago, Illinois. He served in the U.S. Navy during the Korean War.
+    He married Clara Alvarez on December 21, 1963 in Chicago, Illinois.
+    Interment will be at Graceland Cemetery, Chicago, Illinois.
+    Survived by his beloved wife Clara Alvarez and daughter Elena Sullivan.
+  `;
+  const parsed = parseHistoricalDocumentText(sampleObit, { personName: 'Arthur Sullivan' });
+  assert.equal(parsed.docType, 'obituary');
+  assert.ok(parsed.events.some(e => e.tag === 'BIRT' && e.date.includes('1938')), 'Extracts birth date');
+  assert.ok(parsed.events.some(e => e.tag === 'DEAT' && e.date.includes('2014')), 'Extracts death date');
+  assert.ok(parsed.events.some(e => e.tag === 'BURI' && e.place.includes('Graceland Cemetery')), 'Extracts burial cemetery');
+  assert.ok(parsed.events.some(e => e.tag === 'MARR' && e.date.includes('1963')), 'Extracts marriage');
+  assert.ok(parsed.events.some(e => e.tag === 'MILT' && /Navy/i.test(e.value)), 'Extracts military branch');
+  assert.ok(parsed.mentionedRelatives.some(r => r.includes('Clara Alvarez')), 'Extracts surviving relatives');
+});
+
+test('Live Voice Oral History transcript extractor detects year, city & structured life facts', () => {
+  const spoken = 'I remember Grandpa moved to Denver, Colorado in 1968 and worked as a machinist after he served in the U.S. Air Force.';
+  const res = extractVoiceTranscriptFacts(spoken, { personName: 'Arthur Sullivan' });
+  assert.equal(res.suggestedDate, '1968');
+  assert.ok(res.suggestedPlace.includes('Denver'), 'Detects spoken city');
+  assert.ok(res.facts.length >= 1, 'Extracts timeline facts from spoken story');
+});
+
+test('Offline batch OCR script (scripts/ocr-scans-to-sidecars.py) emits valid non-destructive sidecars without editing tree.ged', () => {
+  const rootDir = path.resolve(new URL('..', import.meta.url).pathname);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fts-ocr-test-'));
+  try {
+    const gedPath = path.join(tmpDir, 'tree.ged');
+    const txtDir = path.join(tmpDir, 'texts');
+    const outDir = path.join(tmpDir, 'vault');
+    fs.mkdirSync(txtDir, { recursive: true });
+    fs.writeFileSync(gedPath, BASE_GED, 'utf8');
+    fs.writeFileSync(
+      path.join(txtDir, 'Sullivan-Arthur - 2014 obituary clipping.txt'),
+      'Arthur Sullivan passed away on November 10, 2014 in Chicago, Illinois. Buried at Graceland Cemetery, Chicago, Illinois. Veteran of U.S. Navy.',
+      'utf8',
+    );
+
+    const stdout = execFileSync('python3', [
+      path.join(rootDir, 'scripts/ocr-scans-to-sidecars.py'),
+      '--ged', gedPath,
+      '--text-dir', txtDir,
+      '--out', outDir,
+    ], { encoding: 'utf8' });
+
+    const summary = JSON.parse(stdout.trim());
+    assert.equal(summary.processed, 1);
+    assert.equal(summary.matched, 1);
+    const stories = JSON.parse(fs.readFileSync(path.join(outDir, 'stories/ocr-scans.json'), 'utf8'));
+    const patches = JSON.parse(fs.readFileSync(path.join(outDir, 'patches/ocr-facts.json'), 'utf8'));
+    assert.ok(Array.isArray(stories['@I1@']) && stories['@I1@'].length === 1);
+    assert.ok(patches['@I1@']?.events?.some(e => e.tag === 'BURI' && e.place.includes('Graceland Cemetery')));
+    assert.equal(fs.readFileSync(gedPath, 'utf8'), BASE_GED, 'Master tree.ged remains 100% untouched');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 

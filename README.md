@@ -23,7 +23,7 @@ A **privacy-first, modular interactive family tree studio, 3D migration atlas, p
 
 ---
 
-## Core Features (`v3.17`)
+## Core Features (`v3.18`)
 
 ### Interactive Views, Accessibility & Personalization
 - **5 Dynamic Views + Native Vertical Rotate:**
@@ -47,8 +47,9 @@ A **privacy-first, modular interactive family tree studio, 3D migration atlas, p
   - **24×36 Archival Wall Poster (`.SVG` + scannable QR)**, Vector `.SVG`, High-Res `.PNG`, Print/PDF, and **💌 5×7 Printable Greeting Card Inserts**
   - **🗜️ Complete Offline Heirloom Archive (`.zip`):** Zero-dependency ZIP containing `tree.ged`, `tree.manifest.json`, all JSON sidecars, and a self-contained `offline-viewer.html` that opens decades from now with zero internet.
 
-### Storytelling, Showcase, Media, Health & Family Pulse
-- **Life Stories, Voice Oral History & Interactive Photo Face-Tagging:** Record real audio oral history clips (`media/audio/*.webm`) directly from any profile, tag faces on group photos right inside the full-size **Photo Lightbox (`🏷️ Tag Face`)**, answer 1-question memory prompts on quiet profiles, and toggle **🌍 World History** (or Shire Third Age lore) directly on timelines & the Time Machine scrubber.
+### Storytelling, Showcase, Media, OCR & Family Pulse
+- **Voice Oral History + Live Speech-to-Text Captions & Face-Tagging:** Record real audio oral history clips (`media/audio/*.webm`) with live in-browser speech-to-text transcription and automatic date/place suggestions, tag faces on group photos inside the full-size **Photo Lightbox (`🏷️ Tag Face`)**, answer 1-question memory prompts on quiet profiles, and toggle **🌍 World History** (or Shire Third Age lore) directly on timelines & the Time Machine scrubber.
+- **📰 Browser-Local Newspaper & Document Scan OCR + Offline Batch CLI:** Upload historical obituary, marriage, or census scans to read text 100% locally in your browser (extracting birth/death/cemetery/military milestones & surviving relatives), or batch-process entire scan archives offline with [`scripts/ocr-scans-to-sidecars.py`](./scripts/ocr-scans-to-sidecars.py) without modifying `tree.ged`.
 - **🎬 Playable Family Showcase:** Filterable gallery of relatives' **Film & TV (IMDb)**, **Stage & Music**, **Publications & Patents** (with stored PDF/image copies), and **Awards**, complete with privacy-enhanced inline YouTube playback (`youtube-nocookie.com`).
 - **🎂 Family Pulse ("On This Day" & Upcoming Milestones):** Floating banner & modal surfacing upcoming birthdays, wedding anniversaries, and historical family milestones with 1-click `.ics` export.
 - **Always-On Kinship Badge & "At Your Age" Photo Mirror:** Set **"That's Me"** once to see your exact relationship on every profile, glow the path on the tree, and compare age-matched portraits side-by-side (`±1–2 yrs` under 18, `±5–10 yrs` for adults).

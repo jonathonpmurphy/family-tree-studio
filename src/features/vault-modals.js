@@ -21,6 +21,11 @@ import {
   suggestBridgeAnchors,
   detectBridgeConflicts,
 } from '../core/vault-merger.js';
+import {
+  parseHistoricalDocumentText,
+  extractVoiceTranscriptFacts,
+  runBrowserImageOcr,
+} from '../core/scan-ocr.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -771,9 +776,11 @@ export function renderTreeSwitcherModal({
       const role = root.querySelector('#inv-role').value;
       const personId = root.querySelector('#inv-node').value || null;
       if (!email || !email.includes('@')) { showToast('Enter a valid email address.'); return; }
+      let emailedCount = 0;
       if (bridgeClient?.isConfigured() && bridgeClient.idToken && active) {
         try {
-          await bridgeClient.inviteMembers(active.id, [{ email, role, personId }]);
+          const invRes = await bridgeClient.inviteMembers(active.id, [{ email, role, personId }]);
+          emailedCount = Number(invRes?.emailedCount || 0);
           liveMembers = null;
           liveAudit = null;
         } catch (err) {
@@ -785,7 +792,9 @@ export function renderTreeSwitcherModal({
         active._localInvites = [...(active._localInvites || []).filter(i => i.email !== email), { email, role, personId }];
       }
       draw();
-      showToast(`Granted ${role} access to ${email}! Click "Open Invite Email" or "Copy Invite Message" to share the link.`);
+      showToast(emailedCount > 0
+        ? `📧 Granted ${role} access & emailed invite directly to ${email}!`
+        : `Granted ${role} access to ${email}! Click "Open Invite Email" or "Copy Invite Message" to share the link.`);
     });
 
     root.querySelector('#inv-mailto-btn')?.addEventListener('click', () => {
@@ -1411,23 +1420,65 @@ export function renderAddContributionModal({
             <input id="cf-author" class="studio-input" type="text" value="${esc(signedInName)}" placeholder="Your name" />
             <input id="cf-place" class="studio-input" type="text" placeholder="Place (optional)" />
           </div>
-          <textarea id="cf-body" class="studio-input" rows="4" placeholder="Write a memory, favorite story, family legend, or fun fact…"></textarea>
+          <textarea id="cf-body" class="studio-input" rows="4" placeholder="Write a memory, favorite story, family legend, or fun fact (or record voice below for live captions)…"></textarea>
           <div class="util-card" style="padding:10px 12px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span style="font-size:12px;font-weight:600">🎙️ Optional 60s Voice Keepsake</span>
+              <span style="font-size:12px;font-weight:600">🎙️ Optional 60s Voice Oral History + Live Transcript</span>
               <button id="cf-rec-btn" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">Record Voice</button>
             </div>
+            <div id="cf-rec-status" style="font-size:11px;color:var(--ink-muted);margin-top:4px"></div>
             <div id="cf-audio-preview" style="margin-top:4px">${recordedAudioUrl ? `<audio controls src="${recordedAudioUrl}" style="width:100%;height:32px"></audio>` : ''}</div>
+            <div id="cf-transcript-hints" style="margin-top:6px"></div>
           </div>
           <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
           ${batchLinkHtml()}
         </div>`;
 
+      let liveRecognition = null;
+      let capturedTranscript = '';
+      const stopRecognition = () => {
+        if (liveRecognition) {
+          try { liveRecognition.stop(); } catch {}
+          liveRecognition = null;
+        }
+      };
+
+      const renderTranscriptHints = () => {
+        const hintEl = pane.querySelector('#cf-transcript-hints');
+        const bodyVal = pane.querySelector('#cf-body')?.value || '';
+        if (!hintEl || !bodyVal.trim()) return;
+        const parsed = extractVoiceTranscriptFacts(bodyVal, { personName: name });
+        const pills = [];
+        if (parsed.suggestedDate && !pane.querySelector('#cf-date')?.value.trim()) {
+          pills.push(`<button type="button" class="rel-chip" data-fill-date="${esc(parsed.suggestedDate)}">📅 Use Date: ${esc(parsed.suggestedDate)}</button>`);
+        }
+        if (parsed.suggestedPlace && !pane.querySelector('#cf-place')?.value.trim()) {
+          pills.push(`<button type="button" class="rel-chip" data-fill-place="${esc(parsed.suggestedPlace)}">📍 Use Place: ${esc(parsed.suggestedPlace)}</button>`);
+        }
+        if (parsed.facts.length > 0) {
+          pills.push(`<span class="sev-pill sev-info">✨ ${parsed.facts.length} timeline fact(s) detected</span>`);
+        }
+        hintEl.innerHTML = pills.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${pills.join('')}</div>` : '';
+        hintEl.querySelector('[data-fill-date]')?.addEventListener('click', (ev) => {
+          const dEl = pane.querySelector('#cf-date');
+          if (dEl) dEl.value = ev.currentTarget.dataset.fillDate || '';
+          renderTranscriptHints();
+        });
+        hintEl.querySelector('[data-fill-place]')?.addEventListener('click', (ev) => {
+          const pEl = pane.querySelector('#cf-place');
+          if (pEl) pEl.value = ev.currentTarget.dataset.fillPlace || '';
+          renderTranscriptHints();
+        });
+      };
+
       pane.querySelector('#cf-rec-btn')?.addEventListener('click', async () => {
         const btn = pane.querySelector('#cf-rec-btn');
+        const statusEl = pane.querySelector('#cf-rec-status');
         if (mediaRecorder && mediaRecorder.state === 'recording') {
+          stopRecognition();
           mediaRecorder.stop();
           btn.textContent = 'Record Voice';
+          if (statusEl) statusEl.textContent = '';
           return;
         }
         if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -1437,28 +1488,64 @@ export function renderAddContributionModal({
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           audioChunks = [];
+          capturedTranscript = '';
+          const bodyEl = pane.querySelector('#cf-body');
+          const prefixText = bodyEl?.value?.trim() ? `${bodyEl.value.trim()} ` : '';
           mediaRecorder = new MediaRecorder(stream);
           mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
           mediaRecorder.onstop = () => {
+            stopRecognition();
             stream.getTracks().forEach(t => t.stop());
             const blob = new Blob(audioChunks, { type: 'audio/webm' });
             const fr = new FileReader();
             fr.onload = () => {
               recordedAudioUrl = String(fr.result || '');
-              draw();
-              showToast('Voice memory attached!');
+              const audioPrev = pane.querySelector('#cf-audio-preview');
+              if (audioPrev) audioPrev.innerHTML = `<audio controls src="${recordedAudioUrl}" style="width:100%;height:32px"></audio>`;
+              if (statusEl) statusEl.textContent = capturedTranscript ? '✅ Voice clip & live transcript captured (editable above).' : '✅ Voice clip attached!';
+              renderTranscriptHints();
+              showToast(capturedTranscript ? 'Voice memory & live transcript captured!' : 'Voice memory attached!');
             };
             fr.readAsDataURL(blob);
           };
+
+          // Start optional live browser speech-to-text captions in parallel
+          const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (SpeechRec) {
+            try {
+              liveRecognition = new SpeechRec();
+              liveRecognition.continuous = true;
+              liveRecognition.interimResults = true;
+              liveRecognition.lang = 'en-US';
+              liveRecognition.onresult = (ev) => {
+                let finalStr = '';
+                let interimStr = '';
+                for (let i = 0; i < ev.results.length; i++) {
+                  const seg = ev.results[i][0]?.transcript || '';
+                  if (ev.results[i].isFinal) finalStr += `${seg} `;
+                  else interimStr += seg;
+                }
+                capturedTranscript = `${finalStr}${interimStr}`.trim();
+                if (bodyEl && capturedTranscript) bodyEl.value = `${prefixText}${capturedTranscript}`.trim();
+              };
+              liveRecognition.onerror = () => {};
+              liveRecognition.start();
+              if (statusEl) statusEl.textContent = '🗣️ Listening & transcribing live in your browser…';
+            } catch {}
+          } else if (statusEl) {
+            statusEl.textContent = '🎙️ Recording audio… (live captions available in Chrome/Edge/Safari)';
+          }
+
           mediaRecorder.start();
           btn.textContent = '⏹ Stop Recording';
-          setTimeout(() => { if (mediaRecorder?.state === 'recording') mediaRecorder.stop(); }, 60000);
+          setTimeout(() => { if (mediaRecorder?.state === 'recording') { stopRecognition(); mediaRecorder.stop(); } }, 60000);
         } catch {
           showToast('Microphone permission declined.');
         }
       });
 
       const handleStorySave = async (forceLocalBatch = false, btnEl = null) => {
+        stopRecognition();
         const body = pane.querySelector('#cf-body').value.trim();
         if (!body && !recordedAudioUrl) { showToast('Write a short memory or record a voice clip first.'); return; }
         const category = pane.querySelector('#cf-category').value || 'memory';
@@ -1477,6 +1564,7 @@ export function renderAddContributionModal({
           place: pane.querySelector('#cf-place').value.trim(),
           category,
           body: body || 'Recorded voice memory keepsake.',
+          ...(capturedTranscript ? { transcript: capturedTranscript } : {}),
           audioDataUrl: recordedAudioUrl || null,
         };
         await finalizeContribution({
@@ -1760,18 +1848,98 @@ export function renderAddContributionModal({
     } else if (tab === 'bio') {
       pane.innerHTML = `
         <div class="panel-section">
-          <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">Paste an obituary, LinkedIn summary, or short biography — extracts careers, education, moves &amp; military service 100% locally!</p>
-          <textarea id="cf-bio-txt" class="studio-input" rows="4" placeholder="e.g. Graduated from University of Colorado in 1994. Served in the Navy in 1995. Moved to Denver, Colorado in 2001 and worked as a nurse."></textarea>
+          <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">Upload a <strong>newspaper obituary, marriage clipping, or census scan</strong> (OCR runs 100% locally in your browser!) OR paste text below to extract dates, cemeteries, military service, careers &amp; surviving relatives.</p>
+          <div class="util-card" style="padding:10px 12px">
+            <input id="cf-ocr-file" type="file" accept="image/*" class="sr-only" />
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span id="cf-ocr-status" style="font-size:12px;font-weight:600">📰 Scan Newspaper / Obituary Image (100% Browser-Local OCR)</span>
+              <button id="cf-ocr-btn" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">🔍 Read Text from Scan</button>
+            </div>
+          </div>
+          <textarea id="cf-bio-txt" class="studio-input" rows="5" placeholder="Paste an obituary, marriage notice, or short biography — or click 'Read Text from Scan' above…"></textarea>
+          <div id="cf-bio-preview" style="font-size:12px;color:var(--ink-secondary)"></div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer">
+            <input id="cf-bio-also-story" type="checkbox" checked />
+            <span>Also archive the cleaned text as a Life Story / Obituary note</span>
+          </label>
           <button id="cf-bio-parse" class="btn-pill btn-pill-primary" type="button">${canShareLive ? '💌 Extract & Share with Family' : 'Extract & Add Facts'}</button>
           ${batchLinkHtml()}
         </div>`;
+
+      const txtEl = pane.querySelector('#cf-bio-txt');
+      const prevEl = pane.querySelector('#cf-bio-preview');
+      const ocrFileEl = pane.querySelector('#cf-ocr-file');
+      const ocrStatusEl = pane.querySelector('#cf-ocr-status');
+      let lastScanName = '';
+
+      const updateBioPreview = () => {
+        const raw = txtEl.value.trim();
+        if (!raw) { prevEl.innerHTML = ''; return; }
+        const parsed = parseHistoricalDocumentText(raw, { personName: name, sourceTitle: lastScanName });
+        const bits = [];
+        if (parsed.events.length > 0) {
+          bits.push(`<strong>✅ ${parsed.events.length} timeline milestone(s):</strong> ${parsed.events.map(e => `${esc(e.label || e.tag)}${e.date ? ` (${esc(e.date)})` : ''}${e.place ? ` · ${esc(e.place)}` : ''}`).join('; ')}`);
+        }
+        if (parsed.mentionedRelatives.length > 0) {
+          bits.push(`<strong>👥 Relatives mentioned:</strong> ${parsed.mentionedRelatives.slice(0, 8).map(r => esc(r)).join(', ')}`);
+        }
+        prevEl.innerHTML = bits.length
+          ? `<div class="util-card" style="padding:8px 10px;line-height:1.45">${bits.join('<br/>')}</div>`
+          : `<span style="color:var(--ink-muted)">Ready to save as an archived note (add dates/cities to also extract timeline milestones).</span>`;
+      };
+
+      txtEl.addEventListener('input', updateBioPreview);
+      pane.querySelector('#cf-ocr-btn')?.addEventListener('click', () => ocrFileEl?.click());
+      ocrFileEl?.addEventListener('change', async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        lastScanName = f.name.replace(/\.[^.]+$/, '');
+        if (ocrStatusEl) ocrStatusEl.textContent = `🔍 Reading "${f.name}" locally…`;
+        try {
+          const { text, engine } = await runBrowserImageOcr(f, {
+            onProgress: (msg) => { if (ocrStatusEl) ocrStatusEl.textContent = `🔍 ${msg}`; },
+          });
+          txtEl.value = text;
+          updateBioPreview();
+          if (ocrStatusEl) ocrStatusEl.textContent = `✅ Extracted ${text.length} chars locally (${engine})`;
+          showToast(text ? 'Scan text extracted locally — review & click Extract!' : 'No readable text found in that scan.');
+        } catch (err) {
+          if (ocrStatusEl) ocrStatusEl.textContent = `⚠️ ${err.message}`;
+          showToast(err.message || 'Local OCR failed.');
+        }
+      });
+
       const handleBioSave = async (forceLocalBatch = false, btnEl = null) => {
-        const extracted = parseBioTextToFacts(pane.querySelector('#cf-bio-txt').value);
-        if (extracted.length === 0) { showToast('No dated careers, moves, or milestones found in that text.'); return; }
+        const raw = txtEl.value.trim();
+        if (!raw) { showToast('Paste text or scan a newspaper/document image first.'); return; }
+        const parsed = parseHistoricalDocumentText(raw, { personName: name, sourceTitle: lastScanName });
+        const alsoStory = Boolean(pane.querySelector('#cf-bio-also-story')?.checked);
+        const extracted = parsed.events;
+        if (extracted.length === 0 && !alsoStory) {
+          showToast('No dated milestones found — check "Also archive as a Life Story" to save the transcript.');
+          return;
+        }
+        const storyPayload = alsoStory ? {
+          id: `ocr_${Date.now()}`,
+          title: parsed.headline,
+          author: signedInName || 'Document OCR Import',
+          date: parsed.suggestedDate || new Date().toISOString().slice(0, 10),
+          place: parsed.suggestedPlace || '',
+          category: 'life_story',
+          body: parsed.cleanedSummary,
+        } : null;
+
+        const singleDraft = {};
+        if (extracted.length > 0) singleDraft.patches = { [person.id]: { events: extracted } };
+        if (storyPayload) singleDraft.stories = { [person.id]: [storyPayload] };
+
         await finalizeContribution({
-          applyLocal: (stageInDraft) => { for (const f of extracted) registry.addDraftFact(person.id, f, { stageInDraft }); },
-          singleDraft: { patches: { [person.id]: { events: extracted } } },
-          itemLabel: `${extracted.length} extracted fact(s)`,
+          applyLocal: (stageInDraft) => {
+            for (const f of extracted) registry.addDraftFact(person.id, f, { stageInDraft });
+            if (storyPayload) registry.addDraftStory(person.id, storyPayload, { stageInDraft });
+          },
+          singleDraft,
+          itemLabel: `${extracted.length} extracted fact(s)${storyPayload ? ' + archived story' : ''}`,
           forceLocalBatch,
           btnEl,
         });
