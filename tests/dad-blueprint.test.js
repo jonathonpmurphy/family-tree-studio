@@ -201,3 +201,102 @@ test('Configurable per-vault favicon loader streams files.favicon and buildFavic
   assert.match(loaded.faviconDataUrl, /^data:image\/svg\+xml;base64,/);
   assert.equal(loaded.tree.meta.faviconDataUrl, loaded.faviconDataUrl);
 });
+
+test('Preferred Names & Nicknames: parses 2 NICK, Ancestry 1 FACT/2 TYPE AKA, sidecar overrides, search, chart toggle, and PR commits', async () => {
+  const { displayName } = await import('../src/core/gedcom-parser.js');
+  const { compileMergedGedcom } = await import('../src/core/gedcom-compiler.js');
+  const { buildPrPlanFromDraft } = await import('../backend/github-client.mjs');
+
+  const ged = `0 HEAD
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Kathleen Diane /Oak/
+2 GIVN Kathleen Diane
+2 SURN Oak
+1 SEX F
+0 @I2@ INDI
+1 NAME Cathleen Elizabeth /River/
+2 GIVN Cathleen Elizabeth
+2 SURN River
+1 SEX F
+0 @I3@ INDI
+1 NAME Elizabeth A. /Stone/
+2 GIVN Elizabeth A.
+2 SURN Stone
+1 SEX F
+1 FACT
+2 TYPE AKA
+2 NOTE Big Grandma
+0 @I4@ INDI
+1 NAME Honora A R /Pine/
+2 GIVN Honora A R
+2 SURN Pine
+1 SEX F
+1 FACT
+2 TYPE AKA
+2 NOTE Nora or Obee
+0 @I5@ INDI
+1 NAME John Edward /Birch/ Sr.
+2 GIVN John Edward
+2 SURN Birch
+2 NICK Jack
+1 SEX M
+0 TRLR
+`;
+
+  const tree = parseGedcom(ged, 'Nicknames Test');
+
+  // Ancestry 1 FACT / 2 TYPE AKA extracted cleanly & removed from undated events
+  const eliz = tree.individuals.get('@I3@');
+  assert.deepEqual(eliz.nicknames, ['Big Grandma']);
+  assert.equal(eliz.events.some(e => e.label === 'AKA'), false);
+  assert.equal(displayName(eliz, false), 'Elizabeth "Big Grandma" Stone');
+  assert.equal(displayName(eliz, false, { usePreferredNames: false }), 'Elizabeth A. Stone');
+  assert.ok(eliz._search.includes('big grandma'));
+
+  // "Nora or Obee" splits cleanly into two nicknames
+  const honora = tree.individuals.get('@I4@');
+  assert.deepEqual(honora.nicknames, ['Nora', 'Obee']);
+  assert.ok(honora._search.includes('obee'));
+
+  // Standard 2 NICK preserves surname suffix (Sr.)
+  const john = tree.individuals.get('@I5@');
+  assert.equal(displayName(john, false), 'John "Jack" Birch Sr.');
+
+  // Sidecar patches apply preferredName overrides & rebuild search index
+  applyVaultSidecars(tree, {
+    patches: {
+      '@I1@': { preferredName: 'Kate', nicknames: ['Kate'] },
+      '@I2@': { preferredName: 'Aunty Cay', nicknames: ['Aunty Cay', 'Cay'] },
+    },
+  });
+  const kate = tree.individuals.get('@I1@');
+  const cay = tree.individuals.get('@I2@');
+  assert.equal(displayName(kate, false), 'Kate Oak');
+  assert.equal(displayName(kate, false, { usePreferredNames: false }), 'Kathleen Diane Oak');
+  assert.ok(kate._search.includes('kate oak'));
+  assert.equal(displayName(cay, false), 'Aunty Cay River');
+  assert.ok(cay._search.includes('aunty cay'));
+
+  // Chart renderer honors usePreferredNames toggle
+  const svgPrefOn = renderChart(tree, '@I1@', { view: 'pedigree', generations: 2, usePreferredNames: true }).svg;
+  const svgPrefOff = renderChart(tree, '@I1@', { view: 'pedigree', generations: 2, usePreferredNames: false }).svg;
+  assert.match(svgPrefOn, /Kate Oak/);
+  assert.match(svgPrefOff, /Kathleen Diane Oak/);
+
+  // Round-trip GEDCOM compiler emits 2 NICK and 2 _PREF
+  const compiled = compileMergedGedcom(tree);
+  assert.match(compiled, /2 NICK Kate/);
+  assert.match(compiled, /2 _PREF Kate/);
+  assert.match(compiled, /2 _PREF Aunty Cay/);
+
+  // Backend PR plan supports nickname-only patches cleanly
+  const prPlan = buildPrPlanFromDraft(
+    { patches: { '@I1@': { preferredName: 'Kate', nicknames: ['Kate'] } } },
+    { name: 'Family Member', email: 'member@example.com' }
+  );
+  assert.equal(prPlan.commits.length, 1);
+  assert.match(prPlan.commits[0].path, /^patches\/I1-/);
+  assert.match(prPlan.prBody, /Goes by \*\*Kate\*\*/);
+});
+

@@ -73,13 +73,20 @@ function mergeRecordMap(target, incoming) {
     if (Array.isArray(v)) {
       target[k] = [...(target[k] || []), ...v];
     } else if (v && typeof v === 'object') {
-      target[k] = target[k]
-        ? {
-            ...target[k],
-            ...v,
-            events: [...(target[k].events || []), ...(v.events || [])],
-          }
-        : v;
+      if (target[k]) {
+        const mergedNicks = [
+          ...(Array.isArray(target[k].nicknames) ? target[k].nicknames : []),
+          ...(Array.isArray(v.nicknames) ? v.nicknames : []),
+        ];
+        target[k] = {
+          ...target[k],
+          ...v,
+          events: [...(target[k].events || []), ...(v.events || [])],
+          ...(mergedNicks.length > 0 ? { nicknames: Array.from(new Set(mergedNicks)) } : {}),
+        };
+      } else {
+        target[k] = v;
+      }
     }
   }
 }

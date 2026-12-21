@@ -437,7 +437,18 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
   });
   const factItems = Object.entries(active.draft.patches).flatMap(([pid, p]) => {
     const name = displayName(active.tree.individuals.get(pid), false);
-    return (p.events || []).map(e => `<li><strong>Fact for ${esc(name)}:</strong> ${esc(e.label)} ${esc(e.date || '')} ${esc(e.place || '')}</li>`);
+    const items = [];
+    if (p.preferredName || (p.nicknames?.length > 0)) {
+      const desc = [
+        p.preferredName ? `Goes by "${p.preferredName}"` : '',
+        p.nicknames?.length ? `AKA: ${p.nicknames.join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
+      items.push(`<li><strong>Preferred Name for ${esc(name)}:</strong> ${esc(desc)}</li>`);
+    }
+    for (const e of (p.events || [])) {
+      items.push(`<li><strong>Fact for ${esc(name)}:</strong> ${esc(e.label)} ${esc(e.date || '')} ${esc(e.place || '')}</li>`);
+    }
+    return items;
   });
   const petItems = active.draft.pets.map(pt => `<li><strong>Pet added:</strong> 🐾 ${esc(pt.name)} (${esc(pt.species)})</li>`);
   const photoItems = Object.keys(active.draft.portraits || {}).map(pid => {
@@ -723,52 +734,109 @@ export function renderAddContributionModal({
       pane.querySelector('#cf-save').addEventListener('click', (e) => handlePhotoSave(false, e.currentTarget));
       pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handlePhotoSave(true));
     } else if (tab === 'fact') {
-      const selTag = initialFactTag || 'RESI|Residence';
-      pane.innerHTML = `
-        <div class="panel-section">
-          <div class="kinship-grid">
-            <select id="cf-tag" class="studio-input">
-              <option value="RESI|Residence" ${selTag === 'RESI|Residence' ? 'selected' : ''}>🏡 Residence / Address</option>
-              <option value="OCCU|Occupation" ${selTag === 'OCCU|Occupation' ? 'selected' : ''}>💼 Occupation / Career</option>
-              <option value="_MILT|Military Service" ${selTag === '_MILT|Military Service' ? 'selected' : ''}>🎖️ Military Service</option>
-              <option value="GRAD|Graduation" ${selTag === 'GRAD|Graduation' ? 'selected' : ''}>🎓 Graduation / Education</option>
-              <option value="CAUS|Cause of Death" ${selTag === 'CAUS|Cause of Death' ? 'selected' : ''}>❤️ Cause of Death</option>
-              <option value="HEAL|Medical / Health Note" ${selTag === 'HEAL|Medical / Health Note' ? 'selected' : ''}>🩺 Medical / Health Note</option>
-              <option value="EVEN|Milestone" ${selTag === 'EVEN|Milestone' ? 'selected' : ''}>✨ Custom Milestone</option>
-            </select>
-            <input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (optional)" />
-          </div>
-          <input id="cf-value" class="studio-input" type="text" placeholder="${selTag.startsWith('CAUS') ? 'e.g. Heart disease / Coronary artery disease' : 'Details (e.g. Electrical Engineer, or health condition)'}" />
-          <input id="cf-place" class="studio-input" type="text" placeholder="City / Address (optional — maps automatically!)" />
-          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
-          ${batchLinkHtml()}
-        </div>`;
+      let curTag = initialFactTag || 'NAME|Preferred Name / Nickname';
+      const drawFactForm = () => {
+        const isNameMode = curTag.startsWith('NAME|');
+        const curPref = person.preferredName || '';
+        const curNicks = (person.nicknames || []).join(', ');
+        pane.innerHTML = `
+          <div class="panel-section">
+            <div class="kinship-grid">
+              <select id="cf-tag" class="studio-input">
+                <option value="NAME|Preferred Name / Nickname" ${curTag === 'NAME|Preferred Name / Nickname' ? 'selected' : ''}>🏷️ Preferred Name / Nickname</option>
+                <option value="RESI|Residence" ${curTag === 'RESI|Residence' ? 'selected' : ''}>🏡 Residence / Address</option>
+                <option value="OCCU|Occupation" ${curTag === 'OCCU|Occupation' ? 'selected' : ''}>💼 Occupation / Career</option>
+                <option value="_MILT|Military Service" ${curTag === '_MILT|Military Service' ? 'selected' : ''}>🎖️ Military Service</option>
+                <option value="GRAD|Graduation" ${curTag === 'GRAD|Graduation' ? 'selected' : ''}>🎓 Graduation / Education</option>
+                <option value="CAUS|Cause of Death" ${curTag === 'CAUS|Cause of Death' ? 'selected' : ''}>❤️ Cause of Death</option>
+                <option value="HEAL|Medical / Health Note" ${curTag === 'HEAL|Medical / Health Note' ? 'selected' : ''}>🩺 Medical / Health Note</option>
+                <option value="EVEN|Milestone" ${curTag === 'EVEN|Milestone' ? 'selected' : ''}>✨ Custom Milestone</option>
+              </select>
+              ${isNameMode
+                ? `<div style="display:flex;align-items:center;font-size:12px;color:var(--ink-muted);padding:0 4px">Legal: <strong style="margin-left:4px;color:var(--ink-secondary)">${esc(person.name)}</strong></div>`
+                : `<input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (optional)" />`}
+            </div>
+            ${isNameMode ? `
+              <input id="cf-pref-name" class="studio-input" type="text" value="${esc(curPref)}" placeholder="Preferred First Name / Goes By (e.g. Pippin, Sam, Aunt Bea)" />
+              <input id="cf-nicknames" class="studio-input" type="text" value="${esc(curNicks)}" placeholder="Nickname(s) / AKA, comma-separated (e.g. Broadbelt, Big Grandma)" />
+              <div class="name-preview-box">
+                <small>Live Preview on Family Tree</small>
+                <strong id="cf-name-preview">${esc(displayName(person, false, { usePreferredNames: true }))}</strong>
+              </div>
+            ` : `
+              <input id="cf-value" class="studio-input" type="text" placeholder="${curTag.startsWith('CAUS') ? 'e.g. Heart disease / Coronary artery disease' : 'Details (e.g. Electrical Engineer, or health condition)'}" />
+              <input id="cf-place" class="studio-input" type="text" placeholder="City / Address (optional — maps automatically!)" />
+            `}
+            <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
+            ${batchLinkHtml()}
+          </div>`;
 
-      const handleFactSave = async (forceLocalBatch = false, btnEl = null) => {
-        const [tag, label] = pane.querySelector('#cf-tag').value.split('|');
-        const val = pane.querySelector('#cf-value').value.trim();
-        const pl = pane.querySelector('#cf-place').value.trim();
-        const dt = pane.querySelector('#cf-date').value.trim();
-        if (!val && !pl && !dt) { showToast('Enter at least a detail, date, or place.'); return; }
-        const fact = {
-          tag,
-          label,
-          date: dt,
-          value: val,
-          cause: tag === 'CAUS' ? val : '',
-          place: pl,
-        };
-        await finalizeContribution({
-          applyLocal: (stageInDraft) => registry.addDraftFact(person.id, fact, { stageInDraft }),
-          singleDraft: { patches: { [person.id]: { events: [fact] } } },
-          itemLabel: label.toLowerCase(),
-          forceLocalBatch,
-          btnEl,
+        pane.querySelector('#cf-tag')?.addEventListener('change', (e) => {
+          curTag = e.target.value;
+          drawFactForm();
         });
-      };
 
-      pane.querySelector('#cf-save').addEventListener('click', (e) => handleFactSave(false, e.currentTarget));
-      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleFactSave(true));
+        if (isNameMode) {
+          const prefEl = pane.querySelector('#cf-pref-name');
+          const nickEl = pane.querySelector('#cf-nicknames');
+          const prevEl = pane.querySelector('#cf-name-preview');
+          const refreshPreview = () => {
+            const prefVal = prefEl.value.trim();
+            const nickVals = nickEl.value.split(',').map(s => s.trim()).filter(Boolean);
+            const sample = { ...person, preferredName: prefVal, nicknames: nickVals };
+            prevEl.textContent = displayName(sample, false, { usePreferredNames: true });
+          };
+          prefEl?.addEventListener('input', refreshPreview);
+          nickEl?.addEventListener('input', refreshPreview);
+
+          const handleNameSave = async (forceLocalBatch = false, btnEl = null) => {
+            const prefVal = prefEl.value.trim();
+            const nickVals = nickEl.value.split(',').map(s => s.trim()).filter(Boolean);
+            if (!prefVal && nickVals.length === 0) {
+              showToast('Enter a preferred name or nickname first.');
+              return;
+            }
+            const patchObj = {};
+            if (prefVal) patchObj.preferredName = prefVal;
+            if (nickVals.length > 0) patchObj.nicknames = nickVals;
+            await finalizeContribution({
+              applyLocal: (stageInDraft) => registry.setDraftPreferredName(person.id, { preferredName: prefVal, nicknames: nickVals }, { stageInDraft }),
+              singleDraft: { patches: { [person.id]: patchObj } },
+              itemLabel: 'preferred name / nickname',
+              forceLocalBatch,
+              btnEl,
+            });
+          };
+          pane.querySelector('#cf-save').addEventListener('click', (e) => handleNameSave(false, e.currentTarget));
+          pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleNameSave(true));
+        } else {
+          const handleFactSave = async (forceLocalBatch = false, btnEl = null) => {
+            const [tag, label] = pane.querySelector('#cf-tag').value.split('|');
+            const val = pane.querySelector('#cf-value').value.trim();
+            const pl = pane.querySelector('#cf-place').value.trim();
+            const dt = pane.querySelector('#cf-date').value.trim();
+            if (!val && !pl && !dt) { showToast('Enter at least a detail, date, or place.'); return; }
+            const fact = {
+              tag,
+              label,
+              date: dt,
+              value: val,
+              cause: tag === 'CAUS' ? val : '',
+              place: pl,
+            };
+            await finalizeContribution({
+              applyLocal: (stageInDraft) => registry.addDraftFact(person.id, fact, { stageInDraft }),
+              singleDraft: { patches: { [person.id]: { events: [fact] } } },
+              itemLabel: label.toLowerCase(),
+              forceLocalBatch,
+              btnEl,
+            });
+          };
+          pane.querySelector('#cf-save').addEventListener('click', (e) => handleFactSave(false, e.currentTarget));
+          pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleFactSave(true));
+        }
+      };
+      drawFactForm();
     } else if (tab === 'bio') {
       pane.innerHTML = `
         <div class="panel-section">

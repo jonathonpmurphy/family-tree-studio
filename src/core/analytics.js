@@ -58,10 +58,11 @@ export function generationLabel(gen) {
   return `${n}${suffix} Great-Grandparents`;
 }
 
-export function generateLifeStory(person, tree, maskLiving = false) {
+export function generateLifeStory(person, tree, maskLiving = false, opts = {}) {
   if (!person) return null;
+  const nameOpts = { usePreferredNames: opts?.usePreferredNames !== false };
   const masked = maskLiving && person.isLiving;
-  const name = displayName(person, maskLiving);
+  const name = displayName(person, maskLiving, nameOpts);
   const { father, mother } = getParentPair(person, tree.families, tree.individuals);
   const spouseGroups = getSpousesAndChildren(person, tree.families, tree.individuals);
   const siblings = getSiblings(person, tree.families, tree.individuals);
@@ -69,6 +70,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   if (masked) {
     return {
       name,
+      legalName: name,
       summary: `${name} is marked as living. Turn off "Mask living people" in Style to view personal details locally.`,
       narrativeParagraphs: [],
       timeline: [],
@@ -148,7 +150,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   }
 
   for (const g of spouseGroups) {
-    const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'spouse';
+    const spName = g.spouse ? displayName(g.spouse, maskLiving, nameOpts) : 'spouse';
     if (g.family.marriage) {
       const m = g.family.marriage;
       const ageAtMarr = computeAgeAtDate(birthDateObj, m.date);
@@ -188,7 +190,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     }
 
     for (const ch of g.children) {
-      const cName = displayName(ch, maskLiving);
+      const cName = displayName(ch, maskLiving, nameOpts);
       const b = ch.birth;
       const ageAtCh = computeAgeAtDate(birthDateObj, b?.date);
       if (b?.date?.sortKey != null) {
@@ -233,11 +235,11 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     let intro = `When ${name} was born ${bPrep} ${bDate}${bPlace ? ` in ${bPlace}` : ''}`;
     const pClauses = [];
     if (father) {
-      const fName = displayName(father, maskLiving);
+      const fName = displayName(father, maskLiving, nameOpts);
       pClauses.push(fatherAge !== null ? `${pron.poss} father, ${fName}, was ${fatherAge}` : `${pron.poss} father was ${fName}`);
     }
     if (mother) {
-      const mName = displayName(mother, maskLiving);
+      const mName = displayName(mother, maskLiving, nameOpts);
       pClauses.push(motherAge !== null ? `${pron.poss} mother, ${mName}, was ${motherAge}` : `${pron.poss} mother was ${mName}`);
     }
     intro += `, ${pClauses.join(' and ')}.`;
@@ -250,11 +252,11 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     else intro += ` appears in the family archive`;
 
     if (father && mother) {
-      intro += `, the ${person.sex === 'F' ? 'daughter' : person.sex === 'M' ? 'son' : 'child'} of ${displayName(father, maskLiving)} and ${displayName(mother, maskLiving)}.`;
+      intro += `, the ${person.sex === 'F' ? 'daughter' : person.sex === 'M' ? 'son' : 'child'} of ${displayName(father, maskLiving, nameOpts)} and ${displayName(mother, maskLiving, nameOpts)}.`;
     } else if (father) {
-      intro += `, child of ${displayName(father, maskLiving)}.`;
+      intro += `, child of ${displayName(father, maskLiving, nameOpts)}.`;
     } else if (mother) {
-      intro += `, child of ${displayName(mother, maskLiving)}.`;
+      intro += `, child of ${displayName(mother, maskLiving, nameOpts)}.`;
     } else {
       intro += '.';
     }
@@ -267,7 +269,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     const younger = [];
     const undatedSibs = [];
     for (const sib of siblings) {
-      const sName = displayName(sib, maskLiving);
+      const sName = displayName(sib, maskLiving, nameOpts);
       const sRole = sib.sex === 'F' ? 'sister' : sib.sex === 'M' ? 'brother' : 'sibling';
       const sYear = sib.birth?.date?.year ?? null;
       if (birthYear && sYear) {
@@ -306,7 +308,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   if (spouseGroups.length > 0) {
     const marriageSentences = [];
     for (const g of spouseGroups) {
-      const spName = g.spouse ? displayName(g.spouse, maskLiving) : 'their spouse';
+      const spName = g.spouse ? displayName(g.spouse, maskLiving, nameOpts) : 'their spouse';
       const mDate = g.family.marriage?.date;
       const mPlace = g.family.marriage?.place;
       const mAge = computeAgeAtDate(birthDateObj, mDate);
@@ -354,7 +356,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
     if (dKey >= subjEndKey) return;
     const relAge = computeAgeAtDate(rel.birth?.date, rel.death.date);
     const yrsMarr = marrDate ? computeAgeAtDate(marrDate, rel.death.date) : null;
-    const rName = displayName(rel, maskLiving);
+    const rName = displayName(rel, maskLiving, nameOpts);
     let clause = `${pron.poss} ${roleLabel} ${rName} passed away in ${rel.death.date.year}`;
     if (relAge !== null) clause += ` at age ${relAge}`;
     if (yrsMarr !== null && yrsMarr >= 1) clause += ` (after ${yrsMarr} years of marriage)`;
@@ -395,13 +397,17 @@ export function generateLifeStory(person, tree, maskLiving = false) {
   const regularStories = (person.stories || []).filter(st => st.category !== 'family_lore');
   const loreStories = (person.stories || []).filter(st => st.category === 'family_lore');
 
+  const legalName = person.name || name;
+  const akaList = (person.nicknames || []).filter(nk => !name.toLowerCase().includes(nk.toLowerCase()));
   const draftLines = [
     `LIFE STORY: ${name.toUpperCase()}`,
+    legalName !== name ? `Legal Name: ${legalName}` : '',
+    akaList.length > 0 ? `Also Known As: ${akaList.join(', ')}` : '',
     formatLifespan(person, maskLiving) ? `(${formatLifespan(person, maskLiving)})` : '',
     '',
     parts.join(' '),
     '',
-  ];
+  ].filter((line, idx) => idx >= 3 || line !== '');
   if (person.notes.length > 0) {
     draftLines.push('NOTES:');
     for (const n of person.notes) draftLines.push(`• ${n}`);
@@ -441,6 +447,7 @@ export function generateLifeStory(person, tree, maskLiving = false) {
 
   return {
     name,
+    legalName,
     summary: parts.join(' '),
     narrativeParagraphs: parts,
     timeline,

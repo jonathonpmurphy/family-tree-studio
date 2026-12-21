@@ -57,12 +57,20 @@ export function compileMergedGedcom(tree, draftOverlay = {}) {
     const patch = draftPatches[p.id] || {};
     const given = patch.given ?? p.given ?? '';
     const surname = patch.surname ?? p.surname ?? '';
-    const gedName = surname ? `${given} /${surname}/`.trim() : (p.name || 'Unknown');
+    const suffix = p.nameSuffix || '';
+    const gedName = surname ? `${given} /${surname}/${suffix ? ' ' + suffix : ''}`.trim() : (p.name || 'Unknown');
+    const preferredName = (patch.preferredName ?? p.preferredName ?? '').trim();
+    const allNicks = Array.from(new Set([
+      ...(p.nicknames || []),
+      ...(Array.isArray(patch.nicknames) ? patch.nicknames : []),
+    ].map(s => String(s || '').trim()).filter(Boolean)));
 
     out.push(`0 ${p.id} INDI`);
     out.push(`1 NAME ${gedName}`);
     if (given) out.push(`2 GIVN ${given}`);
     if (surname) out.push(`2 SURN ${surname}`);
+    for (const nk of allNicks) out.push(`2 NICK ${nk}`);
+    if (preferredName) out.push(`2 _PREF ${preferredName}`);
     if (p.sex && p.sex !== 'U') out.push(`1 SEX ${p.sex}`);
 
     const allEvents = [...(p.events || []), ...(patch.events || [])];

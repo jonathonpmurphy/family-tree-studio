@@ -95,6 +95,7 @@ function parseName(rawName, givn, surn) {
   let clean = (rawName || '').trim();
   let given = (givn || '').trim();
   let surname = (surn || '').trim();
+  let suffix = '';
 
   if (clean.includes('/')) {
     const m = clean.match(/^(.*?)\/([^/]*)\/(.*)$/);
@@ -104,6 +105,7 @@ function parseName(rawName, givn, surn) {
       const post = m[3].trim();
       if (!given) given = pre;
       if (!surname) surname = sur;
+      if (post) suffix = post;
       clean = [pre, sur, post].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
     } else {
       clean = clean.replace(/\//g, '').replace(/\s+/g, ' ').trim();
@@ -123,7 +125,58 @@ function parseName(rawName, givn, surn) {
     }
   }
 
-  return { full: clean, given, surname };
+  // Detect quoted inline nickname inside given name, e.g. Bandobras "Bullroarer" or Bandobras 'Bullroarer'
+  let inlineNick = '';
+  const quoteMatch = given.match(/["“]([^"”]{1,36})["”]|'([^']{2,36})'/);
+  if (quoteMatch) {
+    inlineNick = (quoteMatch[1] || quoteMatch[2] || '').trim();
+  }
+
+  return { full: clean, given, surname, suffix, inlineNick };
+}
+
+export function normalizeNicknameList(list = []) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const str = decodeGedcomEntities(String(raw ?? '')).replace(/^["“'‘]+|["”'’]+$/g, '').trim();
+    if (!str) continue;
+    const key = str.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(str);
+    }
+  }
+  return out;
+}
+
+function splitAkaNoteValues(raw) {
+  const clean = decodeGedcomEntities(String(raw ?? '')).trim();
+  if (!clean) return [];
+  // Split "Nora or Obee" / "Kate; Katy" without splitting religious/generational commas like "Sister Mary Beata, O.P."
+  return clean
+    .split(/\s+\bor\b\s+|;+/i)
+    .map(s => s.replace(/^["“'‘]+|["”'’]+$/g, '').trim())
+    .filter(s => s.length >= 1 && s.length <= 48);
+}
+
+export function rebuildPersonSearch(person) {
+  if (!person) return '';
+  const prefDisplay = displayName(person, false, { usePreferredNames: true });
+  person._search = [
+    person.name || '',
+    prefDisplay !== person.name ? prefDisplay : '',
+    person.preferredName || '',
+    ...(person.nicknames || []),
+    ...(person.altNames || []),
+    person.birth?.date?.display || '',
+    person.birth?.place || '',
+    person.death?.date?.display || '',
+    person.death?.place || '',
+    person.origin?.countryName || '',
+    person.origin?.state || '',
+  ].filter(Boolean).join(' ').toLowerCase();
+  return person._search;
 }
 
 function parseAncestryApid(rawApid, sourceTitle) {
@@ -469,11 +522,16 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
           vaultId,
           uid: `${vaultId}:${xref}`,
           rawName: '',
+          rawAltNames: [],
           givn: '',
           surn: '',
           name: 'Unknown',
           given: '',
           surname: '',
+          nameSuffix: '',
+          preferredName: '',
+          nicknames: [],
+          altNames: [],
           sex: 'U',
           birth: null,
           death: null,
@@ -612,6 +670,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
 
         if (tag === 'NAME') {
           if (!curObj.rawName) curObj.rawName = val;
+          else if (val && val.trim()) curObj.rawAltNames.push(val.trim());
         } else if (tag === 'SEX') {
           curObj.sex = (val || 'U').trim().toUpperCase().slice(0, 1);
         } else if (tag === 'FAMC' && val) {
@@ -654,7 +713,11 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
         if (lvl1Tag === 'NAME') {
           if (tag === 'GIVN' && !curObj.givn) curObj.givn = val;
           else if (tag === 'SURN' && !curObj.surn) curObj.surn = val;
-          else if (tag === 'SOUR') {
+          else if (tag === 'NICK' && val && val.trim()) {
+            curObj.nicknames.push(...splitAkaNoteValues(val));
+          } else if ((tag === '_PREF' || tag === '_CALL') && val && val.trim() && !curObj.preferredName) {
+            curObj.preferredName = decodeGedcomEntities(val.trim());
+          } else if (tag === 'SOUR') {
             curObj.citationCount++;
             if (val) { const ref = val.trim(); curObj.sourceIds.add(ref); lastSourceRef = ref; }
           }
@@ -781,6 +844,20 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
     person.name = parsed.full;
     person.given = parsed.given;
     person.surname = parsed.surname;
+    person.nameSuffix = parsed.suffix || '';
+    if (parsed.inlineNick) person.nicknames.push(parsed.inlineNick);
+
+    // Parse alternate 1 NAME tags (married names, census spellings) for search discoverability
+    const altSet = new Set([person.name.toLowerCase()]);
+    for (const rawAlt of person.rawAltNames || []) {
+      const altParsed = parseName(rawAlt, '', '');
+      if (altParsed.full && altParsed.full !== 'Unknown' && !altSet.has(altParsed.full.toLowerCase())) {
+        altSet.add(altParsed.full.toLowerCase());
+        person.altNames.push(altParsed.full);
+      }
+      if (altParsed.inlineNick) person.nicknames.push(altParsed.inlineNick);
+    }
+    delete person.rawAltNames;
 
     person.notes = person.notes
       .map(n => {
@@ -853,6 +930,30 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
     // Deduplicate multi-source Ancestry artifacts & fold undated military awards into primary service!
     person.events = normalizeAndDeduplicateEvents(person.events, notes);
 
+    // Extract Ancestry `1 FACT / 2 TYPE AKA` (or Nickname / Alias / Preferred Name) into first-class nicknames!
+    const remainingEvents = [];
+    for (const ev of person.events) {
+      const isAkaTag = (ev.tag === 'FACT' || ev.tag === 'EVEN') && /^(aka|also\s+known\s+as|nickname|alias|preferred\s+name)$/i.test(ev.label || '');
+      if (isAkaTag) {
+        const extracted = [];
+        if (ev.value) extracted.push(...splitAkaNoteValues(ev.value));
+        for (const n of ev.notes || []) {
+          if (n?.text) extracted.push(...splitAkaNoteValues(n.text));
+        }
+        if (extracted.length > 0) {
+          if (/^preferred\s+name$/i.test(ev.label || '') && !person.preferredName) {
+            person.preferredName = extracted[0];
+          }
+          person.nicknames.push(...extracted);
+          // Drop pure undated/placeless AKA FACT entries so timeline/facts stay spotless
+          if (!ev.date?.display && !ev.place) continue;
+        }
+      }
+      remainingEvents.push(ev);
+    }
+    person.events = remainingEvents;
+    person.nicknames = normalizeNicknameList(person.nicknames);
+
     person.birth = person.events.find(e => e.tag === 'BIRT') || person.events.find(e => e.tag === 'BAPM' || e.tag === 'CHR') || null;
     person.death = person.events.find(e => e.tag === 'DEAT') || null;
     person.burial = person.events.find(e => e.tag === 'BURI') || null;
@@ -902,15 +1003,7 @@ export function parseGedcom(text, fileName = 'Family Tree.ged', options = {}) {
       return rank(a) - rank(b);
     });
 
-    person._search = [
-      person.name,
-      person.birth?.date?.display || '',
-      person.birth?.place || '',
-      person.death?.date?.display || '',
-      person.death?.place || '',
-      person.origin.countryName || '',
-      person.origin.state || '',
-    ].join(' ').toLowerCase();
+    rebuildPersonSearch(person);
   }
 
   for (const person of individuals.values()) {
@@ -1048,10 +1141,49 @@ export function formatLifespan(person, maskLiving = false) {
   return '';
 }
 
-export function displayName(person, maskLiving = false) {
+function normalizeForCompare(str) {
+  return String(str || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export function displayName(person, maskLiving = false, opts = {}) {
   if (!person) return 'Unknown';
   if (maskLiving && person.isLiving) {
     return person.surname ? `Living ${person.surname}` : 'Living';
   }
+  const usePreferred = opts?.usePreferredNames !== false;
+  if (!usePreferred) return person.name;
+
+  const suffix = person.nameSuffix ? ` ${person.nameSuffix}` : '';
+  const surname = (person.surname || '').trim();
+  const pref = (person.preferredName || '').trim();
+  if (pref) {
+    if (!surname || normalizeForCompare(pref).includes(normalizeForCompare(surname))) {
+      return pref;
+    }
+    return `${pref} ${surname}${suffix}`;
+  }
+
+  const nick = (person.nicknames?.[0] || '').trim();
+  if (nick) {
+    const normFull = normalizeForCompare(person.name);
+    const normNick = normalizeForCompare(nick);
+    const alreadyInName = Boolean(
+      normNick && (
+        ` ${normFull} `.includes(` ${normNick} `) ||
+        (normNick.length >= 5 && normFull.includes(normNick))
+      )
+    );
+    if (alreadyInName) return person.name;
+
+    if (surname && normalizeForCompare(nick).includes(normalizeForCompare(surname))) {
+      return `${person.name} ("${nick}")`;
+    }
+    const firstGiven = (person.given || '').trim().split(/\s+/)[0] || '';
+    if (firstGiven && surname) {
+      return `${firstGiven} "${nick}" ${surname}${suffix}`;
+    }
+    return `${person.name} ("${nick}")`;
+  }
+
   return person.name;
 }

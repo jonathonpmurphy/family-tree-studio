@@ -6,17 +6,30 @@
  *    client RAM via `same_person` bridges WITHOUT mutating any source vault (zero leakage!).
  */
 
-import { parseGedcomDate } from './gedcom-parser.js';
+import { parseGedcomDate, normalizeNicknameList, rebuildPersonSearch } from './gedcom-parser.js';
 
 export function applyVaultSidecars(tree, sidecars = {}) {
   if (!tree || !sidecars) return tree;
   if (sidecars.manifest) tree.manifest = sidecars.manifest;
 
-  // 1. Structured patches (extra events, field overrides)
+  // 1. Structured patches (preferred names, nicknames, extra events, field overrides)
   const patches = sidecars.patches || {};
   for (const [pid, patch] of Object.entries(patches)) {
     const person = tree.individuals.get(pid);
-    if (!person) continue;
+    if (!person || !patch || typeof patch !== 'object') continue;
+    let touchedIdentity = false;
+    if (typeof patch.preferredName === 'string') {
+      person.preferredName = patch.preferredName.trim();
+      touchedIdentity = true;
+    }
+    const incomingNicks = [
+      ...(Array.isArray(patch.nicknames) ? patch.nicknames : []),
+      ...(typeof patch.nickname === 'string' && patch.nickname.trim() ? [patch.nickname.trim()] : []),
+    ];
+    if (incomingNicks.length > 0) {
+      person.nicknames = normalizeNicknameList([...(person.nicknames || []), ...incomingNicks]);
+      touchedIdentity = true;
+    }
     if (patch.events) {
       for (const ev of patch.events) {
         const added = {
@@ -37,6 +50,9 @@ export function applyVaultSidecars(tree, sidecars = {}) {
         }
       }
       person.events.sort((a, b) => (a.date?.sortKey ?? 50000000) - (b.date?.sortKey ?? 50000000));
+    }
+    if (touchedIdentity) {
+      rebuildPersonSearch(person);
     }
   }
 
@@ -223,11 +239,14 @@ export function federateVaults(trees, bridges = []) {
       const mappedFams = (p.fams || []).map(f => `${t.vaultId}:${f}`);
 
       if (!individuals.has(canonUid)) {
-        individuals.set(canonUid, {
+        const cloned = {
           ...p,
           id: canonUid,
           uid: canonUid,
           sourceVaults: [t.vaultId],
+          preferredName: p.preferredName || '',
+          nicknames: [...(p.nicknames || [])],
+          altNames: [...(p.altNames || [])],
           famc: [...mappedFamc],
           fams: [...mappedFams],
           events: [...(p.events || [])],
@@ -239,12 +258,17 @@ export function federateVaults(trees, bridges = []) {
           heirlooms: [...(p.heirlooms || [])],
           relations: (p.relations || []).map(r => ({ ...r, targetId: resolveAlias(`${t.vaultId}:${r.targetId}`) })),
           sourceIds: new Set(Array.from(p.sourceIds || []).map(sid => `${t.vaultId}:${sid}`)),
-        });
+        };
+        rebuildPersonSearch(cloned);
+        individuals.set(canonUid, cloned);
       } else {
         const existing = individuals.get(canonUid);
         if (!existing.sourceVaults.includes(t.vaultId)) existing.sourceVaults.push(t.vaultId);
         for (const f of mappedFamc) if (!existing.famc.includes(f)) existing.famc.push(f);
         for (const f of mappedFams) if (!existing.fams.includes(f)) existing.fams.push(f);
+        if (!existing.preferredName && p.preferredName) existing.preferredName = p.preferredName;
+        if (p.nicknames?.length) existing.nicknames = normalizeNicknameList([...existing.nicknames, ...p.nicknames]);
+        if (p.altNames?.length) existing.altNames = normalizeNicknameList([...existing.altNames, ...p.altNames]);
         existing.stories = [...existing.stories, ...(p.stories || [])];
         existing.notes = [...existing.notes, ...(p.notes || [])];
         existing.pets = [...existing.pets, ...(p.pets || [])];
@@ -252,6 +276,7 @@ export function federateVaults(trees, bridges = []) {
         existing.heirlooms = [...existing.heirlooms, ...(p.heirlooms || [])];
         if (!existing.photoDataUrl && p.photoDataUrl) existing.photoDataUrl = p.photoDataUrl;
         if (!existing.dna && p.dna) existing.dna = p.dna;
+        rebuildPersonSearch(existing);
       }
     }
   }

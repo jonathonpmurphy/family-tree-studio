@@ -109,6 +109,7 @@
 1 NAME Gorbadoc /Brandybuck/
 2 GIVN Gorbadoc
 2 SURN Brandybuck
+2 NICK Broadbelt
 1 SEX M
 1 BIRT
 2 DATE 1260
@@ -200,6 +201,7 @@
 1 NAME Gerontius /Took/
 2 GIVN Gerontius
 2 SURN Took
+2 NICK The Old Took
 1 SEX M
 1 BIRT
 2 DATE 1190
@@ -425,6 +427,8 @@
 1 NAME Meriadoc /Brandybuck/
 2 GIVN Meriadoc
 2 SURN Brandybuck
+2 NICK Merry
+2 _PREF Merry
 1 SEX M
 1 BIRT
 2 DATE 1382
@@ -518,6 +522,8 @@
 1 NAME Peregrin /Took/
 2 GIVN Peregrin
 2 SURN Took
+2 NICK Pippin
+2 _PREF Pippin
 1 SEX M
 1 BIRT
 2 DATE 1390
@@ -596,6 +602,8 @@
 1 NAME Samwise /Gamgee/
 2 GIVN Samwise
 2 SURN Gamgee
+2 NICK Sam
+2 _PREF Sam
 1 SEX M
 1 BIRT
 2 DATE 6 Apr 1380

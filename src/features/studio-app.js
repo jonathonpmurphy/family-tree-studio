@@ -115,6 +115,7 @@ const state = {
   showHeaders: true,
   showSources: false,
   showPets: true,
+  showNicknames: true,
   posterFrame: false,
   maskLiving: false,
   customTitle: '',
@@ -249,6 +250,7 @@ const els = {
   optHeadersRow: document.getElementById('opt-headers-row'),
   optSources: document.getElementById('opt-sources'),
   optPets: document.getElementById('opt-pets'),
+  optNicknames: document.getElementById('opt-nicknames'),
   optPosterFrame: document.getElementById('opt-poster-frame'),
   optMaskLiving: document.getElementById('opt-mask-living'),
   optCustomTitle: document.getElementById('opt-custom-title'),
@@ -268,6 +270,7 @@ const els = {
   inspAvatar: document.getElementById('insp-avatar'),
   inspFlagWrap: document.getElementById('insp-flag-wrap'),
   inspName: document.getElementById('insp-name'),
+  inspAkaLine: document.getElementById('insp-aka-line'),
   inspLifespan: document.getElementById('insp-lifespan'),
   inspMakeRootBtn: document.getElementById('insp-make-root-btn'),
   inspAddContribBtn: document.getElementById('insp-add-contrib-btn'),
@@ -922,9 +925,13 @@ function updateGenerationControls() {
   els.optHeadersRow.classList.toggle('hidden', state.view !== 'pedigree');
 }
 
+function fmtPersonName(person, mask = state.maskLiving) {
+  return displayName(person, mask, { usePreferredNames: state.showNicknames });
+}
+
 function updateBreadcrumbs() {
   const root = state.tree?.individuals.get(state.rootId);
-  const name = root ? displayName(root, state.maskLiving) : '—';
+  const name = root ? fmtPersonName(root, state.maskLiving) : '—';
   els.focusChipName.textContent = name;
   els.styleFocusSub.textContent = `Focus: ${name}`;
   els.breadcrumbPill.classList.toggle('hidden', state.history.length === 0);
@@ -945,6 +952,7 @@ function buildRenderOptions(forExport = false) {
     showHeaders: state.showHeaders,
     showSources: state.showSources,
     showPets: state.showPets,
+    usePreferredNames: state.showNicknames,
     posterFrame: forExport ? true : state.posterFrame,
     maskLiving: state.maskLiving,
     customTitle: state.customTitle,
@@ -1132,7 +1140,7 @@ function openInspector(personId) {
   state.selectedId = personId;
   renderDiagram(true);
 
-  const story = generateLifeStory(person, state.tree, state.maskLiving);
+  const story = generateLifeStory(person, state.tree, state.maskLiving, { usePreferredNames: state.showNicknames });
   const masked = state.maskLiving && person.isLiving;
 
   if (!masked && person.photoDataUrl) {
@@ -1148,6 +1156,48 @@ function openInspector(personId) {
     : `<span>${masked ? 'Living · Privacy Mode' : 'Family Member'}</span>`;
   els.inspFlagWrap.innerHTML = flagHtml;
   els.inspName.textContent = story.name;
+
+  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap edit button
+  if (els.inspAkaLine) {
+    if (masked) {
+      els.inspAkaLine.innerHTML = '';
+      els.inspAkaLine.classList.add('hidden');
+    } else {
+      const akaBits = [];
+      if (person.name && person.name !== story.name) {
+        akaBits.push(`<span class="insp-legal-label">Legal: ${escHtml(person.name)}</span>`);
+      }
+      const extraNicks = (person.nicknames || []).filter(nk =>
+        !story.name.toLowerCase().includes(nk.toLowerCase()) || !state.showNicknames
+      );
+      for (const nk of extraNicks.slice(0, 3)) {
+        akaBits.push(`<span class="aka-pill">AKA “${escHtml(nk)}”</span>`);
+      }
+      const hasAnyNick = Boolean(person.preferredName || (person.nicknames && person.nicknames.length > 0));
+      akaBits.push(`<button id="insp-edit-nick-btn" class="aka-edit-link" type="button" title="Set preferred name or nickname">${hasAnyNick ? '✏️ Edit nickname' : '+ Nickname'}</button>`);
+      els.inspAkaLine.innerHTML = akaBits.join('');
+      els.inspAkaLine.classList.remove('hidden');
+      els.inspAkaLine.querySelector('#insp-edit-nick-btn')?.addEventListener('click', () => {
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          initialTab: 'fact',
+          initialFactTag: 'NAME|Preferred Name / Nickname',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            openInspector(person.id);
+          },
+        });
+      });
+    }
+  }
+
   els.inspLifespan.textContent = [
     formatLifespan(person, state.maskLiving),
     person.citationCount > 0 ? `${person.citationCount} source${person.citationCount === 1 ? '' : 's'}` : 'No citations yet',
@@ -1177,13 +1227,13 @@ function openInspector(personId) {
     const customChips = !masked ? (person.relations || []).map(r => {
       const target = state.tree.individuals.get(r.targetId);
       if (!target) return '';
-      return `<button class="rel-chip rel-chip-accent" type="button" data-jump-id="${escHtml(target.id)}"><small>${escHtml(r.label)}</small><span>${escHtml(displayName(target, state.maskLiving))}</span></button>`;
+      return `<button class="rel-chip rel-chip-accent" type="button" data-jump-id="${escHtml(target.id)}"><small>${escHtml(r.label)}</small><span>${escHtml(fmtPersonName(target, state.maskLiving))}</span></button>`;
     }).join('') : '';
 
     html += `<div class="insp-section">
       <h3>Family &amp; Companions</h3>
       <div class="rel-chips">
-        ${relChips.map(r => `<button class="rel-chip" type="button" data-jump-id="${escHtml(r.p.id)}"><small>${escHtml(r.role)}</small><span>${escHtml(displayName(r.p, state.maskLiving))}</span></button>`).join('')}
+        ${relChips.map(r => `<button class="rel-chip" type="button" data-jump-id="${escHtml(r.p.id)}"><small>${escHtml(r.role)}</small><span>${escHtml(fmtPersonName(r.p, state.maskLiving))}</span></button>`).join('')}
         ${customChips}
       </div>
     </div>`;
@@ -1197,7 +1247,7 @@ function openInspector(personId) {
     if (mirror && mirror.highlights.length > 0) {
       const top = mirror.highlights[0];
       html += `<div class="mirror-card">
-        <div class="mirror-eyebrow">At ${escHtml(displayName(subject, state.maskLiving))}'s Age (${mirror.age}) · Year ${mirror.targetYear}</div>
+        <div class="mirror-eyebrow">At ${escHtml(fmtPersonName(subject, state.maskLiving))}'s Age (${mirror.age}) · Year ${mirror.targetYear}</div>
         <div class="mirror-text">${escHtml(top.label)}${top.detail ? ` — ${escHtml(top.detail)}` : ''}</div>
       </div>`;
     }
@@ -1935,6 +1985,7 @@ function persistCurrentPrefs() {
     showPlaces: state.showPlaces,
     showHeaders: state.showHeaders,
     showPets: state.showPets,
+    showNicknames: state.showNicknames,
     showSources: state.showSources,
     maskLiving: state.maskLiving,
     hiddenVaultIds: state.hiddenVaultIds || [],
@@ -2015,6 +2066,8 @@ function runSearch(query) {
     els.searchResults.innerHTML = `<div style="padding:12px;color:var(--ink-muted);font-size:12.5px">No matches for "${escHtml(query)}"</div>`;
   } else {
     els.searchResults.innerHTML = searchMatches.map((p, idx) => {
+      const shownName = fmtPersonName(p, state.maskLiving);
+      const legalHint = (!state.maskLiving && p.name && p.name !== shownName) ? `Born: ${p.name}` : '';
       const life = formatLifespan(p, state.maskLiving);
       const pl = p.birth?.place || '';
       const flag = p.origin.countryCode ? renderInlineFlagHtml(p.origin.countryCode, 18, 12) : '';
@@ -2026,8 +2079,8 @@ function runSearch(query) {
       return `<button class="search-item ${idx === 0 ? 'active' : ''}" type="button" role="option" data-search-id="${escHtml(p.id)}">
         <span class="search-avatar" style="background:${avBg};color:${avFg};overflow:hidden">${avatarInner}</span>
         <div class="search-item-main">
-          <span class="search-item-name">${escHtml(displayName(p, state.maskLiving))}</span>
-          <span class="search-item-meta">${escHtml([life, pl].filter(Boolean).join(' · ') || 'No dates recorded')}</span>
+          <span class="search-item-name">${escHtml(shownName)}</span>
+          <span class="search-item-meta">${escHtml([legalHint, life, pl].filter(Boolean).join(' · ') || 'No dates recorded')}</span>
         </div>
         ${flag}
       </button>`;
@@ -2313,6 +2366,7 @@ function bindEvents() {
   wireSwitch(els.optHeaders, 'showHeaders', true);
   wireSwitch(els.optSources, 'showSources');
   wireSwitch(els.optPets, 'showPets');
+  wireSwitch(els.optNicknames, 'showNicknames');
   wireSwitch(els.optPosterFrame, 'posterFrame');
   wireSwitch(els.optMaskLiving, 'maskLiving');
 
@@ -2846,6 +2900,7 @@ function applyResolvedPrefsToState(prefs) {
   state.showPlaces = prefs.showPlaces !== false;
   state.showHeaders = prefs.showHeaders !== false;
   state.showPets = prefs.showPets !== false;
+  state.showNicknames = prefs.showNicknames !== false;
   state.showSources = Boolean(prefs.showSources);
   state.maskLiving = Boolean(prefs.maskLiving);
   state.hiddenVaultIds = Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [];
@@ -2863,6 +2918,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optPlaces) els.optPlaces.checked = state.showPlaces;
   if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
   if (els.optPets) els.optPets.checked = state.showPets;
+  if (els.optNicknames) els.optNicknames.checked = state.showNicknames;
   if (els.optSources) els.optSources.checked = state.showSources;
   if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;
   syncFaviconAndBrand();

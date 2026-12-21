@@ -330,10 +330,14 @@ function truncate(str, max) {
   return str.length > max ? str.slice(0, max - 1).trimEnd() + '…' : str;
 }
 
-function initialsFor(person, maskLiving) {
+function chartDisplayName(person, opts = {}) {
+  return displayName(person, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false });
+}
+
+function initialsFor(person, maskLiving, opts = {}) {
   if (!person) return '?';
   if (maskLiving && person.isLiving) return '•';
-  const name = displayName(person, false).replace(/["'()]/g, '').trim();
+  const name = displayName(person, false, { usePreferredNames: opts.usePreferredNames !== false }).replace(/["'()]/g, '').trim();
   const parts = name.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
@@ -471,12 +475,12 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
   }
 
   const masked = opts.maskLiving && person.isLiving;
-  const name = displayName(person, opts.maskLiving);
+  const name = chartDisplayName(person, opts);
   const showFlag = opts.showFlags && !masked && Boolean(person.origin.countryCode);
   const hasPhoto = !masked && Boolean(person.photoDataUrl);
   const flagInAvatar = showFlag && !hasPhoto && !ultraCompact;
   const inlinePlaceFlag = showFlag && !flagInAvatar;
-  const initials = initialsFor(person, opts.maskLiving);
+  const initials = initialsFor(person, opts.maskLiving, opts);
 
   const borderCol = isSelected
     ? theme.selectedStroke
@@ -645,7 +649,7 @@ function renderPedigree(tree, rootId, opts, theme) {
   const height = topOffset + contentH + bottomPad;
 
   const rootPerson = tree.individuals.get(rootId);
-  const title = opts.customTitle?.trim() || `Ancestors of ${displayName(rootPerson, opts.maskLiving)}`;
+  const title = opts.customTitle?.trim() || `Ancestors of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `${maxGen + 1}-Generation Pedigree · ${tree.meta.treeName}`;
 
   // Build binary Ahnentafel map (1 = root, 2k = father, 2k+1 = mother)
@@ -827,7 +831,7 @@ function renderFanChart(tree, rootId, opts, theme) {
   const height = Math.round(cy + bottomReach + 72);
 
   const rootPerson = tree.individuals.get(rootId);
-  const title = opts.customTitle?.trim() || `Ancestors of ${displayName(rootPerson, opts.maskLiving)}`;
+  const title = opts.customTitle?.trim() || `Ancestors of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `${maxGen + 1}-Generation Radial Fan · ${arcDeg}° Layout`;
 
   const nodes = new Map();
@@ -894,7 +898,7 @@ function renderFanChart(tree, rootId, opts, theme) {
       wedgesSvg += `<g ${clickAttr}><path d="${d}" fill="${baseFill}" fill-opacity="${fillOpacity}" stroke="${strokeCol}" stroke-width="${strokeW}"/>`;
 
       if (person) {
-        const name = displayName(person, opts.maskLiving);
+        const name = chartDisplayName(person, opts);
         const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
         const textFill = theme.fanTextOverride || theme.textPrimary;
         const subFill = theme.fanSubOverride || theme.textSecondary;
@@ -935,7 +939,7 @@ function renderFanChart(tree, rootId, opts, theme) {
   }
 
   // Center Root Medallion
-  const rootName = displayName(rootPerson, opts.maskLiving);
+  const rootName = chartDisplayName(rootPerson, opts);
   const rootLife = opts.showDates ? formatLifespan(rootPerson, opts.maskLiving) : '';
   const nameWords = rootName.split(' ');
   const line1 = nameWords.length > 2 ? nameWords.slice(0, 2).join(' ') : (nameWords[0] || rootName);
@@ -1065,7 +1069,7 @@ function renderDescendants(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
-  const title = opts.customTitle?.trim() || `Descendants of ${displayName(rootPerson, opts.maskLiving)}`;
+  const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
@@ -1232,7 +1236,7 @@ function renderHourglass(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
-  const title = opts.customTitle?.trim() || `Family Hourglass of ${displayName(rootPerson, opts.maskLiving)}`;
+  const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
@@ -1456,19 +1460,19 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     const isSel = p.id === opts.selectedId;
     const r = isRoot || isSel ? 19 : (item.hops <= 2 ? 14.5 : 11.5);
     const { accent, tint } = personPalette(p, theme);
-    const initials = initialsFor(p, opts.maskLiving);
+    const initials = initialsFor(p, opts.maskLiving, opts);
     const tmOpacity = tmSnap && item.tmInfo && item.tmInfo.status !== 'alive' ? 0.28 : 1;
 
     nodePositions[p.id] = { x: item.cx, y: item.cy, w: r * 2, h: r * 2 };
 
     pinsSvg += `<g class="node-card" data-person-id="${esc(p.id)}" opacity="${tmOpacity}">
-      <title>${esc(displayName(p, opts.maskLiving))} — ${esc(item.placeText)}</title>
+      <title>${esc(chartDisplayName(p, opts))} — ${esc(item.placeText)}</title>
       ${isRoot || isSel ? `<circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 5}" fill="${theme.selectedGlow}"/>` : ''}
       <circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 1.5}" fill="${theme.cardBg}" stroke="${isSel ? theme.selectedStroke : isRoot ? theme.accentGold : accent}" stroke-width="${isSel || isRoot ? 2.4 : 1.4}" filter="url(#cardShadow)"/>
       ${renderAvatarCircle(item.cx, item.cy, r - 0.5, p, initials, accent, tint, isRoot, opts.maskLiving)}
       ${isRoot || isSel ? `<g transform="translate(${item.cx.toFixed(1)}, ${(item.cy - r - 12).toFixed(1)})">
         <rect x="-64" y="-11" width="128" height="20" rx="10" fill="${theme.selectedStroke}"/>
-        <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="#FFFFFF">${esc(truncate(displayName(p, opts.maskLiving), 18))}</text>
+        <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="#FFFFFF">${esc(truncate(chartDisplayName(p, opts), 18))}</text>
       </g>` : ''}
     </g>`;
   }
@@ -1482,7 +1486,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     <text x="28" y="18" class="poster-ui" font-size="11.5" font-weight="600" fill="${theme.textPrimary}">${esc(legendText)}</text>
   </g>`;
 
-  const title = opts.customTitle?.trim() || `Migration Atlas of ${displayName(rootPerson, opts.maskLiving)}`;
+  const title = opts.customTitle?.trim() || `Migration Atlas of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = isShire
     ? `Interactive Shire & Middle-earth Atlas · Tap any portrait pin · ${tree.meta.treeName}`
     : `Ancestral Origins, Ocean Crossings & Residences · Tap any pin · ${tree.meta.treeName}`;

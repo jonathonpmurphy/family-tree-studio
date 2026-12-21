@@ -44,19 +44,37 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     }
   }
 
-  // 2. Individual fact/event patches
+  // 2. Individual fact/event & preferred-name/nickname patches
   for (const [pid, patch] of Object.entries(draft.patches || {})) {
-    const events = patch?.events || [];
-    if (events.length === 0) continue;
+    const events = Array.isArray(patch?.events) ? patch.events : [];
+    const hasPref = typeof patch?.preferredName === 'string' && patch.preferredName.trim().length > 0;
+    const nicks = Array.isArray(patch?.nicknames) ? patch.nicknames.map(s => String(s || '').trim()).filter(Boolean) : [];
+    if (events.length === 0 && !hasPref && nicks.length === 0) continue;
+
     const cid = cleanId(pid);
     const path = `patches/${cid}-${ts}.json`;
-    const payload = { [pid]: { events } };
+    const personPatch = {};
+    if (hasPref) personPatch.preferredName = patch.preferredName.trim();
+    if (nicks.length > 0) personPatch.nicknames = Array.from(new Set(nicks));
+    if (events.length > 0) personPatch.events = events;
+    const payload = { [pid]: personPatch };
+
+    const msgParts = [];
+    if (hasPref || nicks.length > 0) msgParts.push('update preferred name / nickname');
+    if (events.length > 0) msgParts.push(`add ${events.length} life event(s)`);
     commits.push({
       path,
       kind: 'patches',
       contentUtf8: JSON.stringify(payload, null, 2) + '\n',
-      message: `patch(${pid}): add ${events.length} life event(s) by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+      message: `patch(${pid}): ${msgParts.join(' & ')} by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
     });
+    if (hasPref || nicks.length > 0) {
+      const desc = [
+        hasPref ? `Goes by **${personPatch.preferredName}**` : '',
+        nicks.length > 0 ? `AKA: ${personPatch.nicknames.join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
+      summaryRows.push(`| Preferred Name | \`${pid}\` | ${desc} |`);
+    }
     for (const ev of events) {
       summaryRows.push(`| Fact / Event | \`${pid}\` | ${ev.label || ev.tag}: ${ev.value || ''} ${ev.date || ''} ${ev.place || ''} |`);
     }

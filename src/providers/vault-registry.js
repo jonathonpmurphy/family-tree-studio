@@ -176,9 +176,35 @@ export class VaultRegistry {
     if (!p) return 0;
     if (stageInDraft) {
       if (!cur.draft.patches[personId]) cur.draft.patches[personId] = { events: [] };
+      if (!Array.isArray(cur.draft.patches[personId].events)) cur.draft.patches[personId].events = [];
       cur.draft.patches[personId].events.push(fact);
     }
     applyVaultSidecars(cur.tree, { patches: { [personId]: { events: [fact] } } });
+    return this.getDraftCount();
+  }
+
+  setDraftPreferredName(personId, { preferredName = '', nicknames = [] } = {}, { stageInDraft = true } = {}) {
+    const cur = this.getActive();
+    if (!cur) return 0;
+    const p = cur.tree.individuals.get(personId);
+    if (!p) return 0;
+    const cleanPref = String(preferredName ?? '').trim();
+    const cleanNicks = Array.isArray(nicknames)
+      ? nicknames.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
+    const patchPayload = { preferredName: cleanPref };
+    if (cleanNicks.length > 0) patchPayload.nicknames = cleanNicks;
+    if (stageInDraft) {
+      const existing = cur.draft.patches[personId] || { events: [] };
+      cur.draft.patches[personId] = {
+        ...existing,
+        preferredName: cleanPref,
+        ...(cleanNicks.length > 0
+          ? { nicknames: Array.from(new Set([...(existing.nicknames || []), ...cleanNicks])) }
+          : {}),
+      };
+    }
+    applyVaultSidecars(cur.tree, { patches: { [personId]: patchPayload } });
     return this.getDraftCount();
   }
 
@@ -235,7 +261,11 @@ export class VaultRegistry {
     const cur = this.getActive();
     if (!cur) return 0;
     const st = Object.values(cur.draft.stories).reduce((a, b) => a + b.length, 0);
-    const ev = Object.values(cur.draft.patches).reduce((a, b) => a + (b.events?.length || 0), 0);
+    const ev = Object.values(cur.draft.patches).reduce((a, b) => {
+      const eventCount = b.events?.length || 0;
+      const nameCount = (b.preferredName || (b.nicknames?.length > 0)) ? 1 : 0;
+      return a + eventCount + nameCount;
+    }, 0);
     const pt = cur.draft.pets.length;
     const ph = Object.keys(cur.draft.portraits).length;
     const tr = (cur.draft.trips || []).length;

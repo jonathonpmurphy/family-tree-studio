@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.7" />
+  <link rel="stylesheet" href="./styles.css?v=3.8" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -49,7 +49,7 @@
       <!-- Command Search Pill (Desktop inline; Mobile opens crisp top overlay) -->
       <div class="hud-island search-island" id="search-island" role="search">
         <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
-        <input id="person-search" type="search" autocomplete="off" placeholder="Jump to any person, year, or place…" aria-label="Search people in family tree" />
+        <input id="person-search" type="search" autocomplete="off" placeholder="Jump to any person, nickname, year, or place…" aria-label="Search people in family tree" />
         <kbd class="search-kbd" aria-hidden="true">/</kbd>
         <button id="close-mobile-search-btn" class="icon-ghost mobile-only-flex" type="button" aria-label="Close search">✕</button>
         <div id="search-results" class="search-dropdown hidden" role="listbox"></div>
@@ -204,6 +204,13 @@
                 <span>Animated cursor tour of all studio controls (?)</span>
               </span>
             </button>
+            <a id="open-guide-link" class="popover-item" href="./guide.html" target="_blank" rel="noopener" role="menuitem" style="text-decoration:none">
+              <span class="popover-icon">📖</span>
+              <span class="popover-copy">
+                <strong>Feature Guide &amp; Search Index</strong>
+                <span>Visual walkthrough, screenshots, accounts &amp; FAQ</span>
+              </span>
+            </a>
           </div>
         </div>
 
@@ -481,6 +488,11 @@
               <span class="switch-track" aria-hidden="true"></span>
             </label>
             <label class="switch-row">
+              <span>Preferred names &amp; nicknames</span>
+              <input id="opt-nicknames" class="switch-input" type="checkbox" checked />
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+            <label class="switch-row">
               <span>Family pet badges 🐾</span>
               <input id="opt-pets" class="switch-input" type="checkbox" checked />
               <span class="switch-track" aria-hidden="true"></span>
@@ -527,6 +539,7 @@
           <div class="insp-headings">
             <div id="insp-flag-wrap" class="insp-eyebrow"></div>
             <h2 id="insp-name" class="insp-title">Person Name</h2>
+            <div id="insp-aka-line" class="insp-aka-line hidden"></div>
             <div id="insp-lifespan" class="insp-sub"></div>
           </div>
         </div>
@@ -647,6 +660,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.6"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.8"></script>
 </body>
 </html>
