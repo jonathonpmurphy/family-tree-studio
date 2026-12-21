@@ -886,15 +886,105 @@ export function computeTimeMachineSnapshot(tree, year) {
 }
 
 /**
+ * Extracts a plausible 4-digit capture year (or birthYear + stated age) from a GEDCOM/Vault media item.
+ */
+export function extractMediaYear(mediaItem, birthYear = null) {
+  if (!mediaItem) return null;
+  if (typeof mediaItem.year === 'number' && Number.isFinite(mediaItem.year)) return mediaItem.year;
+
+  const textSources = [
+    mediaItem.dateTaken,
+    mediaItem.date,
+    mediaItem.title,
+    mediaItem.description,
+    mediaItem.file,
+  ].filter(Boolean).map(String);
+
+  const minY = (birthYear && birthYear < 1600) ? Math.max(1000, birthYear - 5) : 1830;
+  const maxY = (birthYear && birthYear < 1600) ? birthYear + 150 : new Date().getFullYear() + 1;
+
+  for (const txt of textSources) {
+    const matches = txt.match(/(?:^|[^0-9])(1[0-9]{3}|20[0-3][0-9])(?=$|[^0-9])/g);
+    if (matches) {
+      for (const raw of matches) {
+        const yr = parseInt(raw.replace(/[^0-9]/g, ''), 10);
+        if (yr >= minY && yr <= maxY && (!birthYear || (yr >= birthYear && yr <= birthYear + 125))) {
+          return yr;
+        }
+      }
+    }
+    if (birthYear) {
+      const ageMatch = txt.match(/\b(?:age|aged|at age)\s+(\d{1,2})\b/i);
+      if (ageMatch) {
+        const yr = birthYear + parseInt(ageMatch[1], 10);
+        if (yr >= minY && yr <= maxY) return yr;
+      }
+    }
+  }
+  return null;
+}
+
+const DOC_SCAN_RE = /\b(census|certificate|death\s*cert|birth\s*cert|marriage\s*lic|obituary|draft\s*card|manifest|passenger|ssdi|index|deed|will|probate|newspaper|clipping|record|gravestone|headstone)\b/i;
+
+/**
+ * Finds the closest dated portrait/photo of `person` near `targetYear` using an adaptive age window:
+ *   - Under age 18: strict ±2 years (preferring ±1 year) since childhood appearances change rapidly
+ *   - Age 18+: ±10 years (preferring ±5 years first)
+ */
+export function findAgeMatchedMedia(person, targetYear, referenceAge) {
+  if (!person || !Array.isArray(person.media) || person.media.length === 0 || !targetYear) return null;
+  const birthYear = person.birth?.date?.year ?? null;
+  const isChildAge = typeof referenceAge === 'number' && referenceAge < 18;
+  const tightWindow = isChildAge ? 1 : 5;
+  const maxWindow = isChildAge ? 2 : 10;
+
+  let best = null;
+  person.media.forEach((m, mediaIndex) => {
+    if (!m || !m.previewUrl) return;
+    const labelStr = `${m.title || ''} ${m.description || ''} ${m.file || ''}`;
+    const isDoc = Boolean(m.isDocument) || DOC_SCAN_RE.test(labelStr);
+    if (isDoc) return;
+
+    const photoYear = extractMediaYear(m, birthYear);
+    if (photoYear === null) return;
+    const deltaYears = Math.abs(photoYear - targetYear);
+    if (deltaYears > maxWindow) return;
+
+    const tierPenalty = deltaYears <= tightWindow ? 0 : 100;
+    const primaryBonus = m.isPrimary ? -0.25 : 0;
+    const rank = tierPenalty + deltaYears + primaryBonus;
+
+    if (!best || rank < best.rank) {
+      best = {
+        media: m,
+        mediaIndex,
+        photoYear,
+        ageAtPhoto: birthYear ? Math.max(0, photoYear - birthYear) : null,
+        deltaYears,
+        tightWindow,
+        maxWindow,
+        withinTightWindow: deltaYears <= tightWindow,
+        rank,
+      };
+    }
+  });
+
+  if (!best) return null;
+  const { rank, ...clean } = best;
+  return clean;
+}
+
+/**
  * "At Your Age..." Parallel Mirror:
- * Shows what `targetId` was experiencing at `subjectId`'s current (or provided) age!
+ * Shows what `targetId` was experiencing at `subjectId`'s current (or provided) age,
+ * PLUS an automatic Time-Matched Photo comparison (±1-2 yrs under 18, ±5-10 yrs 18+)!
  */
 export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
   const subject = tree.individuals.get(subjectId);
   const target = tree.individuals.get(targetId);
   if (!subject || !target) return null;
 
-  const currentYear = new Date().getFullYear();
+  const currentYear = opts.currentYear ?? new Date().getFullYear();
   const subBirth = subject.birth?.date?.year;
   const subAge = opts.referenceAge ?? (subBirth ? Math.max(1, Math.min(95, (subject.death?.date?.year || currentYear) - subBirth)) : 35);
   const tgtBirth = target.birth?.date?.year;
@@ -935,6 +1025,9 @@ export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
     });
   }
 
+  const matchedPhoto = findAgeMatchedMedia(target, targetYear, subAge);
+  const photoWindowLabel = subAge < 18 ? '±1–2 yrs' : '±5–10 yrs';
+
   return {
     subjectName: subject.name,
     targetName: target.name,
@@ -942,6 +1035,8 @@ export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
     targetYear,
     livedPastAge,
     highlights,
+    matchedPhoto,
+    photoWindowLabel,
   };
 }
 

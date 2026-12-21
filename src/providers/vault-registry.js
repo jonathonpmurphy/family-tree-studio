@@ -61,7 +61,7 @@ export class VaultRegistry {
   _registerLoadedVault(loaded, activate = true) {
     const entry = {
       ...loaded,
-      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [] },
+      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [], works: {} },
     };
     this.vaults.set(entry.id, entry);
     if (activate || !this.activeVaultId) {
@@ -116,7 +116,7 @@ export class VaultRegistry {
         pets: true, works: true, heirlooms: true, dnaSummary: true,
         veteransRoll: true, trips: true, groupTimeline: true, timeMachine: true,
       },
-      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [] },
+      draft: { stories: {}, patches: {}, pets: [], portraits: {}, trips: [], works: {} },
     };
     this.vaults.set(vaultId, entry);
     this.activeVaultId = vaultId;
@@ -247,6 +247,35 @@ export class VaultRegistry {
     return this.getDraftCount();
   }
 
+  addDraftWork(personId, work, { stageInDraft = true } = {}) {
+    const cur = this.getActive();
+    if (!cur || !work) return 0;
+    const p = cur.tree.individuals.get(personId);
+    if (!p) return 0;
+    const rec = {
+      id: work.id || `work_${Date.now()}`,
+      title: String(work.title || '').trim() || 'Publication / Award',
+      kind: String(work.kind || 'Publication').trim(),
+      venue: String(work.venue || '').trim(),
+      year: String(work.year || '').trim(),
+      role: String(work.role || '').trim(),
+      detail: String(work.detail || '').trim(),
+      url: String(work.url || '').trim(),
+      documentPath: String(work.documentPath || '').trim(),
+      documentName: String(work.documentName || '').trim(),
+      documentUrl: work.documentUrl || work.documentDataUrl || '',
+      documentDataUrl: work.documentDataUrl || '',
+      _draft: stageInDraft,
+    };
+    if (stageInDraft) {
+      cur.draft.works = cur.draft.works || {};
+      if (!cur.draft.works[personId]) cur.draft.works[personId] = [];
+      cur.draft.works[personId].push(rec);
+    }
+    p.works = [...(p.works || []), rec];
+    return this.getDraftCount();
+  }
+
   setDraftPortrait(personId, dataUrl, { stageInDraft = true } = {}) {
     const cur = this.getActive();
     if (!cur) return 0;
@@ -269,7 +298,8 @@ export class VaultRegistry {
     const pt = cur.draft.pets.length;
     const ph = Object.keys(cur.draft.portraits).length;
     const tr = (cur.draft.trips || []).length;
-    return st + ev + pt + ph + tr;
+    const wk = Object.values(cur.draft.works || {}).reduce((a, b) => a + b.length, 0);
+    return st + ev + pt + ph + tr + wk;
   }
 
   exportDraftBundleJson() {

@@ -32,6 +32,7 @@ import {
   isSupportedBrowserImage,
 } from '../core/media-matcher.js';
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
+import { ensureMapLibreLoaded, mountMigrationMapLibre } from '../renderers/live-map-engine.js';
 import { exportSvg, exportPng, exportPrintPdf } from '../renderers/exporter.js';
 import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
@@ -76,6 +77,7 @@ import {
   shouldAutoStartTour,
   saveLocalTourState,
 } from './onboarding-tour.js';
+import { renderSettingsModal } from './settings-modal.js';
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -127,6 +129,14 @@ const state = {
   timeMachineMin: 1140,
   timeMachineMax: 1490,
   timeMachineSnap: null,
+  mapFilters: {
+    locationMode: 'birth',
+    scope: 'all',
+    scopePersonId: null,
+    groupBy: 'cities',
+    era: 'all',
+    showFlows: true,
+  },
   lastRender: { svg: '', width: 1200, height: 800, focusPoint: { x: 600, y: 400 }, nodePositions: {} },
   healthCache: null,
   tx: 0,
@@ -179,6 +189,7 @@ const els = {
   openQuestsBtn: document.getElementById('open-quests-btn'),
   openIntegrationsBtn: document.getElementById('open-integrations-btn'),
   openAccountBtn: document.getElementById('open-account-btn'),
+  openSettingsBtn: document.getElementById('open-settings-btn'),
   accountBtnLabel: document.getElementById('account-btn-label'),
   openQrShareBtn: document.getElementById('open-qr-share-btn'),
   openEventsBtn: document.getElementById('open-events-btn'),
@@ -258,6 +269,8 @@ const els = {
   stage: document.getElementById('canvas-stage'),
   viewport: document.getElementById('svg-viewport'),
   transformLayer: document.getElementById('svg-transform-layer'),
+  liveMapLayer: document.getElementById('live-map-layer'),
+  hudZoom: document.querySelector('.hud-zoom'),
   zoomInBtn: document.getElementById('zoom-in-btn'),
   zoomOutBtn: document.getElementById('zoom-out-btn'),
   zoomFocusBtn: document.getElementById('zoom-focus-btn'),
@@ -289,6 +302,7 @@ const els = {
   lightboxSubtitle: document.getElementById('lightbox-subtitle'),
   lightboxImg: document.getElementById('lightbox-img'),
   lightboxSetPortraitBtn: document.getElementById('lightbox-set-portrait-btn'),
+  lightboxChangePhotoBtn: document.getElementById('lightbox-change-photo-btn'),
   lightboxCloseBtn: document.getElementById('lightbox-close-btn'),
   vaultGateOverlay: document.getElementById('vault-gate-overlay'),
   vaultGateTitle: document.getElementById('vault-gate-title'),
@@ -405,6 +419,11 @@ function persistSavedThemes() {
   } catch {}
 }
 
+function isCurrentThemeDark() {
+  if (state.customTheme) return Boolean(buildCustomTheme(state.customTheme).isDark);
+  return state.theme === 'emerald' || state.theme === 'midnight';
+}
+
 function applyBodyTheme() {
   if (state.customTheme) {
     const built = buildCustomTheme(state.customTheme);
@@ -416,6 +435,7 @@ function applyBodyTheme() {
     document.body.style.removeProperty('--canvas-bg-b');
     document.body.dataset.theme = state.theme;
   }
+  activeLiveMap?.updateTheme(isCurrentThemeDark());
 }
 
 function syncThemeSelectionUI() {
@@ -811,12 +831,14 @@ async function openMediaLightbox(personId, mediaIdx) {
   const item = person?.media?.[mediaIdx];
   if (!person || !item || !item.previewUrl) return;
 
-  activeLightbox = { personId, mediaIdx };
-  const pName = displayName(person, state.maskLiving);
+  activeLightbox = { personId, mediaIdx, mode: 'media' };
+  const pName = fmtPersonName(person, state.maskLiving);
   els.lightboxTitle.textContent = item.title || item.file || 'Attached Media';
   els.lightboxSubtitle.textContent = [pName, item.description, item.file].filter(Boolean).join(' · ');
   els.lightboxImg.alt = item.title || pName;
   els.lightboxImg.src = isPrivateVaultFileUrl(item.previewUrl) ? TRANSPARENT_PIXEL : item.previewUrl;
+  els.lightboxSetPortraitBtn?.classList.remove('hidden');
+  els.lightboxChangePhotoBtn?.classList.add('hidden');
   els.mediaLightbox.classList.remove('hidden');
 
   if (isPrivateVaultFileUrl(item.previewUrl)) {
@@ -825,6 +847,50 @@ async function openMediaLightbox(personId, mediaIdx) {
       els.lightboxImg.src = resolved;
     }
   }
+}
+
+async function openPortraitLightbox(person) {
+  if (!els.mediaLightbox || !person) return;
+  const masked = state.maskLiving && person.isLiving;
+  if (masked) {
+    showToast('Disable Mask Living People to view portraits.');
+    return;
+  }
+  // Prefer full-resolution primary media photo if present, otherwise use embedded portrait data URL
+  const hiResPrimary = (person.media || []).find(m => m.isPrimary && m.previewUrl);
+  const imgUrl = hiResPrimary?.previewUrl || person.photoDataUrl;
+  if (!imgUrl) return;
+
+  activeLightbox = { personId: person.id, mediaIdx: -1, mode: 'portrait' };
+  const pName = fmtPersonName(person, state.maskLiving);
+  const life = formatLifespan(person, state.maskLiving);
+  els.lightboxTitle.textContent = pName;
+  els.lightboxSubtitle.textContent = ['Profile Portrait', life].filter(Boolean).join(' · ');
+  els.lightboxImg.alt = `${pName} portrait`;
+  els.lightboxImg.src = isPrivateVaultFileUrl(imgUrl) ? TRANSPARENT_PIXEL : imgUrl;
+  els.lightboxSetPortraitBtn?.classList.add('hidden');
+  els.lightboxChangePhotoBtn?.classList.remove('hidden');
+  els.mediaLightbox.classList.remove('hidden');
+
+  if (isPrivateVaultFileUrl(imgUrl)) {
+    const resolved = await resolvePrivateMediaUrl(imgUrl);
+    if (activeLightbox?.personId === person.id && activeLightbox?.mode === 'portrait' && els.lightboxImg) {
+      els.lightboxImg.src = resolved;
+    }
+  }
+}
+
+function promptProfilePhotoUpload(person) {
+  if (!person) return;
+  const masked = state.maskLiving && person.isLiving;
+  if (masked) {
+    showToast('Disable Mask Living People to add or change portraits.');
+    return;
+  }
+  const pName = fmtPersonName(person, false);
+  const verb = person.photoDataUrl ? 'Choose a new profile photo' : 'Add a profile photo';
+  showToast(`${verb} for ${pName}…`);
+  els.personPhotoInput?.click();
 }
 
 function closeMediaLightbox() {
@@ -841,7 +907,7 @@ async function setActiveLightboxAsPortrait() {
   if (!person || !item) return;
 
   const srcForResize = item._localFile || await resolvePrivateMediaUrl(item.previewUrl);
-  const dataUrl = await resizeImageSourceToPortraitDataUrl(srcForResize, 240);
+  const dataUrl = await resizeImageSourceToPortraitDataUrl(srcForResize, 360);
   if (!dataUrl) {
     showToast('Could not convert this image into a portrait.');
     return;
@@ -896,6 +962,122 @@ function handleFileObject(file, companionImages = []) {
   };
   reader.onerror = () => showToast('Could not read file locally.');
   reader.readAsText(file, 'UTF-8');
+}
+
+/* ---------- Live Interactive 3D MapLibre GL Lifecycle ---------- */
+let activeLiveMap = null;
+let activeLiveMapSignature = '';
+let liveMapBasemap = 'atlas';
+let liveMapMountToken = 0;
+
+function teardownLiveMap() {
+  liveMapMountToken++;
+  if (activeLiveMap) {
+    try { activeLiveMap.destroy(); } catch {}
+    activeLiveMap = null;
+  }
+  activeLiveMapSignature = '';
+  if (els.liveMapLayer) {
+    els.liveMapLayer.classList.add('hidden');
+    els.liveMapLayer.innerHTML = '';
+  }
+  document.body.classList.remove('live-map-active');
+  els.viewport?.classList.remove('hidden');
+  els.hudZoom?.classList.remove('hidden');
+}
+
+function syncLiveMigrationMap(rendered) {
+  const mf = state.mapFilters || {};
+  const hasActiveFilter = (mf.locationMode && mf.locationMode !== 'birth')
+    || (mf.scope && mf.scope !== 'all')
+    || (mf.groupBy && mf.groupBy !== 'cities')
+    || (mf.era && mf.era !== 'all')
+    || mf.showFlows === false;
+  const hasRealPts = Boolean(rendered?.atlasData?.plotted?.some(item => !item.geo.fictional));
+  const canUseLive = Boolean(
+    state.view === 'map' &&
+    els.liveMapLayer &&
+    rendered?.atlasData &&
+    !rendered.isShire &&
+    (hasRealPts || hasActiveFilter)
+  );
+
+  if (!canUseLive) {
+    teardownLiveMap();
+    return false;
+  }
+
+  const sig = [
+    state.tree?.vaultId || 'local',
+    state.rootId || '',
+    currentGen(),
+    state.maskLiving ? '1' : '0',
+    state.showNicknames ? '1' : '0',
+    state.timeMachineActive ? state.timeMachineYear : '',
+    mf.locationMode || 'birth',
+    mf.scope || 'all',
+    mf.scopePersonId || '',
+    mf.groupBy || 'cities',
+    mf.era || 'all',
+    mf.showFlows === false ? '0' : '1',
+    rendered.atlasData.plotted.length,
+    rendered.atlasData.arcs.length,
+  ].join('|');
+
+  if (activeLiveMap && activeLiveMapSignature === sig) {
+    activeLiveMap.setSelected(state.selectedId);
+    activeLiveMap.updateTheme(isCurrentThemeDark());
+    return true;
+  }
+
+  const myToken = ++liveMapMountToken;
+  const atlasSnapshot = rendered.atlasData;
+
+  ensureMapLibreLoaded().then(gl => {
+    if (myToken !== liveMapMountToken || state.view !== 'map') return;
+    if (!gl) {
+      teardownLiveMap();
+      return;
+    }
+    if (activeLiveMap) {
+      try { activeLiveMap.destroy(); } catch {}
+      activeLiveMap = null;
+    }
+    els.liveMapLayer.classList.remove('hidden');
+    document.body.classList.add('live-map-active');
+    els.viewport?.classList.add('hidden');
+    els.hudZoom?.classList.add('hidden');
+
+    const handle = mountMigrationMapLibre(els.liveMapLayer, atlasSnapshot, {
+      tree: state.tree,
+      basemap: liveMapBasemap,
+      isDark: isCurrentThemeDark(),
+      selectedId: state.selectedId,
+      maskLiving: state.maskLiving,
+      usePreferredNames: state.showNicknames,
+      timeMachineSnap: state.timeMachineSnap,
+      onBasemapChange: (bm) => { liveMapBasemap = bm; },
+      onFiltersChange: (patch) => {
+        state.mapFilters = { ...state.mapFilters, ...patch };
+        renderDiagram(true);
+      },
+      onSelectPerson: (pid) => openInspector(pid),
+      onFocusPerson: (pid) => {
+        jumpToPerson(pid, true);
+        const target = state.tree?.individuals.get(pid);
+        if (target) showToast(`Centered atlas on ${fmtPersonName(target, state.maskLiving)}`);
+      },
+    });
+
+    if (!handle) {
+      teardownLiveMap();
+      return;
+    }
+    activeLiveMap = handle;
+    activeLiveMapSignature = sig;
+  });
+
+  return true;
 }
 
 /* ---------- Rendering & Smart Camera ---------- */
@@ -958,6 +1140,7 @@ function buildRenderOptions(forExport = false) {
     customTitle: state.customTitle,
     selectedId: forExport ? null : state.selectedId,
     timeMachineSnap: forExport ? null : state.timeMachineSnap,
+    mapFilters: state.mapFilters,
   };
 }
 
@@ -969,6 +1152,9 @@ function renderDiagram(preserveTransform = true, animateCamera = false) {
   const rendered = renderChart(state.tree, state.rootId, buildRenderOptions(false));
   state.lastRender = rendered;
   els.transformLayer.innerHTML = rendered.svg;
+
+  const usingLiveMap = syncLiveMigrationMap(rendered);
+  if (usingLiveMap) return;
 
   if (!preserveTransform) {
     if (rendered.preferFit) fitToViewport(animateCamera);
@@ -1145,10 +1331,16 @@ function openInspector(personId) {
 
   if (!masked && person.photoDataUrl) {
     els.inspAvatar.innerHTML = `<img src="${person.photoDataUrl}" alt="${escHtml(story.name)}" />`;
-    els.inspAvatar.title = 'Click to replace local portrait photo';
+    els.inspAvatar.classList.add('has-photo');
+    els.inspAvatar.title = `Click to view ${story.name}'s portrait larger`;
+    els.inspAvatar.setAttribute('aria-label', `View ${story.name}'s portrait larger`);
   } else {
     els.inspAvatar.textContent = getInitials(person);
-    els.inspAvatar.title = 'Click to attach a local portrait photo (never uploaded)';
+    els.inspAvatar.classList.remove('has-photo');
+    els.inspAvatar.title = masked
+      ? 'Living person masked in Privacy Mode'
+      : `Add a profile photo for ${story.name}`;
+    els.inspAvatar.setAttribute('aria-label', masked ? 'Portrait hidden in Privacy Mode' : `Add a profile photo for ${story.name}`);
   }
 
   const flagHtml = !masked && person.origin.countryCode
@@ -1157,7 +1349,7 @@ function openInspector(personId) {
   els.inspFlagWrap.innerHTML = flagHtml;
   els.inspName.textContent = story.name;
 
-  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap edit button
+  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap Nickname & Add Photo buttons
   if (els.inspAkaLine) {
     if (masked) {
       els.inspAkaLine.innerHTML = '';
@@ -1175,6 +1367,7 @@ function openInspector(personId) {
       }
       const hasAnyNick = Boolean(person.preferredName || (person.nicknames && person.nicknames.length > 0));
       akaBits.push(`<button id="insp-edit-nick-btn" class="aka-edit-link" type="button" title="Set preferred name or nickname">${hasAnyNick ? '✏️ Edit nickname' : '+ Nickname'}</button>`);
+      akaBits.push(`<button id="insp-add-photo-btn" class="aka-edit-link" type="button" title="${person.photoDataUrl ? 'Change or upload a new profile photo' : 'Add a profile photo for this person'}">📷 ${person.photoDataUrl ? 'Change photo' : 'Add photo'}</button>`);
       els.inspAkaLine.innerHTML = akaBits.join('');
       els.inspAkaLine.classList.remove('hidden');
       els.inspAkaLine.querySelector('#insp-edit-nick-btn')?.addEventListener('click', () => {
@@ -1194,6 +1387,9 @@ function openInspector(personId) {
             openInspector(person.id);
           },
         });
+      });
+      els.inspAkaLine.querySelector('#insp-add-photo-btn')?.addEventListener('click', () => {
+        promptProfilePhotoUpload(person);
       });
     }
   }
@@ -1239,16 +1435,44 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // "At Your Age..." Mirror (compares Focus Person's age vs this relative!)
+  // "At Your Age..." Mirror (life milestone + Side-by-Side Age-Matched Photo within ±1–2 yrs under 18 or ±5–10 yrs 18+!)
   if (!masked && personId !== state.rootId) {
     const subject = state.tree.individuals.get(state.rootId);
     const refAge = computeSmartReferenceAge(subject);
     const mirror = computeAtYourAgeMirror(state.tree, state.rootId, personId, { referenceAge: refAge });
     if (mirror && mirror.highlights.length > 0) {
       const top = mirror.highlights[0];
+      const mp = mirror.matchedPhoto;
+      let photoMirrorHtml = '';
+      if (mp && mp.media?.previewUrl) {
+        const subName = fmtPersonName(subject, state.maskLiving);
+        const relName = fmtPersonName(person, state.maskLiving);
+        const needsAuth = isPrivateVaultFileUrl(mp.media.previewUrl);
+        const relImgAttrs = needsAuth
+          ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${escHtml(mp.media.previewUrl)}"`
+          : `src="${escHtml(mp.media.previewUrl)}"`;
+        const deltaNote = mp.deltaYears === 0
+          ? 'exact year'
+          : `±${mp.deltaYears} yr${mp.deltaYears === 1 ? '' : 's'}`;
+        const subThumb = subject?.photoDataUrl
+          ? `<img src="${subject.photoDataUrl}" alt="${escHtml(subName)}" />`
+          : `<span>${escHtml(getInitials(subject))}</span>`;
+        photoMirrorHtml = `<div class="mirror-photo-compare">
+          <div class="mirror-photo-tile">
+            <div class="mirror-photo-frame">${subThumb}</div>
+            <div class="mirror-photo-cap"><strong>${escHtml(subName.split(' ')[0])}</strong><span>Age ${mirror.age}</span></div>
+          </div>
+          <div class="mirror-photo-vs" aria-hidden="true">↔</div>
+          <button type="button" class="mirror-photo-tile mirror-photo-btn" data-lightbox-idx="${mp.mediaIndex}" title="View ${escHtml(relName)} in ${mp.photoYear} full size">
+            <div class="mirror-photo-frame"><img ${relImgAttrs} alt="${escHtml(mp.media.title || `${relName} in ${mp.photoYear}`)}" /></div>
+            <div class="mirror-photo-cap"><strong>${escHtml(relName.split(' ')[0])} · ${mp.photoYear}</strong><span>${mp.ageAtPhoto !== null ? `Age ${mp.ageAtPhoto} · ` : ''}${deltaNote}</span></div>
+          </button>
+        </div>`;
+      }
       html += `<div class="mirror-card">
-        <div class="mirror-eyebrow">At ${escHtml(fmtPersonName(subject, state.maskLiving))}'s Age (${mirror.age}) · Year ${mirror.targetYear}</div>
+        <div class="mirror-eyebrow">At ${escHtml(fmtPersonName(subject, state.maskLiving))}'s Age (${mirror.age}) · Year ${mirror.targetYear}${mp ? ` · Photo Match (${mirror.photoWindowLabel})` : ''}</div>
         <div class="mirror-text">${escHtml(top.label)}${top.detail ? ` — ${escHtml(top.detail)}` : ''}</div>
+        ${photoMirrorHtml}
       </div>`;
     }
   }
@@ -1276,19 +1500,31 @@ function openInspector(personId) {
     </div>`;
   }
 
-  // Works & Publications
+  // Works, Publications, Citations & Awards
   if (!masked && person.works?.length > 0) {
     html += `<div class="insp-section">
-      <h3>Works &amp; Publications (${person.works.length})</h3>
+      <div class="insp-section-head">
+        <h3>Publications, Citations &amp; Awards (${person.works.length})</h3>
+        <button class="map-pin-link" type="button" data-add-work-for="${escHtml(person.id)}">+ Add</button>
+      </div>
       <div class="rich-card-list">
-        ${person.works.map(w => `<div class="rich-card">
-          <div class="rich-card-head">
-            <strong>${escHtml(w.title)}</strong>
-            <span class="sev-pill sev-info">${escHtml(w.kind || 'Work')}</span>
-          </div>
-          ${w.year ? `<div class="rich-card-sub">${escHtml(w.year)}</div>` : ''}
-          ${w.detail ? `<p class="rich-card-body">${escHtml(w.detail)}</p>` : ''}
-        </div>`).join('')}
+        ${person.works.map((w, idx) => {
+          const metaLine = [w.venue, w.year, w.role].filter(Boolean).join(' · ');
+          const hasExtUrl = Boolean(w.url && /^https?:\/\//i.test(w.url));
+          const docSrc = w.documentUrl || w.documentDataUrl || '';
+          return `<div class="rich-card">
+            <div class="rich-card-head">
+              <strong>${escHtml(w.title)}</strong>
+              <span class="sev-pill sev-info">${escHtml(w.kind || 'Work')}</span>
+            </div>
+            ${metaLine ? `<div class="rich-card-sub">${escHtml(metaLine)}</div>` : ''}
+            ${w.detail ? `<p class="rich-card-body">${escHtml(w.detail)}</p>` : ''}
+            ${(hasExtUrl || docSrc) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+              ${hasExtUrl ? `<a class="map-pin-link" href="${escHtml(w.url)}" target="_blank" rel="noopener noreferrer">🔗 Open Link ↗</a>` : ''}
+              ${docSrc ? `<button class="map-pin-link" type="button" data-open-work-doc="${idx}">📄 View Saved Copy ↗</button>` : ''}
+            </div>` : ''}
+          </div>`;
+        }).join('')}
       </div>
     </div>`;
   }
@@ -1494,21 +1730,21 @@ function attachLocalPhotoToSelected(file) {
   reader.onload = () => {
     const img = new Image();
     img.onload = () => {
-      const size = 240;
+      const size = 360;
       const canvas = document.createElement('canvas');
       canvas.width = size;
       canvas.height = size;
       const ctx = canvas.getContext('2d');
       const minSide = Math.min(img.width, img.height);
       const sx = (img.width - minSide) / 2;
-      const sy = (img.height - minSide) / 2;
+      const sy = Math.max(0, (img.height - minSide) * 0.25);
       ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
       registry.setDraftPortrait(person.id, dataUrl);
       syncDraftBadge();
       renderDiagram(true);
       openInspector(person.id);
-      showToast(`Attached local portrait for ${displayName(person, state.maskLiving)}!`);
+      showToast(`Attached profile photo for ${fmtPersonName(person, state.maskLiving)}!`);
     };
     img.src = String(reader.result || '');
   };
@@ -2013,10 +2249,13 @@ function activateFederatedTree(joinedTree) {
   }, true);
 }
 
-function openTreeSwitcher() {
+let pendingFaviconDoneCb = null;
+
+function openTreeSwitcher(initialTab = 'vaults') {
   renderTreeSwitcherModal({
     registry,
     bridgeClient,
+    initialTab: typeof initialTab === 'string' ? initialTab : 'vaults',
     openModal,
     closeModal,
     showToast,
@@ -2037,6 +2276,93 @@ function openTreeSwitcher() {
     onActivateFederatedTree: activateFederatedTree,
     onLoadedRemoteVault: (entry) => {
       activateVaultEntry(entry, false);
+    },
+  });
+}
+
+function openSettingsHub(initialTab = 'branding') {
+  const optInputMap = {
+    showFlags: els.optFlags,
+    showDates: els.optDates,
+    showPlaces: els.optPlaces,
+    showHeaders: els.optHeaders,
+    showSources: els.optSources,
+    showPets: els.optPets,
+    showNicknames: els.optNicknames,
+    posterFrame: els.optPosterFrame,
+    maskLiving: els.optMaskLiving,
+  };
+  renderSettingsModal({
+    state,
+    activeVault: registry.getActive(),
+    bridgeClient,
+    firebaseUser: getFirebaseAuthState().user,
+    initialTab,
+    openModal,
+    closeModal,
+    showToast,
+    onSelectTheme: (themeId) => {
+      state.theme = themeId;
+      state.customTheme = null;
+      applyBodyTheme();
+      syncThemeSelectionUI();
+      persistCurrentPrefs();
+      renderDiagram(true);
+    },
+    onOpenThemeDesigner: () => {
+      setStylePanelOpen(true);
+      if (els.themeBuilder.classList.contains('hidden')) {
+        els.themeBuilder.classList.remove('hidden');
+        els.toggleThemeBuilderBtn.textContent = 'Done';
+        seedBuilderFromCurrentTheme();
+      }
+    },
+    onSelectCrestPack: (packId) => {
+      applyCrestPack(packId);
+      persistCurrentPrefs();
+      renderDiagram(true);
+      showToast('Updated family crest emblem!');
+    },
+    onChangeFaviconMode: (mode) => {
+      state.faviconMode = mode;
+      syncFaviconAndBrand();
+      persistCurrentPrefs();
+      showToast('Updated browser tab favicon!');
+    },
+    onTriggerCustomFaviconFile: (doneCb) => {
+      pendingFaviconDoneCb = typeof doneCb === 'function' ? doneCb : null;
+      els.customFaviconInput?.click();
+    },
+    onResetFavicon: () => {
+      state.faviconMode = 'auto';
+      state.customFaviconDataUrl = '';
+      syncFaviconAndBrand();
+      persistCurrentPrefs();
+      showToast('Reset browser tab favicon to Auto.');
+    },
+    onToggleOption: (key, checked) => {
+      state[key] = Boolean(checked);
+      if (optInputMap[key]) optInputMap[key].checked = Boolean(checked);
+      persistCurrentPrefs();
+      const refit = key === 'showHeaders';
+      renderDiagram(!refit, refit);
+      if (state.selectedId && !els.inspector.classList.contains('hidden')) {
+        openInspector(state.selectedId);
+      }
+    },
+    onChangeCustomTitle: (val) => {
+      state.customTitle = val;
+      if (els.optCustomTitle) els.optCustomTitle.value = val;
+      renderDiagram(true);
+    },
+    onOpenAccountHub: (tab) => openIntegrationsHub(tab || 'account'),
+    onOpenVaultManager: (tab) => openTreeSwitcher(tab || 'vaults'),
+    onOpenDrafts: () => renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }),
+    onStartTour: () => {
+      closeDropdowns();
+      closeInspector(false);
+      setStylePanelOpen(false);
+      getGuidedTour().start('welcome');
     },
   });
 }
@@ -2538,6 +2864,7 @@ function bindEvents() {
   });
   els.openIntegrationsBtn?.addEventListener('click', () => openIntegrationsHub('account'));
   els.openAccountBtn?.addEventListener('click', () => openIntegrationsHub('account'));
+  els.openSettingsBtn?.addEventListener('click', () => openSettingsHub('branding'));
   els.vaultLayersPill?.addEventListener('click', e => {
     const chip = e.target.closest('[data-layer-vault]');
     if (chip?.dataset.layerVault) toggleVaultLayer(chip.dataset.layerVault);
@@ -2563,7 +2890,7 @@ function bindEvents() {
   els.openDraftsBtn?.addEventListener('click', () => {
     renderDraftBasketModal({ registry, bridgeClient, openModal, showToast });
   });
-  els.openVaultsBtn?.addEventListener('click', openTreeSwitcher);
+  els.openVaultsBtn?.addEventListener('click', () => openTreeSwitcher('vaults'));
   els.openTourBtn?.addEventListener('click', () => {
     closeDropdowns();
     closeInspector(false);
@@ -2589,6 +2916,16 @@ function bindEvents() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const finishCustomFavicon = (msg) => {
+      syncFaviconAndBrand();
+      persistCurrentPrefs();
+      if (pendingFaviconDoneCb) {
+        const cb = pendingFaviconDoneCb;
+        pendingFaviconDoneCb = null;
+        try { cb(); } catch {}
+      }
+      showToast(msg);
+    };
     if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
       const fr = new FileReader();
       fr.onload = () => {
@@ -2596,9 +2933,7 @@ function bindEvents() {
         if (!dataUrl.startsWith('data:image/')) return;
         state.customFaviconDataUrl = dataUrl;
         state.faviconMode = 'custom';
-        syncFaviconAndBrand();
-        persistCurrentPrefs();
-        showToast('Applied custom SVG crest as your tab favicon!');
+        finishCustomFavicon('Applied custom SVG crest as your tab favicon!');
       };
       fr.readAsDataURL(file);
     } else {
@@ -2615,9 +2950,7 @@ function bindEvents() {
           ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
           state.customFaviconDataUrl = canvas.toDataURL('image/png');
           state.faviconMode = 'custom';
-          syncFaviconAndBrand();
-          persistCurrentPrefs();
-          showToast('Applied custom crest image as your tab favicon!');
+          finishCustomFavicon('Applied custom crest image as your tab favicon!');
         };
         img.src = String(fr.result || '');
       };
@@ -2657,7 +2990,19 @@ function bindEvents() {
 
   // Inspector actions
   els.closeInspectorBtn.addEventListener('click', () => closeInspector(true));
-  els.inspAvatar.addEventListener('click', () => els.personPhotoInput.click());
+  els.inspAvatar.addEventListener('click', () => {
+    const person = state.tree?.individuals.get(state.selectedId);
+    if (!person) return;
+    if (state.maskLiving && person.isLiving) {
+      showToast('Disable Mask Living People to view or add portraits.');
+      return;
+    }
+    if (person.photoDataUrl) {
+      openPortraitLightbox(person);
+    } else {
+      promptProfilePhotoUpload(person);
+    }
+  });
   els.personPhotoInput.addEventListener('change', e => {
     const f = e.target.files?.[0];
     if (f) attachLocalPhotoToSelected(f);
@@ -2705,13 +3050,49 @@ function bindEvents() {
     }
   });
 
-  els.inspectorBody.addEventListener('click', e => {
+  els.inspectorBody.addEventListener('click', async e => {
     const jump = e.target.closest('[data-jump-id]');
     if (jump) { openInspector(jump.dataset.jumpId); return; }
     const replay = e.target.closest('[data-replay-person]');
     if (replay) { openTripReplay(replay.dataset.replayPerson); return; }
     const loadFolder = e.target.closest('[data-load-media-folder]');
     if (loadFolder) { els.mediaFolderInput?.click(); return; }
+    const addWork = e.target.closest('[data-add-work-for]');
+    if (addWork) {
+      const person = state.tree?.individuals.get(addWork.dataset.addWorkFor);
+      if (person) {
+        renderAddContributionModal({
+          person,
+          registry,
+          bridgeClient,
+          activeVault: registry.getActive(),
+          initialTab: 'work',
+          openModal,
+          closeModal,
+          showToast,
+          onSaved: () => {
+            syncDraftBadge();
+            renderDiagram(true);
+            openInspector(person.id);
+          },
+        });
+      }
+      return;
+    }
+    const openDoc = e.target.closest('[data-open-work-doc]');
+    if (openDoc && state.selectedId) {
+      const person = state.tree?.individuals.get(state.selectedId);
+      const work = person?.works?.[parseInt(openDoc.dataset.openWorkDoc, 10)];
+      const rawUrl = work?.documentUrl || work?.documentDataUrl || '';
+      if (!rawUrl) return;
+      try {
+        const resolved = isPrivateVaultFileUrl(rawUrl) ? await resolvePrivateMediaUrl(rawUrl) : rawUrl;
+        if (resolved) window.open(resolved, '_blank', 'noopener,noreferrer');
+      } catch {
+        showToast('Could not open archived document copy — verify you are signed in.');
+      }
+      return;
+    }
     const thumb = e.target.closest('[data-lightbox-idx]');
     if (thumb && state.selectedId) {
       openMediaLightbox(state.selectedId, parseInt(thumb.dataset.lightboxIdx, 10));
@@ -2721,6 +3102,12 @@ function bindEvents() {
   // Media Lightbox controls
   els.lightboxCloseBtn?.addEventListener('click', closeMediaLightbox);
   els.lightboxSetPortraitBtn?.addEventListener('click', setActiveLightboxAsPortrait);
+  els.lightboxChangePhotoBtn?.addEventListener('click', () => {
+    const pid = activeLightbox?.personId || state.selectedId;
+    const person = pid ? state.tree?.individuals.get(pid) : null;
+    closeMediaLightbox();
+    if (person) promptProfilePhotoUpload(person);
+  });
   els.mediaLightbox?.addEventListener('click', e => {
     if (e.target === els.mediaLightbox) closeMediaLightbox();
   });
@@ -2866,11 +3253,19 @@ function bindEvents() {
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
     if (getGuidedTour().isActive()) return;
-    if (e.key === '+' || e.key === '=') zoomAt(1.22, null, null, true);
-    else if (e.key === '-') zoomAt(1 / 1.22, null, null, true);
-    else if (e.key === '0') fitToViewport(true);
-    else if (e.key.toLowerCase() === 'r') focusOnRoot(true);
-    else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
+    if (e.key === '+' || e.key === '=') {
+      if (activeLiveMap) activeLiveMap.zoomIn();
+      else zoomAt(1.22, null, null, true);
+    } else if (e.key === '-') {
+      if (activeLiveMap) activeLiveMap.zoomOut();
+      else zoomAt(1 / 1.22, null, null, true);
+    } else if (e.key === '0') {
+      if (activeLiveMap) activeLiveMap.fitAll();
+      else fitToViewport(true);
+    } else if (e.key.toLowerCase() === 'r') {
+      if (activeLiveMap) activeLiveMap.fitAll();
+      else focusOnRoot(true);
+    } else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
     else if (e.key === '?') {
       e.preventDefault();
       closeDropdowns();
@@ -2885,7 +3280,10 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('resize', () => syncBackdrop());
+  window.addEventListener('resize', () => {
+    syncBackdrop();
+    activeLiveMap?.resize();
+  });
 }
 
 /* ---------- Async Boot (Saved Preferences + Extensible QR Deep-Links + File-Backed Vault) ---------- */

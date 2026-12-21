@@ -13,6 +13,7 @@ import { compactPlace, renderSvgFlag } from '../core/places.js';
 import { generationLabel } from '../core/analytics.js';
 import {
   geocodePlace,
+  classifyGeoPlace,
   computeGeoBounds,
   projectLatLng,
   renderWorldAtlasSvgLayer,
@@ -66,26 +67,26 @@ export const THEMES = {
     bg: '#FAF6EE',
     cardBg: '#FFFFFF',
     cardBgRoot: '#FFFDF8',
-    cardStroke: '#DDD3C0',
+    cardStroke: '#C9BEA8',
     cardHoverStroke: '#1E4237',
-    maleAccent: '#2D5A70',
+    maleAccent: '#244C61',
     maleTint: '#E8F1F5',
-    femaleAccent: '#9F5456',
+    femaleAccent: '#8B3E40',
     femaleTint: '#F7EAEA',
-    neutralAccent: '#586A60',
+    neutralAccent: '#46574E',
     neutralTint: '#EDF2EE',
     selectedStroke: '#1E4237',
-    selectedGlow: 'rgba(30, 66, 55, 0.18)',
-    lineColor: '#B8AA92',
+    selectedGlow: 'rgba(30, 66, 55, 0.2)',
+    lineColor: '#8F8066',
     lineActive: '#1E4237',
     textPrimary: '#1A2320',
-    textSecondary: '#4E5854',
-    textMuted: '#7E857F',
-    headerBg: 'rgba(235, 227, 212, 0.85)',
-    headerStroke: '#D4C8B2',
-    headerText: '#514A3D',
-    titleColor: '#1E2A25',
-    accentGold: '#9B7A38',
+    textSecondary: '#3D4743',
+    textMuted: '#515C57',
+    headerBg: '#EBE3D4',
+    headerStroke: '#C9BEA8',
+    headerText: '#3A342B',
+    titleColor: '#1A2320',
+    accentGold: '#785819',
     fanColors: ['#F1E7D5', '#E4EEE6', '#F4E5E2', '#E5EBF3'],
     fanEmpty: '#F3EFE6',
     fanRootBg: '#1E4237',
@@ -97,26 +98,26 @@ export const THEMES = {
     bg: '#FFFFFF',
     cardBg: '#FFFFFF',
     cardBgRoot: '#F8FAFC',
-    cardStroke: '#D8E0EA',
-    cardHoverStroke: '#2563EB',
-    maleAccent: '#2563EB',
+    cardStroke: '#B8C4D4',
+    cardHoverStroke: '#1D4ED8',
+    maleAccent: '#1D4ED8',
     maleTint: '#EFF6FF',
-    femaleAccent: '#BE185D',
+    femaleAccent: '#A61452',
     femaleTint: '#FDF2F8',
-    neutralAccent: '#475569',
+    neutralAccent: '#3B495C',
     neutralTint: '#F1F5F9',
     selectedStroke: '#1D4ED8',
-    selectedGlow: 'rgba(37, 99, 235, 0.18)',
-    lineColor: '#94A3B8',
-    lineActive: '#2563EB',
+    selectedGlow: 'rgba(29, 78, 216, 0.2)',
+    lineColor: '#78889E',
+    lineActive: '#1D4ED8',
     textPrimary: '#0F172A',
-    textSecondary: '#475569',
-    textMuted: '#64748B',
+    textSecondary: '#3B495C',
+    textMuted: '#4B596C',
     headerBg: '#F1F5F9',
-    headerStroke: '#CBD5E1',
-    headerText: '#334155',
+    headerStroke: '#B8C4D4',
+    headerText: '#1E293B',
     titleColor: '#0F172A',
-    accentGold: '#2563EB',
+    accentGold: '#1D4ED8',
     fanColors: ['#EBF4FF', '#ECFDF5', '#FDF2F8', '#F5F3FF'],
     fanEmpty: '#F8FAFC',
     fanRootBg: '#1E3A5F',
@@ -125,35 +126,36 @@ export const THEMES = {
   emerald: {
     id: 'emerald',
     name: 'Emerald Heritage',
+    isDark: true,
     bg: '#11221D',
     cardBg: '#1A312A',
     cardBgRoot: '#203C33',
-    cardStroke: 'rgba(212, 178, 99, 0.34)',
-    cardHoverStroke: '#E2C275',
-    maleAccent: '#78B6C8',
-    maleTint: 'rgba(120, 182, 200, 0.16)',
-    femaleAccent: '#E29C96',
-    femaleTint: 'rgba(226, 156, 150, 0.16)',
-    neutralAccent: '#9FC2AE',
-    neutralTint: 'rgba(159, 194, 174, 0.16)',
-    selectedStroke: '#E2C275',
-    selectedGlow: 'rgba(226, 194, 117, 0.25)',
-    lineColor: 'rgba(212, 178, 99, 0.48)',
-    lineActive: '#E2C275',
+    cardStroke: 'rgba(228, 197, 120, 0.42)',
+    cardHoverStroke: '#E4C578',
+    maleAccent: '#8CC7D8',
+    maleTint: 'rgba(140, 199, 216, 0.18)',
+    femaleAccent: '#F0ABA5',
+    femaleTint: 'rgba(240, 171, 165, 0.18)',
+    neutralAccent: '#AED0BC',
+    neutralTint: 'rgba(174, 208, 188, 0.18)',
+    selectedStroke: '#E4C578',
+    selectedGlow: 'rgba(228, 197, 120, 0.28)',
+    lineColor: 'rgba(228, 197, 120, 0.56)',
+    lineActive: '#E4C578',
     textPrimary: '#F7F2E7',
-    textSecondary: '#C6D4CC',
-    textMuted: '#8CA196',
-    headerBg: 'rgba(28, 52, 44, 0.9)',
-    headerStroke: 'rgba(212, 178, 99, 0.28)',
-    headerText: '#EAD9A8',
-    titleColor: '#F5EBD0',
-    accentGold: '#D4B263',
-    fanColors: ['#203E34', '#284A3E', '#1C362D', '#2C5044'],
+    textSecondary: '#CFE0D7',
+    textMuted: '#B3C9BE',
+    headerBg: '#1C342C',
+    headerStroke: 'rgba(228, 197, 120, 0.36)',
+    headerText: '#F2E3B6',
+    titleColor: '#F7F2E7',
+    accentGold: '#E4C578',
+    fanColors: ['#203E34', '#26473B', '#1B342B', '#2A4D41'],
     fanEmpty: '#162C25',
-    fanTextOverride: '#F6EFE0',
-    fanSubOverride: '#C2D0C8',
+    fanTextOverride: '#F7F2E7',
+    fanSubOverride: '#CFE0D7',
     fanRootBg: '#D4B263',
-    fanRootText: '#11221D',
+    fanRootText: '#0F201B',
   },
   ink: {
     id: 'ink',
@@ -161,23 +163,23 @@ export const THEMES = {
     bg: '#FFFFFF',
     cardBg: '#FFFFFF',
     cardBgRoot: '#FAFAFA',
-    cardStroke: '#A1A1AA',
+    cardStroke: '#8E8E98',
     cardHoverStroke: '#09090B',
     maleAccent: '#18181B',
     maleTint: '#F4F4F5',
-    femaleAccent: '#52525B',
+    femaleAccent: '#3F3F46',
     femaleTint: '#F4F4F5',
-    neutralAccent: '#71717A',
+    neutralAccent: '#52525B',
     neutralTint: '#F4F4F5',
     selectedStroke: '#09090B',
-    selectedGlow: 'rgba(9, 9, 11, 0.14)',
-    lineColor: '#71717A',
+    selectedGlow: 'rgba(9, 9, 11, 0.16)',
+    lineColor: '#6E6E77',
     lineActive: '#09090B',
     textPrimary: '#09090B',
     textSecondary: '#3F3F46',
-    textMuted: '#71717A',
+    textMuted: '#52525B',
     headerBg: '#F4F4F5',
-    headerStroke: '#D4D4D8',
+    headerStroke: '#C4C4CA',
     headerText: '#18181B',
     titleColor: '#09090B',
     accentGold: '#18181B',
@@ -192,62 +194,63 @@ export const THEMES = {
     bg: '#F4F1E4',
     cardBg: '#FFFDF6',
     cardBgRoot: '#FBF7E7',
-    cardStroke: '#C5C9AE',
-    cardHoverStroke: '#385C3A',
-    maleAccent: '#365C39',
+    cardStroke: '#A7AE90',
+    cardHoverStroke: '#264929',
+    maleAccent: '#294B2B',
     maleTint: '#E6F0E5',
-    femaleAccent: '#9A6338',
+    femaleAccent: '#7D4921',
     femaleTint: '#F5EAE0',
-    neutralAccent: '#5E6B53',
+    neutralAccent: '#485640',
     neutralTint: '#ECEFE6',
-    selectedStroke: '#2E5332',
-    selectedGlow: 'rgba(46, 83, 50, 0.2)',
-    lineColor: '#9DA78A',
-    lineActive: '#365C39',
-    textPrimary: '#1E2A1E',
-    textSecondary: '#4B5749',
-    textMuted: '#788374',
+    selectedStroke: '#264929',
+    selectedGlow: 'rgba(38, 73, 41, 0.22)',
+    lineColor: '#7B876A',
+    lineActive: '#264929',
+    textPrimary: '#1B271B',
+    textSecondary: '#3B4739',
+    textMuted: '#495645',
     headerBg: '#E7E9D7',
-    headerStroke: '#C5C9AE',
-    headerText: '#3A4A36',
-    titleColor: '#233824',
-    accentGold: '#B38732',
+    headerStroke: '#A7AE90',
+    headerText: '#2A3A27',
+    titleColor: '#1B271B',
+    accentGold: '#765414',
     fanColors: ['#E6EEDB', '#F2EBD5', '#E8E3D3', '#DCE8DC'],
     fanEmpty: '#ECEAD9',
-    fanRootBg: '#2F5233',
+    fanRootBg: '#264929',
     fanRootText: '#FBF6E6',
   },
   midnight: {
     id: 'midnight',
     name: 'Midnight Atlas',
+    isDark: true,
     bg: '#0E1726',
     cardBg: '#172338',
     cardBgRoot: '#1D2C46',
-    cardStroke: 'rgba(209, 165, 108, 0.34)',
-    cardHoverStroke: '#E2B87E',
-    maleAccent: '#7CB7E6',
-    maleTint: 'rgba(124, 183, 230, 0.16)',
-    femaleAccent: '#E79CA8',
-    femaleTint: 'rgba(231, 156, 168, 0.16)',
-    neutralAccent: '#9FB3CC',
-    neutralTint: 'rgba(159, 179, 204, 0.16)',
-    selectedStroke: '#E2B87E',
-    selectedGlow: 'rgba(226, 184, 126, 0.25)',
-    lineColor: 'rgba(176, 196, 222, 0.44)',
-    lineActive: '#E2B87E',
+    cardStroke: 'rgba(229, 190, 134, 0.42)',
+    cardHoverStroke: '#E5BE86',
+    maleAccent: '#8CC5F2',
+    maleTint: 'rgba(140, 197, 242, 0.18)',
+    femaleAccent: '#F2AAB6',
+    femaleTint: 'rgba(242, 170, 182, 0.18)',
+    neutralAccent: '#B0C4DE',
+    neutralTint: 'rgba(176, 196, 222, 0.18)',
+    selectedStroke: '#E5BE86',
+    selectedGlow: 'rgba(229, 190, 134, 0.28)',
+    lineColor: 'rgba(186, 206, 232, 0.52)',
+    lineActive: '#E5BE86',
     textPrimary: '#F4F6FA',
-    textSecondary: '#C2CDDE',
-    textMuted: '#899BB5',
-    headerBg: 'rgba(26, 40, 64, 0.92)',
-    headerStroke: 'rgba(209, 165, 108, 0.28)',
-    headerText: '#E9CFA7',
+    textSecondary: '#CAD6E8',
+    textMuted: '#B0C1DA',
+    headerBg: '#1A2840',
+    headerStroke: 'rgba(229, 190, 134, 0.36)',
+    headerText: '#F2DCBA',
     titleColor: '#F5EFE2',
-    accentGold: '#D1A56C',
+    accentGold: '#E5BE86',
     fanColors: ['#1C2B45', '#223452', '#17253C', '#263A5B'],
     fanEmpty: '#131F33',
     fanTextOverride: '#F4F6FA',
-    fanSubOverride: '#B9C7DB',
-    fanRootBg: '#D1A56C',
+    fanSubOverride: '#C9D6EA',
+    fanRootBg: '#D9B077',
     fanRootText: '#0E1726',
   },
 };
@@ -272,9 +275,9 @@ export function buildCustomTheme(spec) {
   const bg = spec.bg || '#FAF6EE';
   const cardBg = spec.cardBg || '#FFFFFF';
   const accent = spec.accent || '#1E4237';
-  const maleAccent = spec.maleAccent || '#2D5A70';
-  const femaleAccent = spec.femaleAccent || '#9F5456';
-  const lineColor = spec.lineColor || '#A89B84';
+  const maleAccent = spec.maleAccent || '#244C61';
+  const femaleAccent = spec.femaleAccent || '#8B3E40';
+  const lineColor = spec.lineColor || '#8F8066';
   const darkBg = isDarkHex(bg);
   const darkCard = isDarkHex(cardBg);
 
@@ -286,7 +289,7 @@ export function buildCustomTheme(spec) {
     bg,
     cardBg,
     cardBgRoot: cardBg,
-    cardStroke: darkCard ? rgbaHex(accent, 0.36) : rgbaHex(lineColor, 0.55),
+    cardStroke: darkCard ? rgbaHex(accent, 0.42) : rgbaHex(lineColor, 0.65),
     cardHoverStroke: accent,
     maleAccent,
     maleTint: rgbaHex(maleAccent, darkCard ? 0.2 : 0.12),
@@ -299,10 +302,10 @@ export function buildCustomTheme(spec) {
     lineColor,
     lineActive: accent,
     textPrimary: darkCard ? '#F5F2EA' : '#1A2320',
-    textSecondary: darkCard ? '#C5CFCB' : '#4E5854',
-    textMuted: darkCard ? '#93A19B' : '#78827D',
+    textSecondary: darkCard ? '#CED9D4' : '#3D4743',
+    textMuted: darkCard ? '#B1C2BB' : '#515C57',
     headerBg: darkBg ? rgbaHex(cardBg, 0.92) : rgbaHex(accent, 0.08),
-    headerStroke: rgbaHex(accent, 0.28),
+    headerStroke: rgbaHex(accent, 0.34),
     headerText: darkBg ? '#F2E7CC' : accent,
     titleColor: darkBg ? '#F6F2E8' : '#1A2320',
     accentGold: accent,
@@ -311,9 +314,9 @@ export function buildCustomTheme(spec) {
       : [rgbaHex(maleAccent, 0.12), rgbaHex(accent, 0.12), rgbaHex(femaleAccent, 0.12), rgbaHex(lineColor, 0.18)],
     fanEmpty: darkBg ? rgbaHex(cardBg, 0.45) : rgbaHex(lineColor, 0.09),
     fanTextOverride: darkBg ? '#F6F2E8' : null,
-    fanSubOverride: darkBg ? '#C5CFCB' : null,
+    fanSubOverride: darkBg ? '#CED9D4' : null,
     fanRootBg: accent,
-    fanRootText: isDarkHex(accent) ? '#FFFFFF' : '#141B18',
+    fanRootText: isDarkHex(accent) ? '#FFFFFF' : '#0F172A',
   };
 }
 
@@ -1248,9 +1251,463 @@ function renderHourglass(tree, rootId, opts, theme) {
   };
 }
 
+function pickYearForEra(person, eventYear, locationMode) {
+  if (typeof eventYear === 'number' && !Number.isNaN(eventYear)) return eventYear;
+  if (locationMode === 'current' && person?.isLiving) return new Date().getFullYear();
+  return person?.birth?.date?.year || person?.death?.date?.year || null;
+}
+
+function matchesEraFilter(year, era, person, locationMode) {
+  if (!era || era === 'all') return true;
+  if (era === '2000+' && locationMode === 'current' && person?.isLiving && !year) return true;
+  if (typeof year !== 'number') return false;
+  if (era === 'pre1900') return year < 1900;
+  if (era === '1900-1950') return year >= 1900 && year <= 1950;
+  if (era === '1950-2000') return year > 1950 && year <= 2000;
+  if (era === '2000+') return year > 2000;
+  return true;
+}
+
+function resolvePersonMapPlaces(person, locationMode, tmInfo) {
+  if (!person) return [];
+
+  // Time Machine override takes precedence when active
+  if (tmInfo?.status === 'alive' && tmInfo.residence) {
+    const g = geocodePlace(tmInfo.residence);
+    if (g) return [{ placeText: tmInfo.residence, geo: g, year: null, locationKind: 'timemachine' }];
+  }
+
+  const events = Array.isArray(person.events) ? person.events : [];
+  const geoEvent = (ev, kind) => {
+    if (!ev?.place) return null;
+    const geo = geocodePlace(ev.place);
+    if (!geo) return null;
+    return { placeText: ev.place, geo, year: ev.date?.year ?? null, locationKind: kind };
+  };
+
+  const sortLatestFirst = (list) => [...list].sort((a, b) => {
+    const ay = a.date?.year ?? -1;
+    const by = b.date?.year ?? -1;
+    if (by !== ay) return by - ay;
+    return 0;
+  });
+
+  const findLatestFromTags = (tags, kind) => {
+    const matching = events.filter(e => tags.includes(e.tag) && e.place);
+    if (!matching.length) return null;
+    // Prefer explicitly dated events (latest year first); if undated, preserve last occurrence in GEDCOM
+    const dated = sortLatestFirst(matching.filter(e => typeof e.date?.year === 'number'));
+    const undated = matching.filter(e => typeof e.date?.year !== 'number').reverse();
+    for (const ev of [...dated, ...undated]) {
+      const hit = geoEvent(ev, kind);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  if (locationMode === 'current') {
+    if (!person.isLiving) return [];
+    const resi = findLatestFromTags(['RESI', 'ADDR'], 'current');
+    if (resi) return [resi];
+    const recent = findLatestFromTags(['OCCU', 'EDUC', 'CENS', 'MARR', 'EVEN'], 'recent');
+    if (recent) return [recent];
+    if (person.birth?.place) {
+      const b = geoEvent(person.birth, 'birth-fallback');
+      if (b) return [b];
+    }
+    return [];
+  }
+
+  if (locationMode === 'latest') {
+    if (person.isLiving) {
+      const resi = findLatestFromTags(['RESI', 'ADDR'], 'current');
+      if (resi) return [resi];
+      const recent = findLatestFromTags(['OCCU', 'EDUC', 'CENS', 'MARR', 'EVEN'], 'recent');
+      if (recent) return [recent];
+      if (person.birth?.place) {
+        const b = geoEvent(person.birth, 'birth-fallback');
+        if (b) return [b];
+      }
+      return [];
+    }
+    const finalEv = findLatestFromTags(['RESI', 'DEAT', 'BURI', 'ADDR', 'CENS', 'OCCU', 'MARR'], 'latest');
+    if (finalEv) return [finalEv];
+    if (person.death?.place) {
+      const d = geoEvent(person.death, 'death');
+      if (d) return [d];
+    }
+    if (person.birth?.place) {
+      const b = geoEvent(person.birth, 'birth');
+      if (b) return [b];
+    }
+    return [];
+  }
+
+  if (locationMode === 'all') {
+    const out = [];
+    const seenKeys = new Set();
+    const candidates = [];
+    if (person.birth?.place) candidates.push({ place: person.birth.place, date: person.birth.date, kind: 'birth', order: 0 });
+    for (const ev of events) {
+      if (!ev?.place) continue;
+      if (!['BIRT', 'CHR', 'BAPM', 'RESI', 'ADDR', 'MARR', 'OCCU', 'EDUC', 'CENS', 'DEAT', 'BURI'].includes(ev.tag)) continue;
+      const ord = ev.tag === 'BIRT' ? 0 : ev.tag === 'DEAT' ? 9998 : ev.tag === 'BURI' ? 9999 : 500;
+      candidates.push({ place: ev.place, date: ev.date, kind: ev.tag.toLowerCase(), order: ord });
+    }
+    if (person.death?.place) candidates.push({ place: person.death.place, date: person.death.date, kind: 'death', order: 9998 });
+
+    candidates.sort((a, b) => {
+      const ay = a.date?.year ?? null;
+      const by = b.date?.year ?? null;
+      if (ay !== null && by !== null && ay !== by) return ay - by;
+      return a.order - b.order;
+    });
+
+    for (const c of candidates) {
+      const geo = geocodePlace(c.place);
+      if (!geo) continue;
+      const dedupKey = geo.fictional ? `f:${geo.label}` : `${geo.label}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+      out.push({ placeText: c.place, geo, year: c.date?.year ?? null, locationKind: c.kind });
+    }
+    return out;
+  }
+
+  // Default: 'birth'
+  if (person.birth?.place) {
+    const b = geoEvent(person.birth, 'birth');
+    if (b) return [b];
+  }
+  const chr = findLatestFromTags(['CHR', 'BAPM'], 'birth');
+  if (chr) return [chr];
+  const fallbackResi = findLatestFromTags(['RESI'], 'birth-fallback');
+  if (fallbackResi) return [fallbackResi];
+  if (person.death?.place) {
+    const d = geoEvent(person.death, 'death-fallback');
+    if (d) return [d];
+  }
+  return [];
+}
+
+function collectScopedPeopleHops(tree, anchorId, scope, generations) {
+  const hopsMap = new Map();
+  const anchor = anchorId ? tree?.individuals?.get(anchorId) : null;
+
+  // Always compute shallow proximity hops around anchor so close relatives sort first
+  const computeProximity = (limit, maxDepth) => {
+    const dist = new Map();
+    if (!anchor) return dist;
+    const q = [[anchor.id, 0]];
+    dist.set(anchor.id, 0);
+    while (q.length > 0 && dist.size < limit) {
+      const [cid, d] = q.shift();
+      if (d >= maxDepth) continue;
+      const p = tree.individuals.get(cid);
+      if (!p) continue;
+      const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+      const spGroups = getSpousesAndChildren(p, tree.families, tree.individuals);
+      const neighbors = [father, mother, ...spGroups.flatMap(g => [g.spouse, ...g.children])].filter(Boolean);
+      for (const nb of neighbors) {
+        if (!dist.has(nb.id)) {
+          dist.set(nb.id, d + 1);
+          q.push([nb.id, d + 1]);
+        }
+      }
+    }
+    return dist;
+  };
+
+  if (scope === 'ancestors' && anchor) {
+    const q = [[anchor.id, 0]];
+    hopsMap.set(anchor.id, 0);
+    while (q.length > 0) {
+      const [cid, d] = q.shift();
+      if (d >= 16) continue;
+      const p = tree.individuals.get(cid);
+      if (!p) continue;
+      const { father, mother } = getParentPair(p, tree.families, tree.individuals);
+      for (const par of [father, mother].filter(Boolean)) {
+        if (!hopsMap.has(par.id)) {
+          hopsMap.set(par.id, d + 1);
+          q.push([par.id, d + 1]);
+        }
+      }
+    }
+    return hopsMap;
+  }
+
+  if (scope === 'descendants' && anchor) {
+    const q = [[anchor.id, 0]];
+    hopsMap.set(anchor.id, 0);
+    while (q.length > 0) {
+      const [cid, d] = q.shift();
+      if (d >= 14) continue;
+      const p = tree.individuals.get(cid);
+      if (!p) continue;
+      const spGroups = getSpousesAndChildren(p, tree.families, tree.individuals);
+      for (const g of spGroups) {
+        if (g.spouse && !hopsMap.has(g.spouse.id)) {
+          hopsMap.set(g.spouse.id, d);
+        }
+        for (const ch of g.children) {
+          if (!hopsMap.has(ch.id)) {
+            hopsMap.set(ch.id, d + 1);
+            q.push([ch.id, d + 1]);
+          }
+        }
+      }
+    }
+    return hopsMap;
+  }
+
+  if (scope === 'close' && anchor) {
+    const maxHops = Math.max(2, (generations ?? 3) + 1);
+    return computeProximity(180, maxHops);
+  }
+
+  // 'all' or 'living': scan the ENTIRE tree so 2,600+ people aggregate accurately!
+  const prox = computeProximity(320, 6);
+  const list = Array.isArray(tree?.list) ? tree.list : Array.from(tree?.individuals?.values() || []);
+  for (const p of list) {
+    if (scope === 'living' && !p.isLiving) continue;
+    hopsMap.set(p.id, prox.has(p.id) ? prox.get(p.id) : 99);
+  }
+  return hopsMap;
+}
+
 /**
- * VIEW 5: Interactive Migration Atlas — plots ancestral birthplaces, migration arcs,
- * ocean crossings, and current residences on a real World/US SVG Atlas (or Middle-earth for Shire Demo).
+ * Collects geocoded relatives, real-world/Shire bounds, hierarchical location buckets
+ * (Cities / States & Regions / Countries), and weighted migration flow corridors.
+ * Shared by BOTH the live interactive MapLibre GL 3D Globe engine AND the SVG/PNG/PDF poster exporter.
+ */
+export function collectMigrationAtlasData(tree, rootId, opts = {}) {
+  const rawF = opts.mapFilters || {};
+  const locationMode = ['birth', 'current', 'latest', 'all'].includes(rawF.locationMode) ? rawF.locationMode : 'birth';
+  const scope = ['all', 'living', 'ancestors', 'descendants', 'close'].includes(rawF.scope) ? rawF.scope : 'all';
+  const groupBy = ['cities', 'regions', 'countries', 'heatmap', 'people'].includes(rawF.groupBy) ? rawF.groupBy : 'cities';
+  const era = ['all', 'pre1900', '1900-1950', '1950-2000', '2000+'].includes(rawF.era) ? rawF.era : 'all';
+  const showFlows = rawF.showFlows !== false;
+  const anchorId = (rawF.scopePersonId && tree?.individuals?.has(rawF.scopePersonId)) ? rawF.scopePersonId : rootId;
+  const anchorPerson = anchorId ? tree?.individuals?.get(anchorId) : null;
+
+  const filters = { locationMode, scope, scopePersonId: anchorId, groupBy, era, showFlows };
+  const visited = collectScopedPeopleHops(tree, anchorId, scope, opts.generations);
+
+  const tmSnap = opts.timeMachineSnap;
+  const plotted = [];
+  const plottedById = new Map();
+  const uniquePeopleIds = new Set();
+  const uniqueCityKeys = new Set();
+  const uniqueRegionKeys = new Set();
+  const uniqueCountryKeys = new Set();
+  let livingHiddenByPrivacy = 0;
+
+  for (const [pid, hops] of visited.entries()) {
+    const p = tree.individuals.get(pid);
+    if (!p) continue;
+    if (opts.maskLiving && p.isLiving) {
+      livingHiddenByPrivacy++;
+      continue;
+    }
+
+    const tmInfo = tmSnap?.byId?.get(pid);
+    const places = resolvePersonMapPlaces(p, locationMode, tmInfo);
+    if (!places.length) continue;
+
+    // Also resolve latest residence for birthplace->residence personal path when in 'birth' mode
+    let resGeo = null;
+    if (locationMode === 'birth') {
+      const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
+      const latestRes = resis.length ? resis[resis.length - 1].place : '';
+      if (latestRes && latestRes !== places[0].placeText) {
+        const rg = geocodePlace(latestRes);
+        if (rg && rg.fictional === places[0].geo.fictional) resGeo = rg;
+      }
+    }
+
+    let keptForPerson = [];
+    for (const pl of places) {
+      const eraYear = pickYearForEra(p, pl.year, locationMode);
+      if (!matchesEraFilter(eraYear, era, p, locationMode)) continue;
+      const hierarchy = classifyGeoPlace(pl.placeText, pl.geo);
+      if (!hierarchy) continue;
+
+      const item = {
+        person: p,
+        hops,
+        geo: pl.geo,
+        resGeo: keptForPerson.length === 0 ? resGeo : null,
+        placeText: pl.placeText,
+        year: pl.year,
+        locationKind: pl.locationKind,
+        hierarchy,
+        tmInfo,
+      };
+      plotted.push(item);
+      keptForPerson.push(item);
+      uniquePeopleIds.add(p.id);
+      uniqueCityKeys.add(hierarchy.city.key);
+      uniqueRegionKeys.add(hierarchy.region.key);
+      uniqueCountryKeys.add(hierarchy.country.key);
+    }
+
+    if (keptForPerson.length > 0 && !plottedById.has(p.id)) {
+      plottedById.set(p.id, keptForPerson[0]);
+      keptForPerson[0]._allStops = keptForPerson;
+    }
+  }
+
+  const isShire = plotted.length > 0 && plotted.every(item => item.geo.fictional);
+  const realPts = plotted.filter(item => !item.geo.fictional).flatMap(item => [
+    { lat: item.geo.lat, lng: item.geo.lng },
+    ...(item.resGeo ? [{ lat: item.resGeo.lat, lng: item.resGeo.lng }] : []),
+  ]);
+  const bounds = !isShire ? computeGeoBounds(realPts) : null;
+
+  // Build hierarchical location buckets (cities / regions / countries)
+  const bucketLevel = groupBy === 'regions' ? 'region' : groupBy === 'countries' ? 'country' : 'city';
+  const bucketMap = new Map();
+  for (const item of plotted) {
+    const bMeta = item.hierarchy[bucketLevel];
+    if (!bMeta) continue;
+    let b = bucketMap.get(bMeta.key);
+    if (!b) {
+      b = {
+        key: bMeta.key,
+        label: bMeta.label,
+        lat: bMeta.lat,
+        lng: bMeta.lng,
+        x: bMeta.x,
+        y: bMeta.y,
+        fictional: Boolean(bMeta.fictional),
+        level: bucketLevel,
+        entries: [],
+        seenPeople: new Set(),
+        hasRoot: false,
+        hasSelected: false,
+      };
+      bucketMap.set(bMeta.key, b);
+    }
+    if (!b.seenPeople.has(item.person.id)) {
+      b.seenPeople.add(item.person.id);
+      b.entries.push(item);
+      if (item.person.id === rootId || item.person.id === anchorId) b.hasRoot = true;
+      if (item.person.id === opts.selectedId) b.hasSelected = true;
+    }
+  }
+
+  const buckets = Array.from(bucketMap.values()).map(b => {
+    b.entries.sort((a, c) => {
+      const rank = (x) => (x.person.id === opts.selectedId ? 4 : x.person.id === rootId ? 3 : x.person.photoDataUrl ? 2 : x.hops <= 2 ? 1 : 0);
+      const diff = rank(c) - rank(a);
+      if (diff !== 0) return diff;
+      return (a.person.name || '').localeCompare(c.person.name || '');
+    });
+    return {
+      key: b.key,
+      label: b.label,
+      lat: b.lat,
+      lng: b.lng,
+      x: b.x,
+      y: b.y,
+      fictional: b.fictional,
+      level: b.level,
+      count: b.entries.length,
+      entries: b.entries,
+      representative: b.entries[0] || null,
+      hasRoot: b.hasRoot,
+      hasSelected: b.hasSelected,
+    };
+  }).sort((a, b) => b.count - a.count);
+
+  // Build weighted migration flow corridors (aggregated cleanly so 2,600 people never turn into spaghetti!)
+  const corridorMap = new Map();
+  const recordArc = (fromBucket, toBucket, kind, fromId, toId) => {
+    if (!fromBucket || !toBucket || fromBucket.fictional || toBucket.fictional) return;
+    if (fromBucket.key === toBucket.key) return;
+    const miles = haversineMiles(fromBucket.lat, fromBucket.lng, toBucket.lat, toBucket.lng);
+    if (miles < 25) return;
+    const isOcean = miles > 1800;
+    const arcKind = kind === 'resi' ? 'resi' : (isOcean ? 'ocean' : 'land');
+    const cKey = `${arcKind}:${fromBucket.key}->${toBucket.key}`;
+    const existing = corridorMap.get(cKey);
+    if (existing) {
+      existing.count++;
+    } else {
+      corridorMap.set(cKey, {
+        fromLat: fromBucket.lat,
+        fromLng: fromBucket.lng,
+        toLat: toBucket.lat,
+        toLng: toBucket.lng,
+        fromLabel: fromBucket.label,
+        toLabel: toBucket.label,
+        miles: Math.round(miles),
+        isOcean,
+        kind: arcKind,
+        count: 1,
+        fromId,
+        toId,
+      });
+    }
+  };
+
+  if (!isShire && showFlows) {
+    for (const item of plottedById.values()) {
+      if (item.geo.fictional) continue;
+      const childBucket = item.hierarchy[bucketLevel];
+
+      // 1. Generational parent -> child migration corridors
+      const { father, mother } = getParentPair(item.person, tree.families, tree.individuals);
+      for (const par of [father, mother].filter(Boolean)) {
+        const parItem = plottedById.get(par.id);
+        if (!parItem || parItem.geo.fictional) continue;
+        recordArc(parItem.hierarchy[bucketLevel], childBucket, 'parent', par.id, item.person.id);
+      }
+
+      // 2. Personal life-moves (birthplace -> latest residence, or chronological stops in 'all' mode)
+      if (locationMode === 'all' && Array.isArray(item._allStops) && item._allStops.length > 1) {
+        for (let i = 0; i < item._allStops.length - 1; i++) {
+          recordArc(item._allStops[i].hierarchy[bucketLevel], item._allStops[i + 1].hierarchy[bucketLevel], 'resi', item.person.id, item.person.id);
+        }
+      } else if (item.resGeo && !item.resGeo.fictional) {
+        const resH = classifyGeoPlace(item.resGeo.label, item.resGeo);
+        if (resH) recordArc(childBucket, resH[bucketLevel], 'resi', item.person.id, item.person.id);
+      }
+    }
+  }
+
+  const arcs = Array.from(corridorMap.values())
+    .sort((a, b) => (b.count - a.count) || (b.miles - a.miles))
+    .slice(0, 75);
+
+  return {
+    rootId,
+    anchorId,
+    anchorName: anchorPerson ? displayName(anchorPerson, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false }) : '',
+    filters,
+    plotted,
+    buckets,
+    arcs,
+    bounds,
+    isShire,
+    uniqueLocationCount: uniqueCityKeys.size,
+    meta: {
+      totalPeople: uniquePeopleIds.size,
+      totalPins: plotted.length,
+      uniqueCities: uniqueCityKeys.size,
+      uniqueRegions: uniqueRegionKeys.size,
+      uniqueCountries: uniqueCountryKeys.size,
+      bucketCount: buckets.length,
+      livingHiddenByPrivacy,
+    },
+  };
+}
+
+/**
+ * VIEW 5: Interactive Migration Atlas — plots ancestral birthplaces, current residences,
+ * migration corridors, and hierarchical City/State/Country hubs on an accurate Natural Earth
+ * World/US SVG Atlas (or Middle-earth for Shire Demo), and provides `atlasData` for the live 3D MapLibre GL engine.
  */
 function renderMigrationAtlas(tree, rootId, opts, theme) {
   const rootPerson = tree.individuals.get(rootId);
@@ -1262,68 +1719,9 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
   const mapH = height - 178;
   const isDark = theme.id === 'emerald' || theme.id === 'midnight' || Boolean(theme.isDark);
 
-  // Collect connected relatives around focus person (BFS up to generations + 2 hops), then top geocoded people
-  const maxHops = Math.max(3, (opts.generations ?? 3) + 2);
-  const visited = new Map();
-  const queue = rootPerson ? [[rootPerson.id, 0]] : [];
-  if (rootPerson) visited.set(rootPerson.id, 0);
-
-  while (queue.length > 0 && visited.size < 140) {
-    const [cid, depth] = queue.shift();
-    if (depth >= maxHops) continue;
-    const p = tree.individuals.get(cid);
-    if (!p) continue;
-    const { father, mother } = getParentPair(p, tree.families, tree.individuals);
-    const spGroups = getSpousesAndChildren(p, tree.families, tree.individuals);
-    const neighbors = [father, mother, ...spGroups.flatMap(g => [g.spouse, ...g.children])].filter(Boolean);
-    for (const nb of neighbors) {
-      if (!visited.has(nb.id)) {
-        visited.set(nb.id, depth + 1);
-        queue.push([nb.id, depth + 1]);
-      }
-    }
-  }
-  if (visited.size < 40) {
-    for (const p of tree.list) {
-      if (!visited.has(p.id)) visited.set(p.id, maxHops + 1);
-      if (visited.size >= 140) break;
-    }
-  }
-
-  // Geocode each person's primary map location (respects Time Machine year residence!)
+  const atlasData = collectMigrationAtlasData(tree, rootId, opts);
+  const { plotted, buckets, arcs, isShire, bounds, filters, meta } = atlasData;
   const tmSnap = opts.timeMachineSnap;
-  const plotted = [];
-  for (const [pid, hops] of visited.entries()) {
-    const p = tree.individuals.get(pid);
-    if (!p) continue;
-    if (opts.maskLiving && p.isLiving) continue;
-
-    const tmInfo = tmSnap?.byId?.get(pid);
-    const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
-    const latestRes = resis.length ? resis[resis.length - 1].place : '';
-    const primaryPlace = (tmInfo?.status === 'alive' && tmInfo.residence)
-      ? tmInfo.residence
-      : (p.birth?.place || latestRes || p.death?.place || '');
-    const geo = geocodePlace(primaryPlace);
-    if (!geo) continue;
-
-    const resGeo = latestRes && latestRes !== primaryPlace ? geocodePlace(latestRes) : null;
-    plotted.push({
-      person: p,
-      hops,
-      geo,
-      resGeo: resGeo && resGeo.fictional === geo.fictional ? resGeo : null,
-      placeText: primaryPlace,
-      tmInfo,
-    });
-  }
-
-  const isShire = plotted.length > 0 && plotted.every(item => item.geo.fictional);
-  const realPts = plotted.filter(item => !item.geo.fictional).flatMap(item => [
-    { lat: item.geo.lat, lng: item.geo.lng },
-    ...(item.resGeo ? [{ lat: item.resGeo.lat, lng: item.resGeo.lng }] : []),
-  ]);
-  const bounds = !isShire ? computeGeoBounds(realPts) : null;
 
   const projectGeo = (g) => {
     if (g.fictional) {
@@ -1336,7 +1734,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     return { x: mapX + p.x, y: mapY + p.y };
   };
 
-  // Base cartographic map background & continents (or Middle-earth for Shire Demo)
+  // Base cartographic map background & Natural Earth countries/US states (or Middle-earth for Shire Demo)
   const oceanFill = isDark ? '#0D1C24' : (isShire ? '#F3EBD8' : '#D9E8F2');
   const mapBackdrop = `
     <g>
@@ -1363,141 +1761,144 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
               landStroke: isDark ? 'rgba(212,178,99,0.4)' : '#B8A98A',
               gridColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(60,72,88,0.12)',
               pad: 34,
+              rx: 17,
             })}
           </g>`}
     </g>`;
 
-  // Compute pin positions with gentle spiral de-overlapping for relatives born in the same town
-  const clusterCounts = new Map();
-  const baseById = new Map();
-  const pinById = new Map();
-  const uniqueLocations = new Map();
-
-  for (const item of plotted) {
-    const base = projectGeo(item.geo);
-    baseById.set(item.person.id, base);
-    const key = `${Math.round(base.x / 10)},${Math.round(base.y / 10)}`;
-    const idx = clusterCounts.get(key) || 0;
-    clusterCounts.set(key, idx + 1);
-    if (!uniqueLocations.has(item.geo.label)) {
-      uniqueLocations.set(item.geo.label, { label: item.geo.label, x: base.x, y: base.y, count: 0 });
-    }
-    uniqueLocations.get(item.geo.label).count++;
-
-    const angle = idx * 2.39996; // Golden angle spiral
-    const radius = idx === 0 ? 0 : Math.min(54, 16 + Math.sqrt(idx) * 14);
-    const cx = Math.max(mapX + 26, Math.min(mapX + mapW - 26, base.x + Math.cos(angle) * radius));
-    const cy = Math.max(mapY + 26, Math.min(mapY + mapH - 26, base.y + Math.sin(angle) * radius));
-    pinById.set(item.person.id, { ...item, cx, cy });
-  }
-
-  // Migration arcs: parent birthplace -> child birthplace + birthplace -> latest residence
+  // Render weighted migration corridor arcs
   let arcsSvg = '<g fill="none">';
-  let arcCount = 0;
-  const drawnArcs = new Set();
-
-  for (const item of plotted) {
-    const childBase = baseById.get(item.person.id);
-    if (!childBase) continue;
-
-    // 1. Parent -> Child generational migration arc
-    const { father, mother } = getParentPair(item.person, tree.families, tree.individuals);
-    for (const par of [father, mother].filter(Boolean)) {
-      const parBase = baseById.get(par.id);
-      if (!parBase) continue;
-      const distPx = Math.hypot(childBase.x - parBase.x, childBase.y - parBase.y);
-      if (distPx < 24) continue;
-      const arcKey = `${Math.round(parBase.x / 8)},${Math.round(parBase.y / 8)}->${Math.round(childBase.x / 8)},${Math.round(childBase.y / 8)}`;
-      if (drawnArcs.has(arcKey)) continue;
-      drawnArcs.add(arcKey);
-      arcCount++;
-
-      const mx = (parBase.x + childBase.x) / 2;
-      const my = Math.min(parBase.y, childBase.y) - Math.min(84, distPx * 0.24);
-      const isOcean = !isShire && distPx > 260;
-      arcsSvg += `<path d="M ${parBase.x.toFixed(1)} ${parBase.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${childBase.x.toFixed(1)} ${childBase.y.toFixed(1)}" stroke="${isOcean ? theme.accentGold : theme.lineActive}" stroke-width="${isOcean ? 2.2 : 1.5}" stroke-opacity="${isOcean ? 0.72 : 0.45}" stroke-dasharray="${isOcean ? '6 4' : ''}" stroke-linecap="round"/>`;
-    }
-
-    // 2. Same-person birthplace -> residence move arc
-    if (item.resGeo) {
-      const resPt = projectGeo(item.resGeo);
-      const distPx = Math.hypot(resPt.x - childBase.x, resPt.y - childBase.y);
-      if (distPx >= 24) {
-        const mx = (childBase.x + resPt.x) / 2;
-        const my = Math.min(childBase.y, resPt.y) - Math.min(60, distPx * 0.2);
-        arcCount++;
-        arcsSvg += `<path d="M ${childBase.x.toFixed(1)} ${childBase.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${resPt.x.toFixed(1)} ${resPt.y.toFixed(1)}" stroke="${theme.maleAccent}" stroke-width="1.4" stroke-opacity="0.48" stroke-dasharray="3 3"/>`;
-      }
+  if (filters.showFlows && !isShire) {
+    for (const arc of arcs) {
+      const a = projectGeo({ lat: arc.fromLat, lng: arc.fromLng, fictional: false });
+      const b = projectGeo({ lat: arc.toLat, lng: arc.toLng, fictional: false });
+      const distPx = Math.hypot(b.x - a.x, b.y - a.y);
+      if (distPx < 16) continue;
+      const mx = (a.x + b.x) / 2;
+      const my = Math.min(a.y, b.y) - Math.min(84, distPx * 0.24);
+      const strokeW = Math.min(4.8, 1.4 + Math.log2(1 + (arc.count || 1)) * 0.85);
+      const strokeCol = arc.kind === 'ocean' ? theme.accentGold : arc.kind === 'resi' ? theme.maleAccent : theme.lineActive;
+      const dash = arc.kind === 'ocean' ? '6 4' : arc.kind === 'resi' ? '3 3' : '';
+      arcsSvg += `<path d="M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}" stroke="${strokeCol}" stroke-width="${strokeW.toFixed(1)}" stroke-opacity="${arc.kind === 'ocean' ? 0.78 : 0.55}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`;
     }
   }
   arcsSvg += '</g>';
 
-  // Subtle top location labels (avoiding clutter by labeling top 10 hubs)
-  const topHubs = Array.from(uniqueLocations.values()).sort((a, b) => b.count - a.count).slice(0, 10);
-  let hubsSvg = '<g pointer-events="none">';
-  for (const hub of topHubs) {
-    const shortLbl = truncate(hub.label.split(',')[0], 18);
-    const pillW = Math.max(66, shortLbl.length * 6.4 + 24);
-    hubsSvg += `<g transform="translate(${hub.x.toFixed(1)}, ${(hub.y + 24).toFixed(1)})">
-      <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.88" stroke="${theme.cardStroke}" stroke-width="0.9"/>
-      <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textSecondary}">${esc(shortLbl)} (${hub.count})</text>
-    </g>`;
-  }
-  hubsSvg += '</g>';
-
-  // Clickable portrait/monogram markers for every mapped relative!
   const nodePositions = {};
   let pinsSvg = '<g>';
-  // Draw root and selected last so they sit cleanly on top
-  const orderedPins = Array.from(pinById.values()).sort((a, b) => {
-    const score = (x) => (x.person.id === opts.selectedId ? 3 : x.person.id === rootId ? 2 : x.person.photoDataUrl ? 1 : 0);
-    return score(a) - score(b);
-  });
+  let hubsSvg = '<g pointer-events="none">';
+  let focusPoint = { x: width / 2, y: height / 2 };
 
-  for (const item of orderedPins) {
-    const p = item.person;
-    const isRoot = p.id === rootId;
-    const isSel = p.id === opts.selectedId;
-    const r = isRoot || isSel ? 19 : (item.hops <= 2 ? 14.5 : 11.5);
-    const { accent, tint } = personPalette(p, theme);
-    const initials = initialsFor(p, opts.maskLiving, opts);
-    const tmOpacity = tmSnap && item.tmInfo && item.tmInfo.status !== 'alive' ? 0.28 : 1;
+  const useGroupedSvg = !isShire && (filters.groupBy === 'regions' || filters.groupBy === 'countries' || (filters.groupBy === 'cities' && plotted.length > 48));
 
-    nodePositions[p.id] = { x: item.cx, y: item.cy, w: r * 2, h: r * 2 };
+  if (useGroupedSvg) {
+    const orderedBuckets = [...buckets].sort((a, b) => a.count - b.count);
+    for (const b of orderedBuckets) {
+      const pt = projectGeo(b);
+      const cx = Math.max(mapX + 28, Math.min(mapX + mapW - 28, pt.x));
+      const cy = Math.max(mapY + 28, Math.min(mapY + mapH - 28, pt.y));
+      const r = Math.min(30, 12 + Math.log2(1 + b.count) * 4.2);
+      const rep = b.representative?.person;
+      if (b.hasRoot) focusPoint = { x: cx, y: cy };
+      if (rep) nodePositions[rep.id] = { x: cx, y: cy, w: r * 2, h: r * 2 };
 
-    pinsSvg += `<g class="node-card" data-person-id="${esc(p.id)}" opacity="${tmOpacity}">
-      <title>${esc(chartDisplayName(p, opts))} — ${esc(item.placeText)}</title>
-      ${isRoot || isSel ? `<circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 5}" fill="${theme.selectedGlow}"/>` : ''}
-      <circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 1.5}" fill="${theme.cardBg}" stroke="${isSel ? theme.selectedStroke : isRoot ? theme.accentGold : accent}" stroke-width="${isSel || isRoot ? 2.4 : 1.4}" filter="url(#cardShadow)"/>
-      ${renderAvatarCircle(item.cx, item.cy, r - 0.5, p, initials, accent, tint, isRoot, opts.maskLiving)}
-      ${isRoot || isSel ? `<g transform="translate(${item.cx.toFixed(1)}, ${(item.cy - r - 12).toFixed(1)})">
-        <rect x="-64" y="-11" width="128" height="20" rx="10" fill="${theme.selectedStroke}"/>
-        <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="#FFFFFF">${esc(truncate(chartDisplayName(p, opts), 18))}</text>
-      </g>` : ''}
-    </g>`;
+      const shortLbl = truncate(b.label.split(',')[0], 18);
+      pinsSvg += `<g class="node-card" ${rep ? `data-person-id="${esc(rep.id)}"` : ''}>
+        <title>${esc(b.label)} — ${b.count} ${b.count === 1 ? 'person' : 'people'}</title>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${b.hasRoot || b.hasSelected ? theme.selectedStroke : theme.lineActive}" fill-opacity="0.92" stroke="${theme.cardBg}" stroke-width="2" filter="url(#cardShadow)"/>
+        <text x="${cx.toFixed(1)}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="${r > 18 ? 12 : 10.5}" font-weight="700" fill="${theme.fanRootText || '#FFFFFF'}">${b.count}</text>
+      </g>`;
+      if (b.count >= 2 || orderedBuckets.length <= 16) {
+        const pillW = Math.max(60, shortLbl.length * 6.2 + 18);
+        hubsSvg += `<g transform="translate(${cx.toFixed(1)}, ${(cy + r + 13).toFixed(1)})">
+          <rect x="${(-pillW / 2).toFixed(1)}" y="-8" width="${pillW.toFixed(1)}" height="16" rx="8" fill="${theme.cardBg}" fill-opacity="0.9" stroke="${theme.cardStroke}" stroke-width="0.9"/>
+          <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textPrimary}">${esc(shortLbl)}</text>
+        </g>`;
+      }
+    }
+  } else {
+    // Individual portrait/monogram markers (Shire Demo, small trees, or People mode)
+    const clusterCounts = new Map();
+    const pinList = [];
+    const subset = [...plotted].sort((a, b) => {
+      const rank = (x) => (x.person.id === opts.selectedId ? 4 : x.person.id === rootId ? 3 : x.person.photoDataUrl ? 2 : x.hops <= 2 ? 1 : 0);
+      return rank(b) - rank(a);
+    }).slice(0, 180);
+
+    for (const item of subset) {
+      const base = projectGeo(item.geo);
+      const key = `${Math.round(base.x / 10)},${Math.round(base.y / 10)}`;
+      const idx = clusterCounts.get(key) || 0;
+      clusterCounts.set(key, idx + 1);
+      const angle = idx * 2.39996;
+      const radius = idx === 0 ? 0 : Math.min(54, 16 + Math.sqrt(idx) * 14);
+      const cx = Math.max(mapX + 26, Math.min(mapX + mapW - 26, base.x + Math.cos(angle) * radius));
+      const cy = Math.max(mapY + 26, Math.min(mapY + mapH - 26, base.y + Math.sin(angle) * radius));
+      pinList.push({ ...item, cx, cy });
+    }
+
+    const topHubs = buckets.slice(0, 10);
+    for (const hub of topHubs) {
+      const pt = projectGeo(hub);
+      const shortLbl = truncate(hub.label.split(',')[0], 18);
+      const pillW = Math.max(66, shortLbl.length * 6.4 + 24);
+      hubsSvg += `<g transform="translate(${pt.x.toFixed(1)}, ${(pt.y + 24).toFixed(1)})">
+        <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.88" stroke="${theme.cardStroke}" stroke-width="0.9"/>
+        <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textSecondary}">${esc(shortLbl)} (${hub.count})</text>
+      </g>`;
+    }
+
+    const orderedPins = pinList.reverse();
+    for (const item of orderedPins) {
+      const p = item.person;
+      const isRoot = p.id === rootId;
+      const isSel = p.id === opts.selectedId;
+      const r = isRoot || isSel ? 19 : (item.hops <= 2 ? 14.5 : 11.5);
+      const { accent, tint } = personPalette(p, theme);
+      const initials = initialsFor(p, opts.maskLiving, opts);
+      const tmOpacity = tmSnap && item.tmInfo && item.tmInfo.status !== 'alive' ? 0.28 : 1;
+
+      nodePositions[p.id] = { x: item.cx, y: item.cy, w: r * 2, h: r * 2 };
+      if (isRoot) focusPoint = { x: item.cx, y: item.cy };
+
+      pinsSvg += `<g class="node-card" data-person-id="${esc(p.id)}" opacity="${tmOpacity}">
+        <title>${esc(chartDisplayName(p, opts))} — ${esc(item.placeText)}</title>
+        ${isRoot || isSel ? `<circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 5}" fill="${theme.selectedGlow}"/>` : ''}
+        <circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 1.5}" fill="${theme.cardBg}" stroke="${isSel ? theme.selectedStroke : isRoot ? theme.accentGold : accent}" stroke-width="${isSel || isRoot ? 2.4 : 1.4}" filter="url(#cardShadow)"/>
+        ${renderAvatarCircle(item.cx, item.cy, r - 0.5, p, initials, accent, tint, isRoot, opts.maskLiving)}
+        ${isRoot || isSel ? `<g transform="translate(${item.cx.toFixed(1)}, ${(item.cy - r - 12).toFixed(1)})">
+          <rect x="-64" y="-11" width="128" height="20" rx="10" fill="${theme.selectedStroke}"/>
+          <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="${theme.fanRootText || '#FFFFFF'}">${esc(truncate(chartDisplayName(p, opts), 18))}</text>
+        </g>` : ''}
+      </g>`;
+    }
   }
   pinsSvg += '</g>';
+  hubsSvg += '</g>';
 
-  // Bottom-left Atlas Stats Legend inside map frame
-  const legendText = `${plotted.length} mapped people · ${uniqueLocations.size} locations · ${arcCount} migration paths`;
+  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', latest: 'Latest Known Places', all: 'All Life Places' };
+  const unitLabels = { cities: 'cities', regions: 'states/regions', countries: 'countries', heatmap: 'cities', people: 'cities' };
+  const legendText = `${modeLabels[filters.locationMode]} · ${meta.totalPeople} people · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows ? ` · ${arcs.length} paths` : ''}`;
+  const legendW = Math.min(540, Math.max(330, legendText.length * 6.5 + 44));
   const legendSvg = `<g transform="translate(${mapX + 18}, ${mapY + mapH - 42})">
-    <rect x="0" y="0" width="374" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.92" stroke="${theme.cardStroke}" stroke-width="1"/>
+    <rect x="0" y="0" width="${legendW}" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.92" stroke="${theme.cardStroke}" stroke-width="1"/>
     <circle cx="16" cy="14" r="4.5" fill="${theme.accentGold}"/>
     <text x="28" y="18" class="poster-ui" font-size="11.5" font-weight="600" fill="${theme.textPrimary}">${esc(legendText)}</text>
   </g>`;
 
-  const title = opts.customTitle?.trim() || `Migration Atlas of ${chartDisplayName(rootPerson, opts)}`;
+  const title = opts.customTitle?.trim() || `${modeLabels[filters.locationMode]} Atlas — ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = isShire
     ? `Interactive Shire & Middle-earth Atlas · Tap any portrait pin · ${tree.meta.treeName}`
-    : `Ancestral Origins, Ocean Crossings & Residences · Tap any pin · ${tree.meta.treeName}`;
-  const focusPin = pinById.get(rootId);
+    : `${modeLabels[filters.locationMode]} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${mapBackdrop}${arcsSvg}${hubsSvg}${pinsSvg}${legendSvg}</svg>`,
     width,
     height,
     preferFit: true,
-    focusPoint: focusPin ? { x: focusPin.cx, y: focusPin.cy } : { x: width / 2, y: height / 2 },
+    isShire,
+    atlasData,
+    focusPoint,
     nodePositions,
   };
 }

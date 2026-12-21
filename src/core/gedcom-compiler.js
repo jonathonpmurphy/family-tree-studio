@@ -52,6 +52,8 @@ export function compileMergedGedcom(tree, draftOverlay = {}) {
   // Individuals
   const draftStories = draftOverlay.stories || {};
   const draftPatches = draftOverlay.patches || {};
+  const draftWorks = draftOverlay.works || {};
+  const manifestPortraits = tree.manifest?.files?.portraits || {};
 
   for (const p of tree.individuals.values()) {
     const patch = draftPatches[p.id] || {};
@@ -94,6 +96,40 @@ export function compileMergedGedcom(tree, draftOverlay = {}) {
       const header = [st.title, st.author ? `by ${st.author}` : '', st.date ? `(${st.date})` : ''].filter(Boolean).join(' ');
       const full = header ? `[Story: ${header}]\n${st.body || ''}` : (st.body || '');
       out.push(...emitNoteLines(full, 1));
+    }
+
+    const allWorks = [...(p.works || []), ...(draftWorks[p.id] || [])];
+    const emittedObjFiles = new Set();
+    const emitRelativeObje = (relPath, title, isPrimary = false) => {
+      const cleanRel = String(relPath || '').trim().replace(/^\/+/, '');
+      if (!cleanRel || /^(https?:|data:|blob:)/i.test(cleanRel) || emittedObjFiles.has(cleanRel)) return;
+      emittedObjFiles.add(cleanRel);
+      const ext = (cleanRel.split('.').pop() || 'jpg').toLowerCase();
+      out.push('1 OBJE');
+      out.push(`2 FILE ${cleanRel}`);
+      out.push(`3 FORM ${ext}`);
+      if (title) out.push(`2 TITL ${String(title).replace(/\r?\n/g, ' ').slice(0, 180)}`);
+      if (isPrimary) out.push('2 _PRIM Y');
+    };
+
+    for (const w of allWorks) {
+      const head = [w.kind || 'Publication', w.title, w.venue, w.year ? `(${w.year})` : '', w.role].filter(Boolean).join(' · ');
+      const lines = [`[${head}]`];
+      if (w.detail) lines.push(w.detail);
+      if (w.url) lines.push(`Link: ${w.url}`);
+      if (w.documentPath) lines.push(`Archived Copy: ${w.documentPath}`);
+      out.push(...emitNoteLines(lines.join('\n'), 1));
+      if (w.documentPath) emitRelativeObje(w.documentPath, w.title || 'Archived Document');
+    }
+
+    // Portable relative vault portrait & gallery references so .ged + media/ stay self-contained
+    if (manifestPortraits[p.id]) {
+      emitRelativeObje(manifestPortraits[p.id], `${p.name || p.id} Portrait`, true);
+    }
+    for (const m of p.media || []) {
+      if (m.file && !/^(https?:|data:|blob:)/i.test(m.file)) {
+        emitRelativeObje(m.file, m.title || m.file, Boolean(m.isPrimary));
+      }
     }
 
     for (const fid of p.famc || []) out.push(`1 FAMC ${fid}`);

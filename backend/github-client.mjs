@@ -127,6 +127,49 @@ export function buildPrPlanFromDraft(draft = {}, contributor = { name: 'Family M
     summaryRows.push(`| Animated Trip 🗺️ | — | **${trip.title || 'Family Trip'}** (${(trip.stops || []).length} stops) |`);
   }
 
+  // 6. Works, Publications, Citations & Awards (with optional PDF/image copy stored in media/documents/)
+  for (const [pid, list] of Object.entries(draft.works || {})) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const cid = cleanId(pid);
+    const cleanedItems = [];
+    for (let i = 0; i < list.length; i++) {
+      const raw = list[i];
+      if (!raw || !raw.title) continue;
+      const { _draft, documentDataUrl, documentUrl, ...rest } = raw;
+      let docPath = rest.documentPath || '';
+      if (documentDataUrl) {
+        const dm = String(documentDataUrl).match(/^data:([a-z0-9.+\/-]+);base64,(.+)$/i);
+        if (dm) {
+          const mime = dm[1].toLowerCase();
+          const ext = mime.includes('pdf') ? 'pdf' : mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : mime.includes('svg') ? 'svg' : 'jpg';
+          const dSlug = slugify(rest.title, `doc-${i + 1}`);
+          docPath = `media/documents/${cid}-${dSlug}-${ts}.${ext}`;
+          commits.push({
+            path: docPath,
+            kind: 'documents',
+            contentBase64: dm[2],
+            message: `doc(${pid}): store copy of "${rest.title}" by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+          });
+        }
+      }
+      const item = {
+        ...rest,
+        ...(docPath ? { documentPath: docPath } : {}),
+      };
+      cleanedItems.push(item);
+      summaryRows.push(`| ${item.kind || 'Publication / Award'} | \`${pid}\` | **${item.title}**${item.year ? ` (${item.year})` : ''}${docPath ? ` · Copy: \`${docPath}\`` : ''} |`);
+    }
+    if (cleanedItems.length > 0) {
+      const path = `works/${cid}-${ts}.json`;
+      commits.push({
+        path,
+        kind: 'works',
+        contentUtf8: JSON.stringify({ [pid]: cleanedItems }, null, 2) + '\n',
+        message: `works(${pid}): add ${cleanedItems.length} publication/award entry by ${contributor.name}\n\nCo-authored-by: ${contributor.name} <${contributor.email}>`,
+      });
+    }
+  }
+
   const prTitle = `Family contribution from ${contributor.name} (${commits.length} update${commits.length === 1 ? '' : 's'})`;
   const prBody = [
     `Submitted from **Family Tree Studio** by **${contributor.name}** (\`${contributor.email}\`).`,

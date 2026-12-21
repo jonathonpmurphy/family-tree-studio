@@ -19,6 +19,7 @@ import {
 } from '../integrations/family-utilities.js';
 import { buildTripFromExifPhotos } from '../core/geo-atlas.js';
 import { displayName } from '../core/gedcom-parser.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -255,6 +256,12 @@ export function renderUtilitiesModal({
       const trip = buildTripFromExifPhotos(lastExifResults, { title: 'Geotagged Photo Journey' });
       if (!trip) { showToast('Need at least one photo with GPS coordinates.'); return; }
       onOpenGeneratedTrip?.(trip);
+    });
+    root.querySelectorAll('.exif-person-sel').forEach(sel => {
+      enhancePersonSelect(sel, sortedPeople, {
+        placeholder: 'Type relative’s full name to attach…',
+        allowClear: true,
+      });
     });
     root.querySelectorAll('.exif-attach-btn').forEach(btn => {
       btn.addEventListener('click', () => {

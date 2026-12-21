@@ -16,6 +16,7 @@ import {
 } from '../core/analytics.js';
 import { displayName } from '../core/gedcom-parser.js';
 import { renderInlineFlagHtml } from '../core/places.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -124,8 +125,20 @@ export function showKinshipModal({ tree, rootId, selectedId, maskLiving, openMod
     `;
   }
 
-  document.getElementById('kin-a').addEventListener('change', updateKinship);
-  document.getElementById('kin-b').addEventListener('change', updateKinship);
+  const kinAEl = document.getElementById('kin-a');
+  const kinBEl = document.getElementById('kin-b');
+  enhancePersonSelect(kinAEl, people, {
+    maskLiving,
+    placeholder: 'Type Person A full name or nickname…',
+    allowClear: false,
+  });
+  enhancePersonSelect(kinBEl, people, {
+    maskLiving,
+    placeholder: 'Type Person B full name or nickname…',
+    allowClear: false,
+  });
+  kinAEl.addEventListener('change', updateKinship);
+  kinBEl.addEventListener('change', updateKinship);
   updateKinship();
 }
 

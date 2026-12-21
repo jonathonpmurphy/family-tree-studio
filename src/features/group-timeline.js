@@ -6,6 +6,7 @@
 
 import { buildGroupStoryTimeline } from '../core/analytics.js';
 import { displayName, getParentPair, getSpousesAndChildren } from '../core/gedcom-parser.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -174,7 +175,16 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
         draw();
       });
     });
-    container.querySelector('#gtl-add-select')?.addEventListener('change', e => {
+    const gtlAddSel = container.querySelector('#gtl-add-select');
+    if (gtlAddSel) {
+      enhancePersonSelect(gtlAddSel, sortedPeople.filter(p => !selectedIds.includes(p.id)), {
+        maskLiving,
+        placeholder: '+ Type a name to add to timeline…',
+        allowClear: false,
+        resetAfterPick: true,
+      });
+    }
+    gtlAddSel?.addEventListener('change', e => {
       const id = e.target.value;
       if (id && !selectedIds.includes(id)) {
         selectedIds.push(id);

@@ -5,17 +5,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseGedcom } from '../src/core/gedcom-parser.js';
-import { renderChart } from '../src/renderers/chart-renderer.js';
+import { renderChart, collectMigrationAtlasData } from '../src/renderers/chart-renderer.js';
+import { buildMapLibreStyle } from '../src/renderers/live-map-engine.js';
 import { parseStudioShareUrl } from '../src/core/share-link.js';
 import {
   geocodePlace,
+  classifyGeoPlace,
   haversineMiles,
   computeGeoBounds,
+  computeGeodesicArc,
+  computeBearing,
+  renderWorldAtlasSvgLayer,
   buildTripFromExifPhotos,
   buildTripFromIcsCalendar,
   buildTripFromItineraryText,
   buildConvergenceHomesFromEvent,
 } from '../src/core/geo-atlas.js';
+import { extractMediaYear, findAgeMatchedMedia, computeAtYourAgeMirror } from '../src/core/analytics.js';
+import { searchPeopleCandidates } from '../src/features/person-picker.js';
+import { resolveVaultRole, canAdministerVault, getVisibleSettingsTabs } from '../src/features/settings-modal.js';
+import { compileMergedGedcom } from '../src/core/gedcom-compiler.js';
 import { auditContactsAgainstTree, buildEnrichedVCardFromAudit } from '../src/integrations/family-utilities.js';
 import {
   SCOPES,
@@ -183,20 +192,113 @@ test('buildConvergenceHomesFromEvent builds automatic hometown arcs to a family 
   assert.ok(conv.convergenceHomes.every(h => h.miles > 800));
 });
 
-test('5th View: renderChart(view="map") renders real-world Migration Atlas AND Shire Atlas with clickable pins', () => {
+test('5th View: renderChart(view="map") renders accurate Natural Earth + US 50-state SVG, atlasData & Shire Atlas', () => {
   const realTree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
   const atlas = renderChart(realTree, '@I3@', { view: 'map', generations: 4, theme: 'parchment' });
-  assert.ok(atlas.svg.includes('<polygon points='), 'World landmass SVG polygons should render');
+  assert.ok(atlas.svg.includes('class="atlas-countries"'), 'Natural Earth world countries path should render');
+  assert.ok(atlas.svg.includes('class="atlas-us-states"'), 'US 50-state boundaries path should render when US is in bounds');
+  assert.ok(atlas.svg.includes('<clipPath id="geoAtlasClip_'), 'SVG map paths must be clipped cleanly inside frame');
   assert.ok(atlas.svg.includes('data-person-id="@I1@"'));
   assert.ok(atlas.svg.includes('data-person-id="@I3@"'));
   assert.equal(atlas.preferFit, true);
+  assert.equal(atlas.isShire, false);
+  assert.ok(atlas.atlasData && atlas.atlasData.arcs.length >= 2);
+  assert.ok(atlas.atlasData.arcs.some(a => a.isOcean), 'Ireland -> US migration should be flagged as ocean crossing');
+
+  const collected = collectMigrationAtlasData(realTree, '@I3@', { generations: 4 });
+  assert.equal(collected.isShire, false);
+  assert.equal(collected.plotted.length, 4);
 
   const shireGed = fs.readFileSync(path.join(ROOT, 'vaults/shire-demo/tree.ged'), 'utf8');
   const shireTree = parseGedcom(shireGed, 'shire.ged');
   const shireMap = renderChart(shireTree, shireTree.defaultRootId, { view: 'map', generations: 4, theme: 'shire' });
+  assert.equal(shireMap.isShire, true);
   assert.ok(shireMap.svg.includes('The Shire'));
   assert.ok(shireMap.svg.includes('data-person-id='));
   assert.equal(parseStudioShareUrl('?view=map&root=@I1@').view, 'map');
+});
+
+test('MapLibre GL engine helpers: computeGeodesicArc, computeBearing, renderWorldAtlasSvgLayer & buildMapLibreStyle', () => {
+  // Cork, Ireland -> Chicago, IL great-circle arc should curve northward over North Atlantic
+  const arc = computeGeodesicArc(51.898, -8.476, 41.878, -87.63, 24);
+  assert.equal(arc.length, 25);
+  assert.ok(Math.abs(arc[0][0] - (-8.476)) < 0.01 && Math.abs(arc[0][1] - 51.898) < 0.01);
+  assert.ok(Math.abs(arc[24][0] - (-87.63)) < 0.01 && Math.abs(arc[24][1] - 41.878) < 0.01);
+  const midLat = arc[12][1];
+  assert.ok(midLat > 52, `Expected great-circle midpoint to curve north > 52°N, got ${midLat}`);
+
+  const bearing = computeBearing(39.739, -104.99, 41.878, -87.63); // Denver -> Chicago (~ENE)
+  assert.ok(bearing > 60 && bearing < 100, `Expected ENE bearing, got ${bearing}`);
+
+  const usBounds = computeGeoBounds([{ lat: 39.739, lng: -104.99 }, { lat: 37.775, lng: -122.419 }]);
+  assert.equal(usBounds.preset, 'us');
+  const usSvg = renderWorldAtlasSvgLayer(720, 330, usBounds);
+  assert.ok(usSvg.includes('class="atlas-countries"') && usSvg.includes('class="atlas-us-states"'));
+
+  const atlasLight = buildMapLibreStyle('atlas', false);
+  const atlasDark = buildMapLibreStyle('atlas', true);
+  const sat = buildMapLibreStyle('satellite', false);
+  const terrain = buildMapLibreStyle('terrain', false);
+  assert.equal(atlasLight.version, 8);
+  assert.ok(atlasLight.sources['carto-base'].tiles[0].includes('voyager'));
+  assert.ok(atlasDark.sources['carto-base'].tiles[0].includes('dark_all'));
+  assert.ok(sat.sources['esri-sat'].tiles[0].includes('World_Imagery'));
+  assert.ok(sat.sources['esri-labels']);
+  assert.ok(terrain.sources['esri-topo'].tiles[0].includes('World_Topo_Map'));
+});
+
+test('searchPeopleCandidates ranks full names, preferred names, nicknames, years & places accurately', () => {
+  const tree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  tree.individuals.get('@I3@').preferredName = 'Cece Sullivan';
+  tree.individuals.get('@I3@').nicknames = ['Cece'];
+
+  const byFull = searchPeopleCandidates(tree.list, 'claire sullivan');
+  assert.equal(byFull[0].person.id, '@I3@');
+
+  const byNick = searchPeopleCandidates(tree.list, 'cece');
+  assert.equal(byNick[0].person.id, '@I3@');
+
+  const byPlaceAndYear = searchPeopleCandidates(tree.list, 'cork 1860');
+  assert.equal(byPlaceAndYear[0].person.id, '@I1@');
+});
+
+test('Age-Matched Photo Mirror applies ±1-2 yr window under 18 and ±5-10 yr window for adults (skipping document scans)', () => {
+  const tree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  const patrick = tree.individuals.get('@I1@'); // born 1860
+  patrick.media = [
+    { file: '1872_census_record.jpg', title: '1872 Census Record', previewUrl: 'blob:census' }, // document scan -> skip
+    { file: 'patrick_1871_school.jpg', title: 'Patrick at School 1871', previewUrl: 'blob:age11' }, // age 11
+    { file: 'patrick_1876_portrait.jpg', title: 'Patrick Portrait 1876', previewUrl: 'blob:age16' }, // age 16
+    { file: 'patrick_1898_chicago.jpg', title: 'Chicago Family Photo 1898', previewUrl: 'blob:age38' }, // age 38
+  ];
+
+  assert.equal(extractMediaYear(patrick.media[1], 1860), 1871);
+
+  // Under 18 (age 12 -> targetYear 1872): ±1 yr match (1871) wins, document scan (1872 census) skipped!
+  const childMatch = findAgeMatchedMedia(patrick, 1872, 12);
+  assert.ok(childMatch);
+  assert.equal(childMatch.photoYear, 1871);
+  assert.equal(childMatch.ageAtPhoto, 11);
+  assert.equal(childMatch.maxWindow, 2);
+  assert.equal(childMatch.withinTightWindow, true);
+
+  // Under 18 (age 7 -> targetYear 1867): 1871 is 4 yrs away (> ±2 yr child cap) -> must NOT match!
+  const tooFarChild = findAgeMatchedMedia(patrick, 1867, 7);
+  assert.equal(tooFarChild, null);
+
+  // Adult (age 41 -> targetYear 1901): 1898 photo is 3 yrs away (within ±5 yr tight adult window!)
+  const mirror = computeAtYourAgeMirror(tree, '@I3@', '@I1@', { referenceAge: 41 });
+  assert.ok(mirror && mirror.matchedPhoto);
+  assert.equal(mirror.matchedPhoto.photoYear, 1898);
+  assert.equal(mirror.matchedPhoto.deltaYears, 3);
+  assert.equal(mirror.matchedPhoto.withinTightWindow, true);
+  assert.equal(mirror.photoWindowLabel, '±5–10 yrs');
+
+  // Adult outer window (age 46 -> targetYear 1906): 1898 is 8 yrs away (within ±10 yr adult cap!)
+  const adultOuter = findAgeMatchedMedia(patrick, 1906, 46);
+  assert.ok(adultOuter);
+  assert.equal(adultOuter.photoYear, 1898);
+  assert.equal(adultOuter.withinTightWindow, false);
 });
 
 test('buildEnrichedVCardFromAudit produces enriched vCard fixing missing & mismatched birthdays', () => {
@@ -283,4 +385,115 @@ test('VaultRegistry.addDraftTrip stages trips and buildPrPlanFromDraft commits t
   assert.equal(plan.commits.length, 1);
   assert.ok(plan.commits[0].path.startsWith('trips/desert-loop-'));
   assert.equal(plan.commits[0].kind, 'trips');
+});
+
+test('Settings Hub RBAC strictly drops Admin Controls for Contributors & Viewers while exposing them to Admins & Local Owners', () => {
+  const privateVault = { id: 'private-vault-1', source: 'bridge', isPrivate: true };
+  const localVault = { id: 'local-tree', kind: 'local' };
+
+  const adminClient = { profile: { vaults: [{ vaultId: 'private-vault-1', role: 'admin' }] } };
+  const contribClient = { profile: { vaults: [{ vaultId: 'private-vault-1', role: 'contributor' }] } };
+  const viewerClient = { profile: { vaults: [{ vaultId: 'private-vault-1', role: 'viewer' }] } };
+
+  assert.equal(resolveVaultRole(localVault, null), 'local');
+  assert.equal(resolveVaultRole(privateVault, adminClient), 'admin');
+  assert.equal(resolveVaultRole(privateVault, contribClient), 'contributor');
+  assert.equal(resolveVaultRole(privateVault, viewerClient), 'viewer');
+
+  assert.equal(canAdministerVault('admin'), true);
+  assert.equal(canAdministerVault('local'), true);
+  assert.equal(canAdministerVault('contributor'), false);
+  assert.equal(canAdministerVault('viewer'), false);
+
+  assert.ok(getVisibleSettingsTabs('admin').some(t => t.id === 'admin'));
+  assert.ok(getVisibleSettingsTabs('local').some(t => t.id === 'admin'));
+  assert.equal(getVisibleSettingsTabs('contributor').some(t => t.id === 'admin'), false);
+  assert.equal(getVisibleSettingsTabs('viewer').some(t => t.id === 'admin'), false);
+});
+
+test('Migration Atlas supports Birthplaces vs Where Are They Now, Descendants/Ancestors scope, City/State/Country grouping & state disambiguation', () => {
+  // State/country disambiguation: Naples, Italy vs Naples, FL; Dublin, OH vs Dublin, Ireland
+  const naplesIt = geocodePlace('Naples, Italy');
+  const naplesFl = geocodePlace('Naples, Florida, USA');
+  assert.equal(naplesIt.label, 'Naples, Italy');
+  assert.equal(naplesFl.label, 'Naples, FL');
+  assert.equal(classifyGeoPlace('Naples, FL', naplesFl).region.label, 'Florida');
+  assert.equal(classifyGeoPlace('Naples, FL', naplesFl).country.label, 'United States');
+  assert.equal(classifyGeoPlace('Naples, Italy', naplesIt).country.label, 'Italy');
+
+  const tree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  // Add a 2026 move for living @I3@ (born Denver, CO -> moved Gilbert, AZ)
+  tree.individuals.get('@I3@').events.push({ tag: 'RESI', label: 'Residence', date: { year: 2026, display: '2026' }, place: 'Gilbert, Arizona, USA' });
+
+  // 1) Where Are They Now (living only -> uses latest RESI Gilbert, AZ, omits deceased Patrick!)
+  const nowAtlas = collectMigrationAtlasData(tree, '@I3@', {
+    mapFilters: { locationMode: 'current', scope: 'all', groupBy: 'cities', era: 'all', showFlows: true },
+  });
+  assert.equal(nowAtlas.plotted.some(p => p.person.id === '@I1@'), false, 'Deceased ancestor must not appear in Where Are They Now');
+  const claireNow = nowAtlas.plotted.find(p => p.person.id === '@I3@');
+  assert.ok(claireNow, 'Living person appears in Where Are They Now');
+  assert.equal(claireNow.geo.label, 'Gilbert, AZ', 'Living person maps to latest 2026 RESI (Gilbert, AZ), not birthplace (Denver, CO)');
+
+  // 2) Birthplaces grouped by States / Regions vs Countries, plus Latest Known -> Illinois
+  const byRegion = collectMigrationAtlasData(tree, '@I3@', {
+    mapFilters: { locationMode: 'birth', scope: 'all', groupBy: 'regions', era: 'all', showFlows: true },
+  });
+  assert.ok(byRegion.buckets.some(b => b.label === 'Colorado'), 'US cities aggregate into Colorado state bucket');
+  assert.ok(byRegion.buckets.some(b => b.label === 'California'), 'US cities aggregate into California state bucket');
+  const latestByRegion = collectMigrationAtlasData(tree, '@I3@', {
+    mapFilters: { locationMode: 'latest', scope: 'all', groupBy: 'regions', era: 'all', showFlows: true },
+  });
+  assert.ok(latestByRegion.buckets.some(b => b.label === 'Illinois'), 'Latest Known aggregates Chicago ancestors into Illinois');
+  const byCountry = collectMigrationAtlasData(tree, '@I3@', {
+    mapFilters: { locationMode: 'birth', scope: 'all', groupBy: 'countries', era: 'all', showFlows: true },
+  });
+  assert.ok(byCountry.buckets.some(b => b.label === 'United States'));
+  assert.ok(byCountry.buckets.some(b => b.label === 'Ireland'));
+  assert.ok(byCountry.arcs.some(a => a.fromLabel === 'Ireland' && a.toLabel === 'United States'), 'Weighted corridor links Ireland -> United States');
+
+  // 3) Descendants of @I1@ vs Pre-1900 era filter
+  const descAtlas = collectMigrationAtlasData(tree, '@I3@', {
+    mapFilters: { locationMode: 'birth', scope: 'descendants', scopePersonId: '@I1@', groupBy: 'cities', era: 'pre1900', showFlows: false },
+  });
+  assert.ok(descAtlas.plotted.some(p => p.person.id === '@I1@'), '1860 ancestor matches pre1900');
+  assert.equal(descAtlas.plotted.some(p => p.person.id === '@I3@'), false, '1990 descendant excluded by pre1900');
+  assert.equal(descAtlas.arcs.length, 0, 'showFlows: false suppresses migration arcs');
+});
+
+test('Works/Publications PR plan stores attached PDF copies in media/documents/ and GEDCOM export keeps portable relative OBJE paths', () => {
+  const reg = new VaultRegistry();
+  reg.addLocalGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  const fakePdfDataUrl = 'data:application/pdf;base64,JVBERi0xLjQK';
+
+  const count = reg.addDraftWork('@I3@', {
+    kind: 'Defensive Publication',
+    title: 'Adaptive Signal Scheduler',
+    venue: 'Technical Disclosure Commons',
+    year: '2026',
+    role: 'Author',
+    url: 'https://example.org/dpubs/101',
+    detail: 'Hardware scheduler design.',
+    documentName: 'paper.pdf',
+    documentDataUrl: fakePdfDataUrl,
+  });
+  assert.equal(count, 1);
+
+  const plan = buildPrPlanFromDraft(reg.getActive().draft, { name: 'Claire', email: 'claire@example.com' });
+  const docCommit = plan.commits.find(c => c.kind === 'documents');
+  const worksCommit = plan.commits.find(c => c.kind === 'works');
+  assert.ok(docCommit && docCommit.path.startsWith('media/documents/I3-adaptive-signal-scheduler-') && docCommit.path.endsWith('.pdf'));
+  assert.ok(worksCommit && worksCommit.path.startsWith('works/I3-'));
+  const parsedWorks = JSON.parse(worksCommit.contentUtf8);
+  assert.equal(parsedWorks['@I3@'][0].documentPath, docCommit.path);
+  assert.equal(parsedWorks['@I3@'][0].documentDataUrl, undefined, 'Must strip bulky base64 from JSON sidecar');
+
+  // Verify GEDCOM round-trip export includes works note, URL & relative OBJE path
+  const tree = reg.getActive().tree;
+  tree.manifest = { files: { portraits: { '@I3@': 'media/portraits/I3.jpg' } } };
+  tree.individuals.get('@I3@').works[0].documentPath = docCommit.path;
+  const ged = compileMergedGedcom(tree, {});
+  assert.ok(ged.includes('Adaptive Signal Scheduler'));
+  assert.ok(ged.includes('Link: https://example.org/dpubs/101'));
+  assert.ok(ged.includes(`2 FILE ${docCommit.path}`), 'Exported .ged must contain portable relative document path');
+  assert.ok(ged.includes('2 FILE media/portraits/I3.jpg'), 'Exported .ged must contain portable relative portrait path');
 });

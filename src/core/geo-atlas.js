@@ -9,6 +9,7 @@
 
 import { inferTransportMode } from './analytics.js';
 import { displayName } from './gedcom-parser.js';
+import { WORLD_COUNTRY_RINGS, US_STATE_RINGS } from './world-coastlines.js';
 
 /* ---------- Built-In Offline Coordinate Dictionaries ---------- */
 
@@ -67,8 +68,13 @@ const US_STATE_COORDS = {
 };
 
 const CITY_COORDS = [
-  // United States — Cities, Parks & Landmarks
+  // United States — Cities, Suburbs, Parks & Landmarks
   ['denver', 39.739, -104.99, 'Denver, CO'],
+  ['lakewood', 39.705, -105.081, 'Lakewood, CO'],
+  ['littleton', 39.613, -105.017, 'Littleton, CO'],
+  ['arvada', 39.803, -105.087, 'Arvada, CO'],
+  ['golden', 39.756, -105.221, 'Golden, CO'],
+  ['fort collins', 40.585, -105.084, 'Fort Collins, CO'],
   ['boulder', 40.015, -105.27, 'Boulder, CO'],
   ['colorado springs', 38.834, -104.821, 'Colorado Springs, CO'],
   ['aspen', 39.191, -106.817, 'Aspen, CO'],
@@ -84,6 +90,10 @@ const CITY_COORDS = [
   ['grand canyon', 36.107, -112.113, 'Grand Canyon, AZ'],
   ['phoenix', 33.448, -112.074, 'Phoenix, AZ'],
   ['scottsdale', 33.494, -111.926, 'Scottsdale, AZ'],
+  ['gilbert', 33.353, -111.789, 'Gilbert, AZ'],
+  ['mesa', 33.415, -111.831, 'Mesa, AZ'],
+  ['chandler', 33.306, -111.841, 'Chandler, AZ'],
+  ['tempe', 33.426, -111.94, 'Tempe, AZ'],
   ['sedona', 34.87, -111.761, 'Sedona, AZ'],
   ['flagstaff', 35.198, -111.651, 'Flagstaff, AZ'],
   ['tucson', 32.223, -110.975, 'Tucson, AZ'],
@@ -97,8 +107,14 @@ const CITY_COORDS = [
   ['sacramento', 38.582, -121.494, 'Sacramento, CA'],
   ['foresthill', 39.02, -120.818, 'Foresthill, CA'],
   ['auburn', 38.897, -121.077, 'Auburn, CA'],
+  ['petaluma', 38.232, -122.637, 'Petaluma, CA'],
   ['napa', 38.298, -122.287, 'Napa Valley, CA'],
   ['monterey', 36.6, -121.895, 'Monterey, CA'],
+  ['burbank', 34.181, -118.309, 'Burbank, CA'],
+  ['pasadena', 34.148, -118.145, 'Pasadena, CA'],
+  ['glendale', 34.143, -118.255, 'Glendale, CA'],
+  ['long beach', 33.77, -118.194, 'Long Beach, CA'],
+  ['anaheim', 33.836, -117.914, 'Anaheim, CA'],
   ['los angeles', 34.052, -118.244, 'Los Angeles, CA'],
   ['san diego', 32.716, -117.161, 'San Diego, CA'],
   ['santa barbara', 34.421, -119.698, 'Santa Barbara, CA'],
@@ -110,6 +126,27 @@ const CITY_COORDS = [
   ['glacier national park', 48.759, -113.787, 'Glacier National Park, MT'],
   ['santa fe', 35.687, -105.938, 'Santa Fe, NM'],
   ['albuquerque', 35.084, -106.65, 'Albuquerque, NM'],
+  ['la grange park', 41.832, -87.868, 'La Grange Park, IL'],
+  ['la grange', 41.805, -87.869, 'La Grange, IL'],
+  ['riverside', 41.835, -87.823, 'Riverside, IL'],
+  ['oak park', 41.885, -87.785, 'Oak Park, IL'],
+  ['river forest', 41.898, -87.814, 'River Forest, IL'],
+  ['berwyn', 41.851, -87.794, 'Berwyn, IL'],
+  ['elmhurst', 41.899, -87.94, 'Elmhurst, IL'],
+  ['hinsdale', 41.801, -87.937, 'Hinsdale, IL'],
+  ['western springs', 41.809, -87.901, 'Western Springs, IL'],
+  ['downers grove', 41.809, -88.011, 'Downers Grove, IL'],
+  ['wheaton', 41.866, -88.107, 'Wheaton, IL'],
+  ['orland park', 41.63, -87.854, 'Orland Park, IL'],
+  ['palos heights', 41.668, -87.796, 'Palos Heights, IL'],
+  ['park ridge', 42.011, -87.841, 'Park Ridge, IL'],
+  ['skokie', 42.032, -87.742, 'Skokie, IL'],
+  ['brookfield', 41.823, -87.848, 'Brookfield, IL'],
+  ['cicero', 41.846, -87.754, 'Cicero, IL'],
+  ['aurora', 41.761, -88.32, 'Aurora, IL'],
+  ['joliet', 41.525, -88.082, 'Joliet, IL'],
+  ['rockford', 42.271, -89.094, 'Rockford, IL'],
+  ['springfield', 39.782, -89.65, 'Springfield, IL'],
   ['chicago', 41.878, -87.63, 'Chicago, IL'],
   ['evanston', 42.045, -87.688, 'Evanston, IL'],
   ['naperville', 41.751, -88.153, 'Naperville, IL'],
@@ -125,6 +162,7 @@ const CITY_COORDS = [
   ['madison', 43.073, -89.401, 'Madison, WI'],
   ['minneapolis', 44.978, -93.265, 'Minneapolis, MN'],
   ['st paul', 44.954, -93.09, 'St. Paul, MN'],
+  ['st. paul', 44.954, -93.09, 'St. Paul, MN'],
   ['des moines', 41.587, -93.625, 'Des Moines, IA'],
   ['cedar rapids', 41.978, -91.666, 'Cedar Rapids, IA'],
   ['omaha', 41.257, -95.935, 'Omaha, NE'],
@@ -155,6 +193,14 @@ const CITY_COORDS = [
   ['nashville', 36.163, -86.782, 'Nashville, TN'],
   ['memphis', 35.15, -90.049, 'Memphis, TN'],
   ['new orleans', 29.951, -90.072, 'New Orleans, LA'],
+  ['fort myers', 26.641, -81.872, 'Fort Myers, FL'],
+  ['cape coral', 26.563, -81.95, 'Cape Coral, FL'],
+  ['naples', 26.142, -81.795, 'Naples, FL'],
+  ['sarasota', 27.336, -82.531, 'Sarasota, FL'],
+  ['st. petersburg', 27.768, -82.64, 'St. Petersburg, FL'],
+  ['jacksonville', 30.332, -81.656, 'Jacksonville, FL'],
+  ['fort lauderdale', 26.122, -80.137, 'Fort Lauderdale, FL'],
+  ['west palm beach', 26.715, -80.053, 'West Palm Beach, FL'],
   ['orlando', 28.538, -81.379, 'Orlando, FL'],
   ['tampa', 27.951, -82.457, 'Tampa, FL'],
   ['miami', 25.762, -80.192, 'Miami, FL'],
@@ -177,13 +223,36 @@ const CITY_COORDS = [
   ['mexico city', 19.433, -99.133, 'Mexico City, Mexico'],
   ['cancun', 21.162, -86.852, 'Cancun, Mexico'],
   ['cabo san lucas', 22.891, -109.917, 'Cabo San Lucas, Mexico'],
-  // Europe & UK & Ireland
+  // Europe, Ireland & UK (all major Irish counties & towns!)
   ['dublin', 53.35, -6.26, 'Dublin, Ireland'],
   ['cork', 51.898, -8.476, 'Cork, Ireland'],
   ['galway', 53.271, -9.057, 'Galway, Ireland'],
   ['limerick', 52.664, -8.627, 'Limerick, Ireland'],
   ['kerry', 52.154, -9.567, 'County Kerry, Ireland'],
   ['mayo', 53.9, -9.3, 'County Mayo, Ireland'],
+  ['clare', 52.843, -8.986, 'County Clare, Ireland'],
+  ['tipperary', 52.473, -8.162, 'County Tipperary, Ireland'],
+  ['kilkenny', 52.654, -7.245, 'County Kilkenny, Ireland'],
+  ['wexford', 52.337, -6.463, 'County Wexford, Ireland'],
+  ['waterford', 52.259, -7.11, 'County Waterford, Ireland'],
+  ['donegal', 54.654, -8.11, 'County Donegal, Ireland'],
+  ['sligo', 54.277, -8.476, 'County Sligo, Ireland'],
+  ['roscommon', 53.631, -8.189, 'County Roscommon, Ireland'],
+  ['offaly', 53.274, -7.493, 'County Offaly, Ireland'],
+  ['laois', 53.034, -7.3, 'County Laois, Ireland'],
+  ['meath', 53.653, -6.681, 'County Meath, Ireland'],
+  ['kildare', 53.159, -6.91, 'County Kildare, Ireland'],
+  ['wicklow', 52.981, -6.045, 'County Wicklow, Ireland'],
+  ['cavan', 53.991, -7.36, 'County Cavan, Ireland'],
+  ['monaghan', 54.249, -6.968, 'County Monaghan, Ireland'],
+  ['louth', 53.925, -6.489, 'County Louth, Ireland'],
+  ['longford', 53.727, -7.793, 'County Longford, Ireland'],
+  ['westmeath', 53.526, -7.339, 'County Westmeath, Ireland'],
+  ['carlow', 52.841, -6.926, 'County Carlow, Ireland'],
+  ['leitrim', 54.115, -8.0, 'County Leitrim, Ireland'],
+  ['antrim', 54.719, -6.207, 'County Antrim, Northern Ireland'],
+  ['armagh', 54.35, -6.653, 'County Armagh, Northern Ireland'],
+  ['tyrone', 54.6, -7.3, 'County Tyrone, Northern Ireland'],
   ['belfast', 54.597, -5.93, 'Belfast, Northern Ireland'],
   ['london', 51.507, -0.128, 'London, England'],
   ['liverpool', 53.408, -2.992, 'Liverpool, England'],
@@ -369,30 +438,41 @@ export function geocodePlace(placeStr) {
     }
   }
 
-  // 3. Specific City / National Park match (word-boundary guarded)
+  const parts = lower.split(',').map(p => p.replace(/\b(usa|u\.s\.a\.|united states of america|united states)\b/g, '').replace(/\d{5}(-\d{4})?/g, '').trim()).filter(Boolean);
+  let explicitUsState = null;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const tok = parts[i];
+    if (US_STATE_COORDS[tok]) { explicitUsState = US_STATE_COORDS[tok]; break; }
+    for (const [k, coords] of Object.entries(US_STATE_COORDS)) {
+      if (k.length > 2 && new RegExp(`\\b${k}\\b`).test(tok)) { explicitUsState = coords; break; }
+    }
+    if (explicitUsState) break;
+  }
+
+  // 3. Specific City / National Park match (word-boundary & state/country guarded)
   for (const [key, lat, lng, label] of CITY_COORDS) {
     const idx = lower.indexOf(key);
     if (idx === -1) continue;
     const before = idx === 0 ? ' ' : lower[idx - 1];
     const after = idx + key.length >= lower.length ? ' ' : lower[idx + key.length];
     if (/[a-z]/.test(before) || /[a-z]/.test(after)) continue;
+
+    // Guard against same-name cities in a different explicitly-named state or country (e.g. "Naples, Italy" vs "Naples, FL")
+    const lblStateAbbr = label.match(/,\s*([A-Z]{2})(?:\/[A-Z]{2})?$/)?.[1]?.toLowerCase() || null;
+    if (lblStateAbbr) {
+      if (explicitUsState && US_STATE_COORDS[lblStateAbbr]?.[2] !== explicitUsState[2]) continue;
+      if (!explicitUsState && /\b(italy|ireland|england|scotland|wales|germany|france|canada|australia|mexico|spain|poland)\b/.test(lower)) continue;
+    } else if (explicitUsState) {
+      // Non-US city matched while explicit US state is present (e.g. "Dublin, Ohio" vs "Dublin, Ireland")
+      continue;
+    }
     return { lat, lng, label, confidence: 'city', fictional: false };
   }
 
   // 4. US State match (by full name or comma-delimited 2-letter abbreviation)
-  const parts = lower.split(',').map(p => p.replace(/\b(usa|u\.s\.a\.|united states of america|united states)\b/g, '').replace(/\d{5}(-\d{4})?/g, '').trim()).filter(Boolean);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const tok = parts[i];
-    if (US_STATE_COORDS[tok]) {
-      const [lat, lng, label] = US_STATE_COORDS[tok];
-      return { lat, lng, label, confidence: 'state', fictional: false };
-    }
-    // Check full state names inside longer token like "cook county illinois"
-    for (const [k, coords] of Object.entries(US_STATE_COORDS)) {
-      if (k.length > 2 && new RegExp(`\\b${k}\\b`).test(tok)) {
-        return { lat: coords[0], lng: coords[1], label: coords[2], confidence: 'state', fictional: false };
-      }
-    }
+  if (explicitUsState) {
+    const [lat, lng, label] = explicitUsState;
+    return { lat, lng, label, confidence: 'state', fictional: false };
   }
 
   // 5. Country match
@@ -407,6 +487,84 @@ export function geocodePlace(placeStr) {
   }
 
   return null;
+}
+
+/**
+ * Classifies any geocoded place into hierarchical City / State-or-Region / Country buckets
+ * so large family trees (2,600+ people) can be grouped cleanly at City, State/Region, or Country scale.
+ */
+export function classifyGeoPlace(placeStr, geo) {
+  const g = geo || geocodePlace(placeStr);
+  if (!g) return null;
+
+  if (g.fictional) {
+    const lbl = g.label || 'The Shire';
+    let region = 'The Shire';
+    let rx = 17; let ry = 52;
+    if (/rivendell|bree|trollshaws|grey havens|misty/i.test(lbl)) { region = 'Eriador & Rivendell'; rx = 40; ry = 46; }
+    else if (/mirkwood|erebor|lake-town|esgaroth/i.test(lbl)) { region = 'Rhovanion & Erebor'; rx = 78; ry = 35; }
+    else if (/gondor|minas tirith|rohan|edoras/i.test(lbl)) { region = 'Rohan & Gondor'; rx = 68; ry = 76; }
+    return {
+      city: { key: `city:${lbl}`, label: lbl, x: g.x, y: g.y, fictional: true },
+      region: { key: `region:${region}`, label: region, x: rx, y: ry, fictional: true },
+      country: { key: 'country:Middle-earth', label: 'Middle-earth', x: 46, y: 52, fictional: true },
+    };
+  }
+
+  const label = g.label || String(placeStr || '').trim() || 'Unknown';
+  const city = { key: `city:${label}`, label, lat: g.lat, lng: g.lng, fictional: false };
+
+  // Check if label ends with a US 2-letter state code (e.g. "Chicago, IL" or "Lake Tahoe, CA/NV")
+  const usAbbrMatch = label.match(/,\s*([A-Z]{2})(?:\/[A-Z]{2})?$/);
+  if (usAbbrMatch && US_STATE_COORDS[usAbbrMatch[1].toLowerCase()]) {
+    const [slat, slng, slabel] = US_STATE_COORDS[usAbbrMatch[1].toLowerCase()];
+    const stateShort = slabel.replace(/,\s*USA$/i, '');
+    return {
+      city,
+      region: { key: `region:${slabel}`, label: stateShort, lat: slat, lng: slng, fictional: false },
+      country: { key: 'country:United States', label: 'United States', lat: 39.8, lng: -98.6, fictional: false },
+    };
+  }
+
+  // Check if label is already a US State ("Illinois, USA")
+  if (/,\s*USA$/i.test(label) || label === 'Washington, DC') {
+    const stateShort = label.replace(/,\s*USA$/i, '');
+    return {
+      city,
+      region: { key: `region:${label}`, label: stateShort, lat: g.lat, lng: g.lng, fictional: false },
+      country: { key: 'country:United States', label: 'United States', lat: 39.8, lng: -98.6, fictional: false },
+    };
+  }
+
+  // Check if label has "Place, Country" format (e.g. "County Cork, Ireland", "Toronto, Canada", "London, England")
+  const commaParts = label.split(',').map(s => s.trim()).filter(Boolean);
+  if (commaParts.length >= 2) {
+    const countryPart = commaParts[commaParts.length - 1];
+    const cLower = countryPart.toLowerCase();
+    let countryCoords = null;
+    for (const [ckey, clat, clng, clbl] of COUNTRY_COORDS) {
+      if (cLower === ckey || cLower === clbl.toLowerCase()) {
+        countryCoords = { lat: clat, lng: clng, label: clbl };
+        break;
+      }
+    }
+    if (cLower === 'northern ireland') {
+      countryCoords = { lat: 54.6, lng: -6.7, label: 'Northern Ireland' };
+    }
+    const regionLabel = commaParts.length >= 2 ? label : countryPart;
+    const region = { key: `region:${regionLabel}`, label: regionLabel, lat: g.lat, lng: g.lng, fictional: false };
+    const country = countryCoords
+      ? { key: `country:${countryCoords.label}`, label: countryCoords.label, lat: countryCoords.lat, lng: countryCoords.lng, fictional: false }
+      : { key: `country:${countryPart}`, label: countryPart, lat: g.lat, lng: g.lng, fictional: false };
+    return { city, region, country };
+  }
+
+  // Country-level pin ("Ireland", "Germany", "United States")
+  return {
+    city,
+    region: { key: `region:${label}`, label, lat: g.lat, lng: g.lng, fictional: false },
+    country: { key: `country:${label}`, label, lat: g.lat, lng: g.lng, fictional: false },
+  };
 }
 
 export function nearestKnownPlace(lat, lng, maxMiles = 120) {
@@ -425,34 +583,101 @@ export function nearestKnownPlace(lat, lng, maxMiles = 120) {
   return null;
 }
 
-/* ---------- Stylized Cartographic World Continents (Real Lat/Lng Polygons) ---------- */
+/* ---------- Geodesic Great-Circle Arc & Compass Bearing Math ---------- */
 
-const CONTINENT_POLYGONS = [
-  // North America
-  [[-166, 65], [-156, 71], [-135, 69], [-110, 68], [-94, 62], [-80, 63], [-64, 59], [-55, 52], [-66, 44], [-70, 42], [-75, 35], [-81, 25], [-83, 30], [-90, 29], [-97, 26], [-96, 19], [-87, 21], [-83, 10], [-78, 8], [-86, 13], [-105, 20], [-111, 24], [-117, 32], [-124, 41], [-125, 49], [-136, 58], [-151, 60], [-162, 56]],
-  // Greenland
-  [[-44, 60], [-22, 70], [-20, 81], [-55, 81], [-60, 74], [-52, 65]],
-  // South America
-  [[-78, 9], [-62, 10], [-50, 1], [-35, -6], [-39, -15], [-42, -23], [-53, -34], [-65, -43], [-68, -55], [-74, -52], [-71, -30], [-81, -5], [-78, 3]],
-  // Europe (Mainland)
-  [[-9, 37], [-9, 43], [-2, 44], [-4, 48], [2, 51], [8, 54], [10, 58], [5, 61], [15, 68], [28, 70], [32, 65], [28, 60], [21, 55], [14, 54], [24, 50], [38, 47], [40, 42], [29, 41], [23, 38], [16, 40], [13, 45], [8, 44], [3, 42], [-5, 36]],
-  // Great Britain
-  [[-5.5, 50.2], [1.5, 51.3], [1.7, 52.8], [-1.5, 55.5], [-2.0, 57.7], [-5.2, 58.4], [-5.5, 55.3], [-4.5, 51.7]],
-  // Ireland
-  [[-10.1, 51.6], [-6.2, 52.2], [-6.0, 54.6], [-8.2, 55.3], [-10.0, 53.8]],
-  // Iceland
-  [[-24, 64], [-14, 65], [-16, 66.5], [-23, 66]],
-  // Africa
-  [[-17, 15], [-6, 36], [10, 37], [25, 32], [33, 31], [43, 12], [51, 11], [41, -2], [40, -15], [33, -26], [28, -33], [18, -34], [14, -22], [12, -6], [9, 4], [-5, 5], [-16, 11]],
-  // Asia
-  [[36, 42], [48, 45], [60, 55], [68, 70], [105, 74], [140, 72], [170, 66], [160, 56], [140, 52], [135, 43], [129, 35], [121, 31], [114, 22], [108, 16], [103, 2], [98, 16], [89, 22], [80, 8], [72, 20], [66, 25], [56, 26], [50, 29], [44, 13], [35, 31]],
-  // Japan
-  [[130, 31], [136, 34], [141, 38], [144, 44], [140, 42], [137, 37], [131, 34]],
-  // Australia
-  [[114, -22], [130, -12], [142, -11], [153, -27], [149, -37], [138, -35], [125, -34], [115, -34], [113, -26]],
-  // New Zealand
-  [[167, -46], [174, -41], [178, -37], [173, -35], [173, -41], [169, -45]],
-];
+/**
+ * Computes a spherical great-circle arc (slerp) between two real-world points.
+ * Returns GeoJSON-order `[lng, lat]` pairs for MapLibre GL and accurate SVG curves.
+ */
+export function computeGeodesicArc(lat1, lng1, lat2, lng2, steps = 36) {
+  if (
+    typeof lat1 !== 'number' || typeof lng1 !== 'number' ||
+    typeof lat2 !== 'number' || typeof lng2 !== 'number'
+  ) return [];
+
+  const n = Math.max(2, Math.min(96, Math.round(steps)));
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+
+  const p1 = toRad(lat1), l1 = toRad(lng1);
+  const p2 = toRad(lat2), l2 = toRad(lng2);
+
+  const x1 = Math.cos(p1) * Math.cos(l1);
+  const y1 = Math.cos(p1) * Math.sin(l1);
+  const z1 = Math.sin(p1);
+
+  const x2 = Math.cos(p2) * Math.cos(l2);
+  const y2 = Math.cos(p2) * Math.sin(l2);
+  const z2 = Math.sin(p2);
+
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const omega = Math.acos(dot);
+
+  if (omega < 1e-5) {
+    return [[Number(lng1.toFixed(4)), Number(lat1.toFixed(4))], [Number(lng2.toFixed(4)), Number(lat2.toFixed(4))]];
+  }
+
+  const sinOmega = Math.sin(omega);
+  const coords = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const a = Math.sin((1 - t) * omega) / sinOmega;
+    const b = Math.sin(t * omega) / sinOmega;
+    const x = a * x1 + b * x2;
+    const y = a * y1 + b * y2;
+    const z = a * z1 + b * z2;
+    const lat = toDeg(Math.atan2(z, Math.sqrt(x * x + y * y)));
+    const lng = toDeg(Math.atan2(y, x));
+    coords.push([Number(lng.toFixed(4)), Number(lat.toFixed(4))]);
+  }
+  return coords;
+}
+
+/**
+ * Computes initial forward compass bearing in degrees [0, 360) from point 1 to point 2.
+ */
+export function computeBearing(lat1, lng1, lat2, lng2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const p1 = toRad(lat1), p2 = toRad(lat2);
+  const dL = toRad(lng2 - lng1);
+  const y = Math.sin(dL) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dL);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+/* ---------- Natural Earth 110m Countries & U.S. 50-State Vector Atlas ---------- */
+
+let geoClipSeq = 0;
+
+function ringOverlapsBounds(ring, bounds) {
+  let rMinLng = Infinity, rMaxLng = -Infinity, rMinLat = Infinity, rMaxLat = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const lng = ring[i][0];
+    const lat = ring[i][1];
+    if (lng < rMinLng) rMinLng = lng;
+    if (lng > rMaxLng) rMaxLng = lng;
+    if (lat < rMinLat) rMinLat = lat;
+    if (lat > rMaxLat) rMaxLat = lat;
+  }
+  const padLng = 14;
+  const padLat = 10;
+  return !(
+    rMaxLng < bounds.minLng - padLng ||
+    rMinLng > bounds.maxLng + padLng ||
+    rMaxLat < bounds.minLat - padLat ||
+    rMinLat > bounds.maxLat + padLat
+  );
+}
+
+function ringToSvgPath(ring, width, height, bounds, pad) {
+  let d = '';
+  for (let i = 0; i < ring.length; i++) {
+    const p = projectLatLng(ring[i][1], ring[i][0], width, height, bounds, pad);
+    d += `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+  }
+  return d ? `${d}Z` : '';
+}
 
 export function computeGeoBounds(points = []) {
   const real = points.filter(p => typeof p?.lat === 'number' && typeof p?.lng === 'number');
@@ -531,19 +756,22 @@ export function renderWorldAtlasSvgLayer(width, height, bounds, opts = {}) {
   const isDark = Boolean(opts.isDark);
   const landFill = opts.landFill || (isDark ? '#1D332B' : '#E7DEC8');
   const landStroke = opts.landStroke || (isDark ? 'rgba(212,178,99,0.34)' : '#B9AA8B');
+  const stateStroke = opts.stateStroke || (isDark ? 'rgba(212,178,99,0.22)' : 'rgba(130,115,86,0.38)');
   const gridColor = opts.gridColor || (isDark ? 'rgba(255,255,255,0.08)' : 'rgba(92,80,58,0.12)');
   const pad = opts.pad ?? 28;
+  const rx = opts.rx ?? 14;
+  const clipId = `geoAtlasClip_${++geoClipSeq}`;
 
-  // Graticule lines every 20 deg (or 10 deg for US view)
+  // Graticule lines every 10 deg for US view or 30 deg for Atlantic/World
   const step = bounds.preset === 'us' ? 10 : 30;
-  let grid = `<g stroke="${gridColor}" stroke-width="0.9" stroke-dasharray="3 4" fill="none">`;
-  for (let lat = -60; lat <= 70; lat += step) {
+  let grid = `<g stroke="${gridColor}" stroke-width="0.85" stroke-dasharray="3 4" fill="none">`;
+  for (let lat = -60; lat <= 75; lat += step) {
     if (lat < bounds.minLat || lat > bounds.maxLat) continue;
     const a = projectLatLng(lat, bounds.minLng, width, height, bounds, pad);
     const b = projectLatLng(lat, bounds.maxLng, width, height, bounds, pad);
     grid += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`;
   }
-  for (let lng = -150; lng <= 150; lng += step) {
+  for (let lng = -160; lng <= 160; lng += step) {
     if (lng < bounds.minLng || lng > bounds.maxLng) continue;
     const a = projectLatLng(bounds.minLat, lng, width, height, bounds, pad);
     const b = projectLatLng(bounds.maxLat, lng, width, height, bounds, pad);
@@ -551,34 +779,51 @@ export function renderWorldAtlasSvgLayer(width, height, bounds, opts = {}) {
   }
   grid += '</g>';
 
-  let polys = `<g fill="${landFill}" stroke="${landStroke}" stroke-width="1.15" stroke-linejoin="round">`;
-  for (const ring of CONTINENT_POLYGONS) {
-    const pts = ring.map(([lng, lat]) => {
+  // Natural Earth 110m World Countries (single compound path for super-fast SVG rendering)
+  let worldPathD = '';
+  for (const ring of WORLD_COUNTRY_RINGS) {
+    if (!ringOverlapsBounds(ring, bounds)) continue;
+    worldPathD += ringToSvgPath(ring, width, height, bounds, pad);
+  }
+  const countriesSvg = worldPathD
+    ? `<path class="atlas-countries" d="${worldPathD}" fill="${landFill}" stroke="${landStroke}" stroke-width="${bounds.preset === 'us' ? '1.05' : '0.85'}" stroke-linejoin="round"/>`
+    : '';
+
+  // U.S. 50-State Vector Boundaries whenever the United States is visible in the viewport
+  let statesSvg = '';
+  const usVisible = bounds.minLng < -64 && bounds.maxLng > -170 && bounds.minLat < 52 && bounds.maxLat > 18;
+  if (usVisible && Array.isArray(US_STATE_RINGS) && US_STATE_RINGS.length > 0) {
+    let statesPathD = '';
+    for (const ring of US_STATE_RINGS) {
+      if (!ringOverlapsBounds(ring, bounds)) continue;
+      statesPathD += ringToSvgPath(ring, width, height, bounds, pad);
+    }
+    if (statesPathD) {
+      statesSvg = `<path class="atlas-us-states" d="${statesPathD}" fill="none" stroke="${stateStroke}" stroke-width="${bounds.preset === 'us' ? '0.85' : '0.55'}" stroke-linejoin="round"/>`;
+    }
+  }
+
+  // Subtle continental reference labels when zoomed to Atlantic or World scale
+  let labels = '';
+  if (bounds.preset !== 'us') {
+    const refLabels = [
+      ['NORTH AMERICA', 46, -101],
+      ['EUROPE', 51, 13],
+      ['AFRICA', 8, 22],
+      ['ASIA', 46, 88],
+      ['SOUTH AMERICA', -14, -58],
+      ['AUSTRALIA', -25, 134],
+    ];
+    labels = `<g font-family="Newsreader, Georgia, serif" font-style="italic" font-size="10.5" letter-spacing="1.2" fill="${landStroke}" opacity="0.82" pointer-events="none">`;
+    for (const [text, lat, lng] of refLabels) {
+      if (lat < bounds.minLat + 2 || lat > bounds.maxLat - 2 || lng < bounds.minLng + 4 || lng > bounds.maxLng - 4) continue;
       const p = projectLatLng(lat, lng, width, height, bounds, pad);
-      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
-    }).join(' ');
-    polys += `<polygon points="${pts}"/>`;
+      labels += `<text x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" text-anchor="middle">${text}</text>`;
+    }
+    labels += '</g>';
   }
-  polys += '</g>';
 
-  // Subtle continental reference labels
-  const refLabels = [
-    ['NORTH AMERICA', 45, -100],
-    ['EUROPE', 50, 12],
-    ['AFRICA', 8, 22],
-    ['ASIA', 46, 88],
-    ['SOUTH AMERICA', -14, -58],
-    ['AUSTRALIA', -25, 134],
-  ];
-  let labels = `<g font-family="Newsreader, Georgia, serif" font-style="italic" font-size="11" fill="${landStroke}" opacity="0.85" pointer-events="none">`;
-  for (const [text, lat, lng] of refLabels) {
-    if (lat < bounds.minLat + 2 || lat > bounds.maxLat - 2 || lng < bounds.minLng + 4 || lng > bounds.maxLng - 4) continue;
-    const p = projectLatLng(lat, lng, width, height, bounds, pad);
-    labels += `<text x="${p.x.toFixed(1)}" y="${p.y.toFixed(1)}" text-anchor="middle">${text}</text>`;
-  }
-  labels += '</g>';
-
-  return `${grid}${polys}${labels}`;
+  return `<defs><clipPath id="${clipId}"><rect x="1" y="1" width="${Math.max(10, width - 2)}" height="${Math.max(10, height - 2)}" rx="${rx}"/></clipPath></defs><g clip-path="url(#${clipId})">${grid}${countriesSvg}${statesSvg}${labels}</g>`;
 }
 
 /* ---------- Helper: Convert Geo Stops to Percentage Coords + Real Modes ---------- */

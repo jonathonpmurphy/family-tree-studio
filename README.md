@@ -30,15 +30,15 @@ A **privacy-first, modular interactive family tree studio, poster builder, and c
   - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations on one framed poster)
   - **Hourglass View** (ancestors left, spouses & descendants right)
   - **Descendant Tree** (forward cascade across generations)
-  - **Migration Map** (geographic origins, ocean crossings & residence pins)
-- **Preferred Names & Nicknames (AKA):** Automatically extracts GEDCOM `2 NICK`, Ancestry `1 FACT / 2 TYPE AKA`, and sidecar preferred-name overrides (e.g. *Pippin Took* with `Legal: Peregrin Took` cleanly preserved underneath). Toggle anytime in **Style → Preferred names & nicknames** and search by legal name, nickname, or married name.
-- **6 Curated Themes + Custom Theme Designer + Custom Tab Favicon:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, *Crisp Print Ink*, custom color/font builder, 5 crest packs (including Heraldic Shield), and custom `.svg`/`.png` favicon uploads.
+  - **3D Globe Migration Map** (interactive MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, scroll/pinch zoom, spherical great-circle migration arcs, and accurate Natural Earth + U.S. 50-state vector poster exports — with classic Middle-earth parchment preserved for the Shire demo!)
+- **Preferred Names & Nicknames (AKA):** Automatically extracts GEDCOM `2 NICK`, Ancestry `1 FACT / 2 TYPE AKA`, and sidecar preferred-name overrides (e.g. *Pippin Took* with `Legal: Peregrin Took` cleanly preserved underneath). Toggle anytime in **Settings / Style** and type-to-search across every modal person picker.
+- **6 WCAG 2.1/2.2 AA Accessible Themes + Role-Aware `⚙️ Settings` Hub:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (all mathematically verified against WCAG 2.1/2.2 AA/AAA contrast ratios in `tests/accessibility-contrast.test.js`), plus a dedicated categorized `⚙️ Settings` modal with Family Crest & Browser Tab Favicon selectors/uploaders and automatic Role-Based hiding of Admin-only controls for Contributors & Viewers.
 - **1-Click Framed Poster Exports:** Infinite-resolution Vector `.SVG`, high-res `.PNG`, and Print / Save PDF.
 
 ### Storytelling, Health & Insights
-- **Enriched Auto Life Stories & Family Lore:** Computes parents' ages at birth, sibling arrivals, marriage ages & years married, military service, causes of death, and separate **Family Lore** cards — with 1-click copy.
+- **Enriched Auto Life Stories, Full-Size Portrait Lightbox & "At Your Age" Photo Mirror:** Click any portrait to inspect it full-size (or add a portrait in 1 click when missing), and see side-by-side **Age-Matched Photo Comparisons** (`±1–2 yrs` under age 18, `±5–10 yrs` for adults) alongside parents' ages at birth, marriage ages, military service, causes of death, and Family Lore.
 - **Doctor-Ready Family Medical History Card (`❤️`):** Traverses biological parents, grandparents, and great-grandparents to summarize longevity, causes of death (`2 CAUS`), and recurring hereditary signals — with **Print / Save PDF** and **Copy for Doctor**.
-- **Animated Trip Replay, Multi-Person Story Timeline, Time Machine Scrubber & Heirloom Theater (TV Mode).**
+- **Cinematic 3D Trip Replay Flyovers, Multi-Person Story Timeline, Time Machine Scrubber & Heirloom Theater (TV Mode).**
 - **Tree Health Auditor, Kinship Finder, Ancestral Origins & DNA Summaries, Veterans Honor Roll, Family Quests & On This Day.**
 - **Family Utilities:** vCard `.vcf` contact export, Contacts Birthday Auditor, recurring Birthday & Anniversary `.ics` calendars, Household Mailing CSV, EXIF GPS Photo Importer, and Printable Keepsake Photo Books.
 

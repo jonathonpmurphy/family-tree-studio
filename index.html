@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.8" />
+  <link rel="stylesheet" href="./styles.css?v=3.10" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -21,6 +21,7 @@
       <div id="svg-viewport" class="svg-viewport">
         <div id="svg-transform-layer" class="svg-transform-layer"></div>
       </div>
+      <div id="live-map-layer" class="live-map-layer hidden" aria-label="Interactive 3D Migration Map"></div>
     </main>
 
     <!-- Floating Top HUD (Single serene row on desktop & mobile) -->
@@ -257,6 +258,11 @@
             </button>
           </div>
         </div>
+
+        <!-- Dedicated Categorized & Role-Aware Settings Hub (Gear Icon) -->
+        <button id="open-settings-btn" class="icon-action" type="button" title="Settings — Crest, Favicon, Theme, Privacy & Admin Controls" aria-label="Studio Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
       </div>
     </header>
 
@@ -535,7 +541,7 @@
       <div class="inspector-header">
         <div class="insp-identity">
           <input id="person-photo-input" type="file" accept="image/*" class="sr-only" />
-          <button id="insp-avatar" class="insp-avatar" type="button" title="Attach a local portrait photo (stays 100% in your browser)">FB</button>
+          <button id="insp-avatar" class="insp-avatar" type="button" title="View portrait or add a profile photo">FB</button>
           <div class="insp-headings">
             <div id="insp-flag-wrap" class="insp-eyebrow"></div>
             <h2 id="insp-name" class="insp-title">Person Name</h2>
@@ -595,6 +601,7 @@
         </div>
         <div class="media-lightbox-actions">
           <button id="lightbox-set-portrait-btn" class="btn-pill btn-pill-primary" type="button">Set as Portrait</button>
+          <button id="lightbox-change-photo-btn" class="btn-pill btn-pill-secondary hidden" type="button">📷 Change Photo</button>
           <button id="lightbox-close-btn" class="icon-close" type="button" aria-label="Close media viewer">✕</button>
         </div>
       </div>
@@ -660,6 +667,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.8"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.10"></script>
 </body>
 </html>

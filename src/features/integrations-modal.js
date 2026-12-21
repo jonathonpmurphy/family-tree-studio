@@ -189,9 +189,17 @@ export function renderIntegrationsModal({
             </div>
           </div>`;
 
-      // Admin PR Review Queue Section
+      // Admin PR Review Queue Section (strictly visible to Vault Admins only — dropped for Contributors/Viewers!)
+      const activeMembership = activeVault
+        ? memberVaults.find(v => v.vaultId === activeVault.id || v.slug === activeVault.id)
+        : null;
+      const isActiveAdmin = Boolean(
+        activeMembership?.role === 'admin' ||
+        (!activeMembership && memberVaults.some(v => v.role === 'admin'))
+      );
+
       let prHtml = '';
-      if (fb.user && bridgeClient?.isConfigured()) {
+      if (fb.user && bridgeClient?.isConfigured() && isActiveAdmin) {
         const prCards = loadingPrs
           ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Checking open Pull Requests…</p>'
           : prError
@@ -222,6 +230,14 @@ export function renderIntegrationsModal({
               <button id="pr-refresh-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:12px">Refresh PR Queue</button>
             </div>
             ${prCards}
+          </div>`;
+      } else if (fb.user && activeMembership && activeMembership.role !== 'admin') {
+        prHtml = `
+          <div class="util-card" style="margin-top:10px">
+            <h3>✏️ ${activeMembership.role === 'contributor' ? 'Family Contributor Access' : 'Read-Only Viewer Access'}</h3>
+            <p>${activeMembership.role === 'contributor'
+              ? 'Tap any relative in the tree and click <strong>💌 Share</strong> to contribute memories, nicknames, portraits, or life stories — an Archive Admin will review and merge your additions!'
+              : 'You have serene read-only access to explore charts, timelines, stories, and maps.'}</p>
           </div>`;
       } else {
         prHtml = `

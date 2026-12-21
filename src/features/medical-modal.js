@@ -6,6 +6,7 @@
 
 import { displayName } from '../core/gedcom-parser.js';
 import { buildFamilyMedicalCard } from '../core/medical-history.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '')
@@ -188,7 +189,15 @@ export function renderMedicalHistoryModal({
       ${sectionsHtml}
     `;
 
-    rootEl.querySelector('#med-person-select')?.addEventListener('change', (e) => {
+    const medSel = rootEl.querySelector('#med-person-select');
+    if (medSel && tree?.list?.length) {
+      enhancePersonSelect(medSel, tree.list, {
+        maskLiving,
+        placeholder: 'Type any relative’s full name…',
+        allowClear: false,
+      });
+    }
+    medSel?.addEventListener('change', (e) => {
       currentId = e.target.value;
       draw();
     });

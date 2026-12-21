@@ -6,6 +6,8 @@
 
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
 import { displayName } from '../core/gedcom-parser.js';
+import { enhancePersonSelect } from './person-picker.js';
+import { resolveVaultRole, canAdministerVault } from './settings-modal.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -65,9 +67,10 @@ export function renderTreeSwitcherModal({
   onTriggerMediaFolder,
   onUnlockPrivateVault,
   onLoadedRemoteVault,
+  initialTab = 'vaults',
   showToast,
 }) {
-  let activeTab = 'vaults';
+  let activeTab = initialTab;
 
   openModal(
     'Family Trees, Federation & Private Vaults',
@@ -181,11 +184,12 @@ export function renderTreeSwitcherModal({
       const localInvites = active?._localInvites || [];
       const bridgeUrl = bridgeClient?.getBridgeUrl() || '';
       const peopleOpts = (active?.tree?.list || []).slice(0, 160).map(p => `<option value="${esc(p.id)}">${esc(displayName(p, false))}</option>`).join('');
+      const lastInvited = localInvites[localInvites.length - 1]?.email || '';
 
       paneHtml = `
         <div class="util-card">
           <h3>👥 Family Group &amp; Invites (${esc(active?.label || 'Active Vault')})</h3>
-          <p>Configured Admin Group approves PRs &amp; manages invites. Each invited relative can optionally center on their own node upon signing in.</p>
+          <p>Adding a relative grants them <strong>instant allowlist access</strong> when they sign in with Google (no automated email is sent — use <strong>✉️ Open Invite Email</strong> or <strong>Copy Invite Message</strong> below to share the link!).</p>
           <div class="rel-chips">
             ${admins.map(a => `<span class="rel-chip rel-chip-accent"><small>ADMIN</small><span>${esc(a)}</span></span>`).join('') || '<span class="rel-chip">Local Owner (Admin)</span>'}
             ${localInvites.map(i => `<span class="rel-chip"><small>${esc(i.role.toUpperCase())}</small><span>${esc(i.email)}</span></span>`).join('')}
@@ -203,7 +207,8 @@ export function renderTreeSwitcherModal({
             ${peopleOpts}
           </select>
           <div class="util-actions">
-            <button id="inv-add-btn" class="btn-pill btn-pill-primary" type="button">+ Invite Relative</button>
+            <button id="inv-add-btn" class="btn-pill btn-pill-primary" type="button">+ Grant Access</button>
+            <button id="inv-mailto-btn" class="btn-pill btn-pill-secondary" type="button" data-last-email="${esc(lastInvited)}">✉️ Open Invite Email</button>
             <button id="inv-copy-btn" class="btn-pill btn-pill-secondary" type="button">Copy Invite Message</button>
           </div>
         </div>
@@ -219,11 +224,19 @@ export function renderTreeSwitcherModal({
       `;
     }
 
+    const activeRole = resolveVaultRole(active, bridgeClient);
+    const showAdminTab = canAdministerVault(activeRole);
+    if (!showAdminTab && activeTab === 'members') {
+      activeTab = 'vaults';
+      draw();
+      return;
+    }
+
     root.innerHTML = `
-      <div class="seg-control" style="margin-bottom:10px">
+      <div class="seg-control" style="margin-bottom:10px;grid-template-columns:repeat(${showAdminTab ? 3 : 2}, minmax(0, 1fr))">
         <button class="seg-btn ${activeTab === 'vaults' ? 'active' : ''}" data-vtab="vaults" type="button">Trees &amp; Vaults</button>
         <button class="seg-btn ${activeTab === 'federate' ? 'active' : ''}" data-vtab="federate" type="button">Join Trees (${vaults.length})</button>
-        <button class="seg-btn ${activeTab === 'members' ? 'active' : ''}" data-vtab="members" type="button">Family Group &amp; Invites</button>
+        ${showAdminTab ? `<button class="seg-btn ${activeTab === 'members' ? 'active' : ''}" data-vtab="members" type="button">Family Group &amp; Invites</button>` : ''}
       </div>
       ${paneHtml}
     `;
@@ -231,6 +244,33 @@ export function renderTreeSwitcherModal({
     root.querySelectorAll('[data-vtab]').forEach(b => {
       b.addEventListener('click', () => { activeTab = b.dataset.vtab; draw(); });
     });
+
+    // Upgrade person dropdowns into full-tree type-to-search comboboxes!
+    const invNodeSel = root.querySelector('#inv-node');
+    if (invNodeSel && active?.tree?.list?.length) {
+      enhancePersonSelect(invNodeSel, active.tree.list, {
+        placeholder: 'Optional: Type relative’s full name to center their tree…',
+        allowClear: true,
+      });
+    }
+    if (activeTab === 'federate' && vaults.length >= 2) {
+      const fedLeft = root.querySelector('#fed-left');
+      const fedRight = root.querySelector('#fed-right');
+      if (fedLeft && vaults[0]?.tree?.list?.length) {
+        enhancePersonSelect(fedLeft, vaults[0].tree.list, {
+          valueFn: (p) => `${vaults[0].id}:${p.id}`,
+          placeholder: `Type name in ${vaults[0].label}…`,
+          allowClear: false,
+        });
+      }
+      if (fedRight && vaults[1]?.tree?.list?.length) {
+        enhancePersonSelect(fedRight, vaults[1].tree.list, {
+          valueFn: (p) => `${vaults[1].id}:${p.id}`,
+          placeholder: `Type name in ${vaults[1].label}…`,
+          allowClear: false,
+        });
+      }
+    }
 
     root.querySelectorAll('[data-pick-vault]').forEach(btn => {
       btn.addEventListener('click', () => { closeModal(); onSelectVault(btn.dataset.pickVault); });
@@ -314,20 +354,30 @@ export function renderTreeSwitcherModal({
       if (bridgeClient?.isConfigured() && bridgeClient.idToken && active) {
         try {
           await bridgeClient.inviteMembers(active.id, [{ email, role, personId }]);
-          showToast(`Invited ${email} (${role}) via Cloud Bridge!`);
         } catch (err) {
           showToast(`Bridge invite error: ${err.message}`);
+          return;
         }
       }
       if (active) {
         active._localInvites = [...(active._localInvites || []).filter(i => i.email !== email), { email, role, personId }];
       }
       draw();
-      showToast(`Added ${email} (${role}) to Family Group invite list!`);
+      showToast(`Granted ${role} access to ${email}! Click "Open Invite Email" or "Copy Invite Message" to share the link.`);
+    });
+
+    root.querySelector('#inv-mailto-btn')?.addEventListener('click', () => {
+      const typed = root.querySelector('#inv-email')?.value.trim() || '';
+      const targetEmail = typed || root.querySelector('#inv-mailto-btn')?.dataset.lastEmail || '';
+      const subject = encodeURIComponent(`You're invited to ${active?.label || 'our Family Archive'}!`);
+      const body = encodeURIComponent(
+        `Hi!\n\nYou've been granted access to "${active?.label || 'our Family Archive'}" in Family Tree Studio.\n\nOpen the link below and sign in with your Google account (${targetEmail || 'your email'}) to explore portraits, life stories, maps, and add your own memories:\n\n${window.location.href}\n`
+      );
+      window.location.href = `mailto:${encodeURIComponent(targetEmail)}?subject=${subject}&body=${body}`;
     });
 
     root.querySelector('#inv-copy-btn')?.addEventListener('click', async () => {
-      const msg = `You're invited to explore and add memories to "${active?.label || 'our Family Archive'}" in Family Tree Studio! Open: ${window.location.href}`;
+      const msg = `You're invited to explore and add memories to "${active?.label || 'our Family Archive'}" in Family Tree Studio! Sign in with Google at: ${window.location.href}`;
       try { await navigator.clipboard.writeText(msg); showToast('Copied Family Group invite message!'); }
       catch { showToast('Invite link ready to share.'); }
     });
@@ -523,11 +573,12 @@ export function renderAddContributionModal({
       ? 'Add a memory, family lore, photo, or health note — tapping Share with Family sends it quietly to the family archive for quick approval.'
       : 'Saved right away in your browser session (never uploaded without your consent).',
     `
-      <div class="seg-control seg-5" style="margin-bottom:6px">
+      <div class="seg-control" style="margin-bottom:6px;grid-template-columns:repeat(6, minmax(0, 1fr))">
         <button class="seg-btn ${initialTab === 'story' ? 'active' : ''}" data-ctab="story" type="button">Memory</button>
         <button class="seg-btn ${initialTab === 'photo' ? 'active' : ''}" data-ctab="photo" type="button">Photo</button>
-        <button class="seg-btn ${initialTab === 'fact' ? 'active' : ''}" data-ctab="fact" type="button">Life Fact</button>
-        <button class="seg-btn ${initialTab === 'bio' ? 'active' : ''}" data-ctab="bio" type="button">Bio Import</button>
+        <button class="seg-btn ${initialTab === 'fact' ? 'active' : ''}" data-ctab="fact" type="button">Fact</button>
+        <button class="seg-btn ${initialTab === 'work' ? 'active' : ''}" data-ctab="work" type="button">Works 🏆</button>
+        <button class="seg-btn ${initialTab === 'bio' ? 'active' : ''}" data-ctab="bio" type="button">Bio</button>
         <button class="seg-btn ${initialTab === 'pet' ? 'active' : ''}" data-ctab="pet" type="button">Pet 🐾</button>
       </div>
       <div id="contrib-form-pane"></div>
@@ -537,6 +588,8 @@ export function renderAddContributionModal({
   let tab = initialTab || 'story';
   let recordedAudioUrl = '';
   let pickedPhotoDataUrl = '';
+  let pickedDocDataUrl = '';
+  let pickedDocName = '';
   let mediaRecorder = null;
   let audioChunks = [];
   const pane = document.getElementById('contrib-form-pane');
@@ -837,6 +890,84 @@ export function renderAddContributionModal({
         }
       };
       drawFactForm();
+    } else if (tab === 'work') {
+      pane.innerHTML = `
+        <div class="panel-section">
+          <div class="kinship-grid">
+            <select id="cf-work-kind" class="studio-input">
+              <option value="Defensive Publication">📄 Defensive Publication</option>
+              <option value="Journal Citation">🩺 Medical / Academic Citation</option>
+              <option value="Award">🏆 Award / Honor</option>
+              <option value="Patent">📜 Patent</option>
+              <option value="Publication">📖 Book / Article</option>
+            </select>
+            <input id="cf-work-year" class="studio-input" type="text" placeholder="Date / Year (e.g. Oct 2026)" />
+          </div>
+          <input id="cf-work-title" class="studio-input" type="text" placeholder="Title of publication, journal paper, patent, or award" />
+          <div class="kinship-grid">
+            <input id="cf-work-venue" class="studio-input" type="text" placeholder="Journal / Publisher / Issuer (optional)" />
+            <input id="cf-work-role" class="studio-input" type="text" placeholder="Role (e.g. Author, Cited, Recipient)" />
+          </div>
+          <input id="cf-work-url" class="studio-input" type="url" placeholder="Clickable link URL (https://… optional)" />
+          <textarea id="cf-work-detail" class="studio-input" rows="3" placeholder="Short summary, abstract, or significance (optional)…"></textarea>
+          <div class="util-card" style="padding:10px 12px">
+            <input id="cf-work-file" type="file" accept=".pdf,image/*" class="sr-only" />
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <span style="font-size:12px;font-weight:600">📎 ${pickedDocName ? `Attached copy: ${esc(pickedDocName)}` : 'Optional PDF / Image Copy (stored in private archive)'}</span>
+              <button id="cf-work-pick-doc" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">${pickedDocName ? 'Change File' : 'Attach PDF / Scan'}</button>
+            </div>
+            <div style="font-size:11px;color:var(--ink-muted);margin-top:3px">Stored directly inside the family archive (up to 3.5 MB) so every allowlisted family member can view it live in the browser — no local files or Google Drive access needed!</div>
+          </div>
+          <button id="cf-save" class="btn-pill btn-pill-primary" type="button">${primaryLabel}</button>
+          ${batchLinkHtml()}
+        </div>`;
+
+      const docInput = pane.querySelector('#cf-work-file');
+      pane.querySelector('#cf-work-pick-doc')?.addEventListener('click', () => docInput?.click());
+      docInput?.addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        if (f.size > 3.5 * 1024 * 1024) {
+          showToast('Please pick a PDF or image under 3.5 MB so it syncs cleanly to GitHub.');
+          return;
+        }
+        const fr = new FileReader();
+        fr.onload = () => {
+          pickedDocDataUrl = String(fr.result || '');
+          pickedDocName = f.name;
+          draw();
+          showToast(`Attached ${f.name}!`);
+        };
+        fr.readAsDataURL(f);
+      });
+
+      const handleWorkSave = async (forceLocalBatch = false, btnEl = null) => {
+        const title = pane.querySelector('#cf-work-title').value.trim();
+        if (!title) { showToast('Enter a title for this publication, citation, or award.'); return; }
+        const rawUrl = pane.querySelector('#cf-work-url').value.trim();
+        const cleanUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : (rawUrl ? `https://${rawUrl}` : '');
+        const work = {
+          id: `wk_${Date.now()}`,
+          kind: pane.querySelector('#cf-work-kind').value || 'Publication',
+          title,
+          venue: pane.querySelector('#cf-work-venue').value.trim(),
+          year: pane.querySelector('#cf-work-year').value.trim(),
+          role: pane.querySelector('#cf-work-role').value.trim(),
+          detail: pane.querySelector('#cf-work-detail').value.trim(),
+          url: cleanUrl,
+          documentName: pickedDocName || '',
+          documentDataUrl: pickedDocDataUrl || '',
+        };
+        await finalizeContribution({
+          applyLocal: (stageInDraft) => registry.addDraftWork(person.id, work, { stageInDraft }),
+          singleDraft: { works: { [person.id]: [work] } },
+          itemLabel: work.kind.toLowerCase(),
+          forceLocalBatch,
+          btnEl,
+        });
+      };
+      pane.querySelector('#cf-save').addEventListener('click', (e) => handleWorkSave(false, e.currentTarget));
+      pane.querySelector('#cf-save-batch')?.addEventListener('click', () => handleWorkSave(true));
     } else if (tab === 'bio') {
       pane.innerHTML = `
         <div class="panel-section">

@@ -174,7 +174,18 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     })(),
     loadList(files.patches, d => mergeRecordMap(sidecars.patches, d)),
     loadList(files.stories, d => mergeRecordMap(sidecars.stories, d)),
-    loadList(files.works, d => mergeRecordMap(sidecars.works, d)),
+    loadList(files.works, d => {
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+      const resolvedMap = {};
+      for (const [pid, items] of Object.entries(d)) {
+        if (!Array.isArray(items)) continue;
+        resolvedMap[pid] = items.map(w => ({
+          ...w,
+          documentUrl: w.documentUrl || (w.documentPath ? joinUrl(base, w.documentPath) : ''),
+        }));
+      }
+      mergeRecordMap(sidecars.works, resolvedMap);
+    }),
     loadList(files.dna, d => Object.assign(sidecars.dna, d)),
     loadList(files.gallery, d => {
       if (!d || typeof d !== 'object' || Array.isArray(d)) return;

@@ -260,7 +260,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
           manifest.files = manifest.files || { gedcom: 'tree.ged', patches: [], stories: [], pets: [], works: [], heirlooms: [], dna: [], relations: [], trips: [], events: [], portraits: {} };
           for (const c of plan.commits) {
-            if (c.kind === 'portraits') continue;
+            if (c.kind === 'portraits' || c.kind === 'documents') continue;
             manifest.files[c.kind] = manifest.files[c.kind] || [];
             if (!manifest.files[c.kind].includes(c.path)) manifest.files[c.kind].push(c.path);
           }
