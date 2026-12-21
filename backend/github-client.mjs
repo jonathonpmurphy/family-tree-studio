@@ -16,6 +16,43 @@ function cleanId(pid) {
   return String(pid || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+export function mergeManifestJson(baseManifest = {}, headManifest = {}) {
+  const baseFiles = baseManifest?.files || {};
+  const headFiles = headManifest?.files || {};
+  const mergedFiles = { ...baseFiles };
+
+  const arrayKeys = new Set([
+    'patches', 'stories', 'pets', 'works', 'heirlooms', 'dna',
+    'relations', 'trips', 'events', 'gallery', 'newPeople', 'photoTags',
+    ...Object.keys(headFiles).filter(k => Array.isArray(headFiles[k])),
+  ]);
+
+  for (const key of arrayKeys) {
+    const a = Array.isArray(baseFiles[key]) ? baseFiles[key] : [];
+    const b = Array.isArray(headFiles[key]) ? headFiles[key] : [];
+    if (a.length > 0 || b.length > 0 || key in baseFiles || key in headFiles) {
+      mergedFiles[key] = Array.from(new Set([...a, ...b]));
+    }
+  }
+
+  mergedFiles.portraits = {
+    ...(baseFiles.portraits || {}),
+    ...(headFiles.portraits || {}),
+  };
+  if (headFiles.gedcom) mergedFiles.gedcom = headFiles.gedcom;
+  if (headFiles.favicon) mergedFiles.favicon = headFiles.favicon;
+  if (headFiles.portraitBundle && !mergedFiles.portraitBundle) {
+    mergedFiles.portraitBundle = headFiles.portraitBundle;
+  }
+
+  return {
+    ...baseManifest,
+    ...headManifest,
+    files: mergedFiles,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /**
  * Pure deterministic converter: turns a user's Draft Basket into individual merge-safe
  * sidecar file commits + a clean human-readable Pull Request summary!
@@ -337,9 +374,6 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       txt: 'text/plain; charset=utf-8',
       md: 'text/markdown; charset=utf-8',
       csv: 'text/csv; charset=utf-8',
-      mp3: 'audio/mpeg',
-      m4a: 'audio/mp4',
-      webm: 'audio/webm',
     };
     if (byExt[ext]) return byExt[ext];
     const cleanUpstream = String(upstream || '').trim();
@@ -453,14 +487,45 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       }));
     },
 
+    async getPullRequest(repo, prNumber) {
+      return ghJson(`/repos/${repo}/pulls/${prNumber}`);
+    },
+
     async mergePullRequest(repo, prNumber, commitTitle = '') {
-      const out = await ghJson(`/repos/${repo}/pulls/${prNumber}/merge`, {
+      const doMerge = () => ghJson(`/repos/${repo}/pulls/${prNumber}/merge`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ merge_method: 'squash', ...(commitTitle ? { commit_title: commitTitle } : {}) }),
       });
-      invalidateCacheForRepo(repo);
-      return out;
+
+      try {
+        const out = await doMerge();
+        invalidateCacheForRepo(repo);
+        return out;
+      } catch (err) {
+        if (err?.status !== 405 && err?.status !== 409) throw err;
+        // Concurrent PR conflict (most commonly tree.manifest.json): auto-union main + PR branch manifests and retry once!
+        const pr = await this.getPullRequest(repo, prNumber);
+        const headBranch = pr?.head?.ref;
+        const baseBranch = pr?.base?.ref || 'main';
+        if (!headBranch) throw err;
+
+        const [baseMfRaw, headMfRaw] = await Promise.all([
+          this.getRawFile(repo, 'tree.manifest.json', baseBranch),
+          this.getRawFile(repo, 'tree.manifest.json', headBranch),
+        ]);
+        const merged = mergeManifestJson(
+          JSON.parse(baseMfRaw.buffer.toString('utf8')),
+          JSON.parse(headMfRaw.buffer.toString('utf8')),
+        );
+        await this.putFile(repo, headBranch, 'tree.manifest.json', {
+          contentUtf8: JSON.stringify(merged, null, 2) + '\n',
+          message: `manifest: auto-resolve concurrent tree.manifest.json merge for PR #${prNumber}`,
+        });
+        const retried = await doMerge();
+        invalidateCacheForRepo(repo);
+        return { ...retried, autoReconciledManifest: true };
+      }
     },
 
     async closePullRequest(repo, prNumber) {

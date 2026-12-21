@@ -11,6 +11,12 @@ const FORBIDDEN = [
   /\bjonathonpmurphy\b/i,
   /\basayre1985\b/i,
   /\bmurphy-family-archive\b/i,
+  /\bkoontz\b/i,
+  /\bkiely\b/i,
+  /\bbarrosse\b/i,
+  /\bballyseede\b/i,
+  /\bmatergia\b/i,
+  /\bdebary\b/i,
 ];
 
 function walkFiles(dir, out = []) {
@@ -28,11 +34,12 @@ test('Public repository contains ZERO private family identifiers or personal ema
   const files = walkFiles(ROOT).filter(f => !f.endsWith('privacy-guard.test.js'));
   const hits = [];
   for (const f of files) {
-    // Allow GitHub Pages URL in README.md only
+    // Allow GitHub Pages URL in README.md only, and general US city coordinates in geo-atlas.js
     const rel = path.relative(ROOT, f);
     const txt = fs.readFileSync(f, 'utf8');
     for (const rx of FORBIDDEN) {
       if (rel === 'README.md' && rx.source.includes('jonathonpmurphy')) continue;
+      if (rel === 'src/core/geo-atlas.js' && rx.source.includes('debary')) continue;
       if (rx.test(txt)) hits.push(`${rel} matched ${rx}`);
     }
   }

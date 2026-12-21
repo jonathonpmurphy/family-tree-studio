@@ -371,8 +371,8 @@ export function renderTripReplayModal({
           </div>
         ` : creatorMode === 'email' ? `
           <p>Paste flight, hotel, train, or rental car confirmation snippets (from Gmail or airline emails). Extracts airport codes (<code>DEN → MCO</code>), cities, dates &amp; exact transport modes 100% locally!</p>
-          <input id="tc-email-title" class="studio-input" type="text" placeholder="Trip title (e.g. Florida Family Visit 2026)" />
-          <textarea id="tc-email-text" class="studio-input" rows="4" placeholder="Jun 12, 2026 · Flight UA 412 DEN -> MCO&#10;Jun 12, 2026 · Hotel Check-in Orlando, Florida&#10;Jun 16, 2026 · Rental car drive to DeBary, Florida&#10;Jun 19, 2026 · Flight UA 918 MCO -> DEN"></textarea>
+          <input id="tc-email-title" class="studio-input" type="text" placeholder="Trip title (e.g. Coastal Family Vacation 2026)" />
+          <textarea id="tc-email-text" class="studio-input" rows="4" placeholder="Jun 12, 2026 · Flight UA 412 DEN -> MCO&#10;Jun 12, 2026 · Hotel Check-in Orlando, Florida&#10;Jun 16, 2026 · Rental car drive to St. Augustine, Florida&#10;Jun 19, 2026 · Flight UA 918 MCO -> DEN"></textarea>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
             <button id="tc-email-go" class="btn-pill btn-pill-primary" type="button">Parse Email Confirmations</button>
             <button id="tc-email-sample" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try Sample Confirmation</button>
@@ -569,7 +569,7 @@ export function renderTripReplayModal({
     // Generator 2: Travel Email Confirmations
     container.querySelector('#tc-email-sample')?.addEventListener('click', () => {
       container.querySelector('#tc-email-title').value = 'Summer Family Vacation';
-      container.querySelector('#tc-email-text').value = 'Jul 10, 2026 · Flight UA 412 DEN -> MCO\nJul 10, 2026 · Hotel Check-in Orlando, Florida\nJul 14, 2026 · Rental car drive to DeBary, Florida\nJul 18, 2026 · Flight UA 815 MCO -> DEN';
+      container.querySelector('#tc-email-text').value = 'Jul 10, 2026 · Flight UA 412 DEN -> MCO\nJul 10, 2026 · Hotel Check-in Orlando, Florida\nJul 14, 2026 · Rental car drive to St. Augustine, Florida\nJul 18, 2026 · Flight UA 815 MCO -> DEN';
     });
     container.querySelector('#tc-email-go')?.addEventListener('click', () => {
       const txt = container.querySelector('#tc-email-text')?.value || '';

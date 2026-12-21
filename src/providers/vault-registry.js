@@ -331,11 +331,11 @@ export class VaultRegistry {
 
   addDraftPerson({ personRecord, familyRecord }, { stageInDraft = true } = {}) {
     const cur = this.getActive();
-    if (!cur || !personRecord) return 0;
+    if (!cur || (!personRecord && !familyRecord)) return 0;
     if (stageInDraft) {
       cur.draft.newPeople = cur.draft.newPeople || [];
       cur.draft.newFamilies = cur.draft.newFamilies || [];
-      cur.draft.newPeople.push(personRecord);
+      if (personRecord) cur.draft.newPeople.push(personRecord);
       if (familyRecord) {
         cur.draft.newFamilies = [...cur.draft.newFamilies.filter(f => f.id !== familyRecord.id), familyRecord];
       }

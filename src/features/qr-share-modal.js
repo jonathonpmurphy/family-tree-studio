@@ -8,6 +8,7 @@
 import { renderQrSvg } from '../core/qr-encoder.js';
 import { buildStudioShareUrl } from '../core/share-link.js';
 import { displayName } from '../core/gedcom-parser.js';
+import { exportGreetingCardInsert } from '../renderers/exporter.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -102,10 +103,11 @@ export function renderQrShareModal({
       <div class="qr-layout">
         <div class="qr-preview-col">
           ${qrHtml}
-          <div class="util-actions" style="justify-content:center;margin-top:8px">
+          <div class="util-actions" style="justify-content:center;margin-top:8px;flex-wrap:wrap">
             <button id="qr-copy-url" class="btn-pill btn-pill-primary" type="button">Copy Link</button>
             <button id="qr-dl-svg" class="btn-pill btn-pill-secondary" type="button" ${lastQr ? '' : 'disabled'}>SVG</button>
             <button id="qr-dl-png" class="btn-pill btn-pill-secondary" type="button" ${lastQr ? '' : 'disabled'}>PNG Card</button>
+            <button id="qr-print-5x7" class="btn-pill btn-pill-secondary" type="button" ${lastQr ? '' : 'disabled'}>💌 5×7 Gift Card</button>
           </div>
         </div>
 
@@ -236,6 +238,19 @@ export function renderQrShareModal({
         }, 'image/png');
       };
       img.src = svgUrl;
+    });
+
+    container.querySelector('#qr-print-5x7')?.addEventListener('click', () => {
+      if (!lastQr) return;
+      const shareUrl = currentUrl();
+      exportGreetingCardInsert({
+        title: active?.label || 'Family Tree Studio',
+        subtitle: includeRoot && rootName ? `Centered on ${rootName}` : 'Interactive Family Archive & Stories',
+        note: 'Point your phone camera at the QR code above to open our interactive family tree, browse photos and life stories, and add memories of your own.',
+        shareUrl,
+        qrSvg: lastQr.svg,
+      });
+      showToast('Opened 5×7 Printable Gift Card Insert!');
     });
 
     container.querySelector('#qr-make-short')?.addEventListener('click', async () => {

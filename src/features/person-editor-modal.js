@@ -3,10 +3,11 @@
  * and Safe Ancestry .ged Re-Sync & Sidecar Reconciliation Wizard.
  */
 
-import { createPersonInTree, editPersonInTree } from '../core/person-editor.js';
+import { createPersonInTree, editPersonInTree, linkExistingPeople, unlinkExistingRelation, mergeDuplicatePeople } from '../core/person-editor.js';
 import { importSheetToGedcom, SAMPLE_FAMILY_CSV, BLANK_FAMILY_CSV } from '../core/sheet-importer.js';
 import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../core/gedcom-diff.js';
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
+import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canContributeToVault, canAdministerVault } from './settings-modal.js';
 
 function esc(s) {
@@ -189,6 +190,29 @@ export function openPersonEditorModal({
         </button>
         ${canShareLive ? `<button id="pe-batch-btn" class="btn-pill btn-pill-secondary" type="button">Stage in Draft Basket</button>` : ''}
       </div>
+
+      ${isEdit ? `
+        <details class="util-card" style="padding:10px 12px;margin-top:8px">
+          <summary style="font-size:12px;font-weight:700;cursor:pointer">🔗 Link / Unlink Existing Relatives &amp; Merge Duplicates</summary>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+            <div style="font-size:11.5px;color:var(--ink-secondary)">Connect <strong>${esc(anchorPerson.name)}</strong> to someone already in this tree, remove an accidental link, or merge a duplicate profile without losing any stories or photos.</div>
+            <div class="kinship-grid">
+              <select id="pe-link-target" class="studio-select"></select>
+              <select id="pe-link-type" class="studio-select">
+                <option value="spouse">Link as Spouse / Partner</option>
+                <option value="parent">Selected Person is Parent</option>
+                <option value="child">Selected Person is Child</option>
+                <option value="sibling">Link as Sibling</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button id="pe-link-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">🔗 Link Existing Person</button>
+              <button id="pe-unlink-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">✂️ Unlink Selected</button>
+              <button id="pe-merge-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px;color:#b45309">🧬 Merge Duplicate Into ${esc(anchorPerson.given || anchorPerson.name)}</button>
+            </div>
+          </div>
+        </details>
+      ` : ''}
     </div>`;
 
   const host = openModal(title, subtitle, body);
@@ -197,6 +221,60 @@ export function openPersonEditorModal({
   livingChk?.addEventListener('change', () => {
     deathRow?.classList.toggle('hidden', livingChk.checked);
   });
+
+  if (isEdit) {
+    const linkSel = host.querySelector('#pe-link-target');
+    const others = (tree.list || Array.from(tree.individuals.values())).filter(p => p.id !== anchorPerson.id);
+    if (linkSel) {
+      linkSel.innerHTML = `<option value="">Choose an existing person…</option>` +
+        others.slice(0, 600).map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.birth?.date?.year ? ` (${p.birth.date.year})` : ''}</option>`).join('');
+      try {
+        enhancePersonSelect(linkSel, others, { placeholder: 'Type relative’s name to link or merge…' });
+      } catch {}
+    }
+
+    host.querySelector('#pe-link-btn')?.addEventListener('click', () => {
+      const targetId = linkSel?.value;
+      const relType = host.querySelector('#pe-link-type')?.value || 'spouse';
+      if (!targetId) { showToast('Select an existing person first.'); return; }
+      try {
+        const res = linkExistingPeople(tree, anchorPerson.id, targetId, relType);
+        if (res.familyRecord) registry.addDraftPerson({ personRecord: null, familyRecord: res.familyRecord }, { stageInDraft: true });
+        showToast(`Linked ${anchorPerson.name} & ${tree.individuals.get(targetId)?.name || targetId} (${relType})!`);
+        closeModal();
+        onSaved?.(anchorPerson.id);
+      } catch (err) {
+        showToast(err.message || 'Could not link people.');
+      }
+    });
+
+    host.querySelector('#pe-unlink-btn')?.addEventListener('click', () => {
+      const targetId = linkSel?.value;
+      if (!targetId) { showToast('Select a linked relative to unlink.'); return; }
+      const res = unlinkExistingRelation(tree, anchorPerson.id, targetId);
+      if (res.removed === 0) {
+        showToast('No direct spouse or parent-child link found between these two people.');
+        return;
+      }
+      showToast(`Removed ${res.removed} direct link(s) between ${anchorPerson.name} and ${tree.individuals.get(targetId)?.name || targetId}.`);
+      closeModal();
+      onSaved?.(anchorPerson.id);
+    });
+
+    host.querySelector('#pe-merge-btn')?.addEventListener('click', () => {
+      const dupId = linkSel?.value;
+      if (!dupId) { showToast('Select the duplicate profile to merge into this person.'); return; }
+      const dupName = tree.individuals.get(dupId)?.name || dupId;
+      try {
+        mergeDuplicatePeople(tree, anchorPerson.id, dupId);
+        showToast(`Merged "${dupName}" cleanly into ${anchorPerson.name} (all stories, events & links preserved)!`);
+        closeModal();
+        onSaved?.(anchorPerson.id);
+      } catch (err) {
+        showToast(err.message || 'Could not merge duplicate profile.');
+      }
+    });
+  }
 
   const handleSave = async (forceBatch = false) => {
     const given = host.querySelector('#pe-given').value.trim();

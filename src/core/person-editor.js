@@ -344,3 +344,183 @@ export function createPersonInTree(tree, spec = {}, relationSpec = {}) {
 
   return { person, family: touchedFamily, personRecord, familyRecord };
 }
+
+/**
+ * Links two already-existing people in the tree as 'spouse' | 'parent' | 'child' | 'sibling'.
+ * Returns the created/updated family record so changes can also be persisted via sidecar PRs.
+ */
+export function linkExistingPeople(tree, anchorId, otherId, relationType = 'spouse', opts = {}) {
+  if (!tree) throw new Error('Tree is required');
+  if (!anchorId || !otherId || anchorId === otherId) throw new Error('Pick two distinct people to link.');
+  const anchor = tree.individuals.get(anchorId);
+  const other = tree.individuals.get(otherId);
+  if (!anchor || !other) throw new Error('One or both people were not found in the active tree.');
+
+  const ensureFam = (init = {}) => {
+    const nextFid = generateNextId(tree.families, 'F');
+    const fam = { id: nextFid, husb: null, wife: null, children: [], events: [], notes: [], ...init };
+    tree.families.set(nextFid, fam);
+    return fam;
+  };
+
+  let touched = null;
+  if (relationType === 'spouse') {
+    const existing = (anchor.fams || [])
+      .map(fid => tree.families.get(fid))
+      .find(f => f && (f.husb === other.id || f.wife === other.id));
+    if (existing) {
+      touched = existing;
+    } else {
+      const husb = anchor.sex === 'F' && other.sex !== 'F' ? other.id : anchor.id;
+      const wife = husb === anchor.id ? other.id : anchor.id;
+      const marr = makeEvent('MARR', 'Marriage', { date: opts.marriageDate, place: opts.marriagePlace });
+      touched = ensureFam({ husb, wife, children: [], events: marr ? [marr] : [] });
+      if (!anchor.fams.includes(touched.id)) anchor.fams.push(touched.id);
+      if (!other.fams.includes(touched.id)) other.fams.push(touched.id);
+    }
+  } else if (relationType === 'child') {
+    // other becomes a child of anchor
+    let fam = anchor.fams?.length === 1 ? tree.families.get(anchor.fams[0]) : null;
+    if (!fam) {
+      fam = ensureFam(anchor.sex === 'F' ? { wife: anchor.id } : { husb: anchor.id });
+      if (!anchor.fams.includes(fam.id)) anchor.fams.push(fam.id);
+    }
+    if (!fam.children.includes(other.id)) fam.children.push(other.id);
+    if (!other.famc.includes(fam.id)) other.famc.push(fam.id);
+    touched = fam;
+  } else if (relationType === 'parent') {
+    // other becomes a parent of anchor
+    let fam = anchor.famc?.[0] ? tree.families.get(anchor.famc[0]) : null;
+    if (!fam || (fam.husb && fam.wife && fam.husb !== other.id && fam.wife !== other.id)) {
+      fam = ensureFam({ children: [anchor.id] });
+      if (!anchor.famc.includes(fam.id)) anchor.famc.push(fam.id);
+    }
+    if (fam.husb !== other.id && fam.wife !== other.id) {
+      if (other.sex === 'F' && !fam.wife) fam.wife = other.id;
+      else if (other.sex === 'M' && !fam.husb) fam.husb = other.id;
+      else if (!fam.husb) fam.husb = other.id;
+      else fam.wife = other.id;
+    }
+    if (!other.fams.includes(fam.id)) other.fams.push(fam.id);
+    touched = fam;
+  } else if (relationType === 'sibling') {
+    let fam = anchor.famc?.[0] ? tree.families.get(anchor.famc[0]) : (other.famc?.[0] ? tree.families.get(other.famc[0]) : null);
+    if (!fam) fam = ensureFam({ children: [] });
+    if (!fam.children.includes(anchor.id)) fam.children.push(anchor.id);
+    if (!fam.children.includes(other.id)) fam.children.push(other.id);
+    if (!anchor.famc.includes(fam.id)) anchor.famc.push(fam.id);
+    if (!other.famc.includes(fam.id)) other.famc.push(fam.id);
+    touched = fam;
+  } else {
+    throw new Error(`Unsupported relationType: ${relationType}`);
+  }
+
+  return {
+    family: touched,
+    familyRecord: touched ? {
+      id: touched.id,
+      husb: touched.husb || null,
+      wife: touched.wife || null,
+      children: [...(touched.children || [])],
+      events: (touched.events || []).map(ev => ({ tag: ev.tag, date: ev.date?.display || '', place: ev.place || '' })),
+    } : null,
+  };
+}
+
+/**
+ * Unlinks any direct spouse or parent-child relationship between personIdA and personIdB.
+ */
+export function unlinkExistingRelation(tree, personIdA, personIdB) {
+  if (!tree || !personIdA || !personIdB) return { removed: 0 };
+  const a = tree.individuals.get(personIdA);
+  const b = tree.individuals.get(personIdB);
+  if (!a || !b) return { removed: 0 };
+  let removed = 0;
+
+  for (const fam of tree.families.values()) {
+    // Spouse pair
+    if ((fam.husb === a.id && fam.wife === b.id) || (fam.husb === b.id && fam.wife === a.id)) {
+      if (fam.husb === b.id) fam.husb = null;
+      if (fam.wife === b.id) fam.wife = null;
+      b.fams = (b.fams || []).filter(fid => fid !== fam.id);
+      removed++;
+    }
+    // Parent -> child (A parent of B)
+    if ((fam.husb === a.id || fam.wife === a.id) && (fam.children || []).includes(b.id)) {
+      fam.children = fam.children.filter(cid => cid !== b.id);
+      b.famc = (b.famc || []).filter(fid => fid !== fam.id);
+      removed++;
+    }
+    // Parent -> child (B parent of A)
+    if ((fam.husb === b.id || fam.wife === b.id) && (fam.children || []).includes(a.id)) {
+      fam.children = fam.children.filter(cid => cid !== a.id);
+      a.famc = (a.famc || []).filter(fid => fid !== fam.id);
+      removed++;
+    }
+  }
+  return { removed };
+}
+
+/**
+ * Merges a duplicate person (duplicateId) cleanly into keepId without losing any vitals,
+ * portraits, stories, works, pets, notes, events, or family links, then removes duplicateId.
+ */
+export function mergeDuplicatePeople(tree, keepId, duplicateId) {
+  if (!tree) throw new Error('Tree is required');
+  if (!keepId || !duplicateId || keepId === duplicateId) throw new Error('Pick two distinct people to merge.');
+  const keep = tree.individuals.get(keepId);
+  const dup = tree.individuals.get(duplicateId);
+  if (!keep || !dup) throw new Error('Could not find both profiles in the active tree.');
+
+  if (!keep.given && dup.given) keep.given = dup.given;
+  if (!keep.surname && dup.surname) keep.surname = dup.surname;
+  if (!keep.preferredName && dup.preferredName) keep.preferredName = dup.preferredName;
+  keep.nicknames = normalizeNicknameList([...(keep.nicknames || []), ...(dup.nicknames || [])]);
+  if ((!keep.sex || keep.sex === 'U') && dup.sex && dup.sex !== 'U') keep.sex = dup.sex;
+  if (!keep.birth && dup.birth) keep.birth = dup.birth;
+  if (!keep.death && dup.death) { keep.death = dup.death; keep.isLiving = false; }
+  if (!keep.burial && dup.burial) keep.burial = dup.burial;
+  if (!keep.photoDataUrl && dup.photoDataUrl) keep.photoDataUrl = dup.photoDataUrl;
+
+  const evKeys = new Set((keep.events || []).map(e => `${e.tag}|${e.date?.display || ''}|${e.place || ''}|${e.value || ''}`));
+  for (const ev of (dup.events || [])) {
+    const k = `${ev.tag}|${ev.date?.display || ''}|${ev.place || ''}|${ev.value || ''}`;
+    if (!evKeys.has(k)) {
+      keep.events.push(ev);
+      evKeys.add(k);
+    }
+  }
+  keep.events.sort((x, y) => (x.date?.sortKey ?? 50000000) - (y.date?.sortKey ?? 50000000));
+
+  keep.notes = Array.from(new Set([...(keep.notes || []), ...(dup.notes || [])]));
+  keep.stories = [...(keep.stories || []), ...(dup.stories || [])];
+  keep.works = [...(keep.works || []), ...(dup.works || [])];
+  keep.pets = [...(keep.pets || []), ...(dup.pets || [])];
+  keep.heirlooms = [...(keep.heirlooms || []), ...(dup.heirlooms || [])];
+  keep.media = [...(keep.media || []), ...(dup.media || [])];
+
+  // Rewire all family references from dup -> keep
+  for (const fam of tree.families.values()) {
+    if (fam.husb === dup.id) {
+      fam.husb = fam.wife === keep.id ? null : keep.id;
+      if (fam.husb === keep.id && !keep.fams.includes(fam.id)) keep.fams.push(fam.id);
+    }
+    if (fam.wife === dup.id) {
+      fam.wife = fam.husb === keep.id ? null : keep.id;
+      if (fam.wife === keep.id && !keep.fams.includes(fam.id)) keep.fams.push(fam.id);
+    }
+    if ((fam.children || []).includes(dup.id)) {
+      fam.children = Array.from(new Set(fam.children.map(cid => (cid === dup.id ? keep.id : cid))));
+      if (!keep.famc.includes(fam.id)) keep.famc.push(fam.id);
+    }
+  }
+
+  tree.individuals.delete(dup.id);
+  if (Array.isArray(tree.list)) {
+    tree.list = tree.list.filter(p => p.id !== dup.id);
+  }
+  if (tree.stats) tree.stats.people = tree.individuals.size;
+  rebuildPersonSearch(keep);
+  return { mergedInto: keep, removedId: dup.id };
+}
+

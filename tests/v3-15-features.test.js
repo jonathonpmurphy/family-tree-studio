@@ -2,8 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseGedcom } from '../src/core/gedcom-parser.js';
-import { createPersonInTree, editPersonInTree } from '../src/core/person-editor.js';
+import {
+  createPersonInTree,
+  editPersonInTree,
+  linkExistingPeople,
+  unlinkExistingRelation,
+  mergeDuplicatePeople,
+} from '../src/core/person-editor.js';
 import { parseCsvRows, importSheetToGedcom, SAMPLE_FAMILY_CSV } from '../src/core/sheet-importer.js';
 import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../src/core/gedcom-diff.js';
 import { buildHermeticVaultZip } from '../src/core/zip-exporter.js';
@@ -27,10 +35,10 @@ import {
   parseLinkedInResumeText,
 } from '../src/core/profile-importers.js';
 import { renderChart, collectMigrationAtlasData } from '../src/renderers/chart-renderer.js';
-import { buildArchivalWallPosterSvg } from '../src/renderers/exporter.js';
+import { buildArchivalWallPosterSvg, buildGreetingCardInsertHtml } from '../src/renderers/exporter.js';
 import { extractYouTubeVideoId, getWorkYouTubeId } from '../src/features/showcase-modal.js';
 import { VaultRegistry } from '../src/providers/vault-registry.js';
-import { buildPrPlanFromDraft } from '../backend/github-client.mjs';
+import { buildPrPlanFromDraft, mergeManifestJson, createGitHubClient } from '../backend/github-client.mjs';
 import { createBridgeHandler } from '../backend/bridge-app.mjs';
 import { createMemoryStore } from '../backend/firestore-store.mjs';
 
@@ -480,3 +488,149 @@ test('Backend: Voice Audio, New People, Photo Tags & Reconciled GEDCOM PR plans 
     srv.close();
   }
 });
+
+test('Link/Unlink Existing Relatives & Merge Duplicate People preserve stories, events & family links', () => {
+  const tree = parseGedcom(BASE_GED, 'sample.ged', { vaultId: 'sample' });
+  const standalone = createPersonInTree(tree, { given: 'David', surname: 'Mercer', sex: 'M', birthDate: '1966' }, { type: 'standalone' }).person;
+  const linked = linkExistingPeople(tree, '@I3@', standalone.id, 'spouse', { marriageDate: '1994' });
+  assert.ok(linked.family, 'Created family link between Elena and David');
+  assert.ok(tree.individuals.get('@I3@').fams.includes(linked.family.id));
+  assert.ok(standalone.fams.includes(linked.family.id));
+
+  // Unlink cleanly
+  const unlinked = unlinkExistingRelation(tree, '@I3@', standalone.id);
+  assert.ok(unlinked.removed >= 1);
+  assert.ok(!standalone.fams.includes(linked.family.id));
+
+  // Merge duplicate Elena into @I3@ without losing stories or notes
+  const dupElena = createPersonInTree(tree, { given: 'Elena', surname: 'Sullivan', sex: 'F', preferredName: 'Lena', note: 'Duplicate note' }, { type: 'standalone' }).person;
+  dupElena.stories.push({ id: 'dup-s1', title: 'Duplicate Story', body: 'Saved from duplicate profile.' });
+  const beforeSize = tree.individuals.size;
+  mergeDuplicatePeople(tree, '@I3@', dupElena.id);
+  assert.equal(tree.individuals.size, beforeSize - 1);
+  assert.equal(tree.individuals.has(dupElena.id), false);
+  const kept = tree.individuals.get('@I3@');
+  assert.equal(kept.preferredName, 'Lena');
+  assert.ok(kept.stories.some(s => s.id === 'dup-s1'), 'Preserved duplicate stories');
+  assert.ok(kept.notes.includes('Duplicate note'), 'Preserved duplicate notes');
+});
+
+test('Zero-conflict concurrent PR manifest merge & optional email notifications on invites/PRs', async () => {
+  // 1. Pure union-merge of concurrent tree.manifest.json files
+  const merged = mergeManifestJson(
+    { vaultId: 'v1', files: { stories: ['stories/a.json'], portraits: { '@I1@': 'media/portraits/I1.jpg' } } },
+    { vaultId: 'v1', files: { stories: ['stories/b.json'], newPeople: ['patches/np-1.json'], portraits: { '@I2@': 'media/portraits/I2.jpg' } } },
+  );
+  assert.deepEqual(merged.files.stories, ['stories/a.json', 'stories/b.json']);
+  assert.deepEqual(merged.files.newPeople, ['patches/np-1.json']);
+  assert.equal(merged.files.portraits['@I1@'], 'media/portraits/I1.jpg');
+  assert.equal(merged.files.portraits['@I2@'], 'media/portraits/I2.jpg');
+
+  // 2. Simulated 409 merge conflict in createGitHubClient.mergePullRequest auto-resolves & retries
+  let mergeAttempts = 0;
+  let putManifestCount = 0;
+  const mockGh = createGitHubClient({
+    token: 'test-tok',
+    fetcher: async (url, opts = {}) => {
+      if (url.endsWith('/pulls/12/merge') && opts.method === 'PUT') {
+        mergeAttempts++;
+        if (mergeAttempts === 1) return { ok: false, status: 409, text: async () => 'Merge conflict' };
+        return { ok: true, status: 200, json: async () => ({ merged: true, sha: 'abc123' }) };
+      }
+      if (url.endsWith('/pulls/12')) {
+        return { ok: true, status: 200, json: async () => ({ head: { ref: 'contrib/alice' }, base: { ref: 'main' } }) };
+      }
+      if (url.includes('/contents/tree.manifest.json?ref=main')) {
+        const raw = JSON.stringify({ vaultId: 'v1', files: { stories: ['stories/base.json'], portraits: {} } });
+        return { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => Buffer.from(raw), json: async () => ({ sha: 'sha-base' }) };
+      }
+      if (url.includes('/contents/tree.manifest.json?ref=contrib%2Falice')) {
+        const raw = JSON.stringify({ vaultId: 'v1', files: { stories: ['stories/head.json'], portraits: {} } });
+        return { ok: true, status: 200, headers: new Headers(), arrayBuffer: async () => Buffer.from(raw), json: async () => ({ sha: 'sha-head' }) };
+      }
+      if (url.includes('/contents/tree.manifest.json') && opts.method === 'PUT') {
+        putManifestCount++;
+        const parsed = JSON.parse(Buffer.from(JSON.parse(opts.body).content, 'base64').toString('utf8'));
+        assert.deepEqual(parsed.files.stories, ['stories/base.json', 'stories/head.json']);
+        return { ok: true, status: 200, json: async () => ({ commit: { sha: 'resolved' } }) };
+      }
+      return { ok: false, status: 404, text: async () => 'Not found' };
+    },
+  });
+  const res = await mockGh.mergePullRequest('owner/repo', 12);
+  assert.equal(res.merged, true);
+  assert.equal(res.autoReconciledManifest, true);
+  assert.equal(mergeAttempts, 2);
+  assert.equal(putManifestCount, 1);
+
+  // 3. Optional email hook fires on invite without breaking unconfigured deployments
+  const sentEmails = [];
+  const store = createMemoryStore();
+  await store.createVault({
+    vaultId: 'mail-v',
+    title: 'Mail Test Vault',
+    repo: 'o/r',
+    defaultBranch: 'main',
+    admins: ['admin@example.com'],
+    createdBy: 'admin@example.com',
+  });
+  const handler = createBridgeHandler({
+    store,
+    github: { hasToken: false },
+    verifyToken: async () => ({ email: 'admin@example.com', name: 'Admin', uid: 'u1' }),
+    sendEmail: async (payload) => { sentEmails.push(payload); return { sent: true }; },
+  });
+  const srv = http.createServer(handler);
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/vaults/mail-v/invites`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invites: [{ email: 'sister@example.com', role: 'contributor' }] }),
+    });
+    const body = await r.json();
+    assert.equal(r.status, 201);
+    assert.equal(body.emailedCount, 1);
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].to, 'sister@example.com');
+  } finally {
+    srv.close();
+  }
+});
+
+test('5x7 Greeting Card Insert HTML, PWA manifest/SW privacy boundary, and static /templates/ route', async () => {
+  const cardHtml = buildGreetingCardInsertHtml({
+    title: 'The Shire Archive',
+    subtitle: 'Centered on Frodo Baggins',
+    shareUrl: 'https://family-tree-studio.cloud.run/?vaults=shire-demo',
+  });
+  assert.ok(cardHtml.includes('size: 5in 7in'), 'Uses exact 5x7 print page size');
+  assert.ok(cardHtml.includes('<svg'), 'Embeds crisp QR SVG');
+  assert.ok(cardHtml.includes('The Shire Archive'));
+
+  const rootDir = path.resolve(new URL('..', import.meta.url).pathname);
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  const swText = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swText.includes("url.pathname.startsWith('/api/')"), 'Service worker strictly excludes /api/ routes');
+
+  const handler = createBridgeHandler({
+    store: createMemoryStore(),
+    github: { hasToken: false },
+    verifyToken: async () => { throw new Error('unauth'); },
+    staticDir: rootDir,
+  });
+  const srv = http.createServer(handler);
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  try {
+    const rTpl = await fetch(`http://127.0.0.1:${port}/templates/family-tree-blank-template.csv`);
+    assert.equal(rTpl.status, 200);
+    assert.ok((await rTpl.text()).includes('Person ID,Full Name'));
+    const rPwa = await fetch(`http://127.0.0.1:${port}/manifest.webmanifest`);
+    assert.equal(rPwa.status, 200);
+  } finally {
+    srv.close();
+  }
+});
+

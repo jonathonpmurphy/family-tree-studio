@@ -510,7 +510,7 @@ test('Where Are They Now: GEDCOM date range endYear outranks earlier single-year
   assert.equal(fromTo.endYear, 2019);
 
   // Expanded US & Mexico geocoder precision (zero state centroid or Texas collisions)
-  assert.equal(geocodePlace('DeBary, Florida, USA').label, 'DeBary, FL');
+  assert.equal(geocodePlace('Orlando, Florida, USA').label, 'Orlando, FL');
   assert.equal(geocodePlace('Grayslake, Illinois, USA').label, 'Grayslake, IL');
   assert.equal(geocodePlace('San Antonio Tlayapacan, Jalisco, Mexico').label, 'Lake Chapala, Mexico');
 
@@ -525,7 +525,7 @@ test('Where Are They Now: GEDCOM date range endYear outranks earlier single-year
 2 PLAC Chicago, Illinois, USA
 1 RESI
 2 DATE 2002-2020
-2 PLAC DeBary, Florida, USA
+2 PLAC Orlando, Florida, USA
 1 RESI
 2 DATE 2004
 2 PLAC Des Plaines, Illinois, USA
@@ -567,7 +567,7 @@ test('Where Are They Now: GEDCOM date range endYear outranks earlier single-year
   });
   const byId = new Map(nowAtlas.plotted.map(p => [p.person.id, p]));
 
-  assert.equal(byId.get('@I10@')?.geo.label, 'DeBary, FL', '2002-2020 date range (endYear 2020) must beat 2004 single-year RESI');
+  assert.equal(byId.get('@I10@')?.geo.label, 'Orlando, FL', '2002-2020 date range (endYear 2020) must beat 2004 single-year RESI');
   assert.equal(byId.get('@I12@')?.geo.label, 'Denver, CO', 'Living minor child with no own RESI inherits living parent city');
   assert.equal(byId.get('@I12@')?.locationKind, 'household', 'Minor child inherited location should be tagged as household');
   assert.equal(byId.get('@I13@')?.geo.label, 'Grayslake, IL', 'Patched undated living relative appears in Where Are They Now');

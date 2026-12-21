@@ -14,6 +14,9 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.ged': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg',
@@ -21,6 +24,23 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
+
+async function defaultSendEmail({ to, subject, html }) {
+  const apiKey = process.env.RESEND_API_KEY || '';
+  const from = process.env.EMAIL_FROM || 'Family Tree Studio <onboarding@resend.dev>';
+  if (!apiKey || !to) return { sent: false, reason: 'unconfigured' };
+  const recipients = Array.isArray(to) ? to.filter(Boolean) : [to].filter(Boolean);
+  if (recipients.length === 0) return { sent: false, reason: 'no_recipients' };
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ from, to: recipients, subject, html }),
+  });
+  return { sent: res.ok, status: res.status };
+}
 
 function sendJson(res, status, data, corsOrigin) {
   const body = JSON.stringify(data);
@@ -61,7 +81,9 @@ function tryServeStatic(staticDir, pathname, res) {
   const cleanPath = pathname === '/' ? '/index.html' : pathname;
   // Only expose public frontend assets (never backend/, tests/, scripts/, or dotfiles!)
   const allowed = cleanPath === '/index.html' || cleanPath === '/guide.html' || cleanPath === '/styles.css' ||
-    cleanPath.startsWith('/src/') || cleanPath.startsWith('/vaults/shire-demo/') || cleanPath.startsWith('/docs/');
+    cleanPath === '/manifest.webmanifest' || cleanPath === '/sw.js' ||
+    cleanPath.startsWith('/src/') || cleanPath.startsWith('/vaults/shire-demo/') ||
+    cleanPath.startsWith('/docs/') || cleanPath.startsWith('/templates/');
   if (!allowed || cleanPath.includes('..')) return false;
 
   const fullPath = path.join(staticDir, cleanPath);
@@ -71,13 +93,13 @@ function tryServeStatic(staticDir, pathname, res) {
   const ext = path.extname(fullPath).toLowerCase();
   res.writeHead(200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+    'Cache-Control': (ext === '.html' || cleanPath === '/sw.js') ? 'no-cache' : 'public, max-age=300',
   });
   fs.createReadStream(fullPath).pipe(res);
   return true;
 }
 
-export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '*', staticDir = null, publicConfig = {} }) {
+export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '*', staticDir = null, publicConfig = {}, sendEmail = defaultSendEmail }) {
   return async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost');
     const pathname = url.pathname;
@@ -386,7 +408,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           sendJson(res, 403, { error: 'Viewer role cannot submit edits. Ask a vault Admin for Contributor access.' }, corsOrigin);
           return;
         }
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, 24 * 1024 * 1024);
         const draft = body.draft || {};
         const contributor = { name: user.name || user.email.split('@')[0], email: user.email };
         const plan = buildPrPlanFromDraft(draft, contributor);
@@ -420,7 +442,24 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         if (typeof store.appendAuditEvent === 'function') {
           await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_submitted', detail: `Opened PR #${pr.number} (${plan.commits.length} file(s))` });
         }
-        sendJson(res, 201, { ok: true, prNumber: pr.number, prUrl: pr.html_url, branch: plan.branchName, commitCount: plan.commits.length }, corsOrigin);
+        let adminsNotified = false;
+        try {
+          const allMembers = await store.listMembers(vaultId);
+          const adminEmails = allMembers
+            .filter(m => m.role === 'admin' && m.email && m.email.toLowerCase() !== user.email.toLowerCase())
+            .map(m => m.email);
+          if (adminEmails.length > 0 && typeof sendEmail === 'function') {
+            const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
+            const vaultLink = origin ? `${origin}/?vaults=${encodeURIComponent(vaultId)}` : '';
+            const em = await sendEmail({
+              to: adminEmails,
+              subject: `[${vault.title || vaultId}] New family update from ${contributor.name} (PR #${pr.number})`,
+              html: `<p><strong>${contributor.name}</strong> submitted ${plan.commits.length} update(s) to <strong>${vault.title || vaultId}</strong>.</p><p>${vaultLink ? `<a href="${vaultLink}">Open Admin Review Queue</a>` : 'Open Family Tree Studio → Apps → Admin Review Queue to review and approve.'}</p>`,
+            });
+            adminsNotified = Boolean(em?.sent);
+          }
+        } catch {}
+        sendJson(res, 201, { ok: true, prNumber: pr.number, prUrl: pr.html_url, branch: plan.branchName, commitCount: plan.commits.length, adminsNotified }, corsOrigin);
         return;
       }
 
@@ -531,7 +570,25 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         if (typeof store.appendAuditEvent === 'function' && added.length > 0) {
           await store.appendAuditEvent(vaultId, { actor: user.email, action: 'member_invited', detail: `Invited ${added.map(a => `${a.email} (${a.role})`).join(', ')}` });
         }
-        sendJson(res, 201, { ok: true, invited: added }, corsOrigin);
+        let emailedCount = 0;
+        if (typeof sendEmail === 'function' && added.length > 0) {
+          const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
+          const inviterName = user.name || user.email.split('@')[0];
+          for (const m of added) {
+            try {
+              const link = origin
+                ? `${origin}/?vaults=${encodeURIComponent(vaultId)}${m.personId ? `&root=${encodeURIComponent(m.personId)}` : ''}`
+                : '';
+              const em = await sendEmail({
+                to: m.email,
+                subject: `You're invited to ${vault.title || vaultId} on Family Tree Studio`,
+                html: `<p><strong>${inviterName}</strong> invited you (${m.role}) to explore and contribute to <strong>${vault.title || vaultId}</strong>.</p><p>${link ? `<a href="${link}">Open Private Family Tree →</a>` : 'Sign in with Google on Family Tree Studio to unlock your private family archive.'}</p>`,
+              });
+              if (em?.sent) emailedCount++;
+            } catch {}
+          }
+        }
+        sendJson(res, 201, { ok: true, invited: added, emailedCount }, corsOrigin);
         return;
       }
 

@@ -215,3 +215,84 @@ export function exportPrintPdf(svgString, baseTitle) {
 </html>`);
   win.document.close();
 }
+
+/**
+ * Builds a print-ready 5x7 Heirloom Greeting Card Insert HTML document with embedded crisp QR SVG.
+ */
+export function buildGreetingCardInsertHtml({
+  title = 'Family Tree Archive',
+  subtitle = 'Scan to explore stories, photos & generations',
+  note = 'Open your phone camera and scan the QR code below to explore our interactive family tree, photos, and life stories.',
+  shareUrl = '',
+  qrSvg = '',
+  accentColor = '#1E3F35',
+  goldColor = '#9A6F22',
+} = {}) {
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  let resolvedQr = qrSvg;
+  if (!resolvedQr && shareUrl) {
+    try {
+      const q = renderQrSvg(shareUrl, { size: 220, fg: '#1A2320', bg: '#FFFFFF', ecLevel: 'M' });
+      resolvedQr = typeof q === 'string' ? q : (q?.svg || '');
+    } catch {}
+  }
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>${esc(title)} — 5×7 Greeting Card Insert</title>
+  <style>
+    @page { size: 5in 7in; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #ede7da; font-family: Georgia, "Times New Roman", serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 18px; color: #1a2320; }
+    .print-bar { display: flex; gap: 10px; margin-bottom: 14px; font-family: system-ui, sans-serif; }
+    .print-bar button { padding: 8px 16px; border-radius: 999px; border: 1px solid ${esc(accentColor)}; background: ${esc(accentColor)}; color: #fff; font-weight: 600; cursor: pointer; }
+    .print-bar button.sec { background: #fff; color: ${esc(accentColor)}; }
+    .card-5x7 { width: 5in; height: 7in; background: #faf6ee; padding: 0.34in; box-shadow: 0 14px 36px rgba(0,0,0,0.16); display: flex; }
+    .frame-outer { flex: 1; border: 2px solid ${esc(goldColor)}; padding: 7px; display: flex; }
+    .frame-inner { flex: 1; border: 1px solid rgba(154,111,34,0.45); padding: 0.32in 0.28in; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; }
+    .eyebrow { font-family: system-ui, sans-serif; font-size: 9pt; letter-spacing: 0.16em; text-transform: uppercase; color: ${esc(goldColor)}; font-weight: 700; }
+    h1 { margin: 8px 0 4px; font-size: 21pt; line-height: 1.15; color: ${esc(accentColor)}; }
+    .sub { font-size: 10.5pt; color: #4f5c56; margin: 0; font-style: italic; }
+    .qr-box { background: #fff; padding: 14px; border-radius: 12px; border: 1px solid #d9d0be; box-shadow: 0 4px 14px rgba(0,0,0,0.06); }
+    .qr-box svg { width: 2.15in; height: 2.15in; display: block; }
+    .note { font-size: 10pt; line-height: 1.48; color: #2f3a35; max-width: 3.7in; margin: 0; }
+    .footer-url { font-family: ui-monospace, monospace; font-size: 7.5pt; color: #707c76; word-break: break-all; max-width: 3.9in; }
+    @media print { body { background: #fff; padding: 0; } .print-bar { display: none !important; } .card-5x7 { box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <div class="print-bar">
+    <button onclick="window.print()">🖨️ Print / Save 5×7 Card PDF</button>
+    <button class="sec" onclick="window.close()">Close</button>
+  </div>
+  <article class="card-5x7">
+    <div class="frame-outer">
+      <div class="frame-inner">
+        <div>
+          <div class="eyebrow">Interactive Family Archive</div>
+          <h1>${esc(title)}</h1>
+          <p class="sub">${esc(subtitle)}</p>
+        </div>
+        <div class="qr-box">${resolvedQr}</div>
+        <p class="note">${esc(note)}</p>
+        ${shareUrl ? `<div class="footer-url">${esc(shareUrl)}</div>` : ''}
+      </div>
+    </div>
+  </article>
+</body>
+</html>`;
+}
+
+export function exportGreetingCardInsert(opts = {}) {
+  const html = buildGreetingCardInsertHtml(opts);
+  const win = window.open('', '_blank', 'width=720,height=920');
+  if (!win) {
+    triggerDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${sanitizeFilename(opts.title || 'family-tree')}-5x7-card.html`);
+    return;
+  }
+  win.document.open();
+  win.document.write(html);
+  win.document.close();
+}
+
