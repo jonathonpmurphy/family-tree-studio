@@ -1,0 +1,19 @@
+name: Family Tree Studio CI
+
+on:
+  push:
+    branches: [main, feat/v3-modular-platform]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Unit, Security, Contrast & Privacy Guard Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run full test & privacy-guard suite
+        run: npm test

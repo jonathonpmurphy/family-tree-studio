@@ -1,0 +1,37 @@
+[
+  {
+    "id": "hl-sting",
+    "name": "Sting (Elven Blade of Gondolin)",
+    "origin": "First Age Gondolin · Found in Trollshaws (1341)",
+    "provenance": "Bilbo Baggins → Frodo Baggins → Samwise Gamgee",
+    "people": [
+      "@I21@",
+      "@I1@",
+      "@I37@"
+    ],
+    "note": "Glows bright blue whenever Orcs or Goblins draw near."
+  },
+  {
+    "id": "hl-mithril",
+    "name": "Mithril Coat of Erebor",
+    "origin": "Forged by Dwarves of Erebor · Gifted by Thorin Oakenshield (1341)",
+    "provenance": "Thorin Oakenshield → Bilbo Baggins → Frodo Baggins",
+    "people": [
+      "@I21@",
+      "@I1@"
+    ],
+    "note": "Worth more than the entire Shire and everything in it; saved Frodo in Moria."
+  },
+  {
+    "id": "hl-red-book",
+    "name": "The Red Book of Westmarch",
+    "origin": "Bag End & Undertowers (1342–1482)",
+    "provenance": "Bilbo Baggins → Frodo Baggins → Samwise Gamgee → Elanor Fairbairn",
+    "people": [
+      "@I21@",
+      "@I1@",
+      "@I37@"
+    ],
+    "note": "Bound in red leather; preserved family genealogies and annals of the Third Age."
+  }
+]

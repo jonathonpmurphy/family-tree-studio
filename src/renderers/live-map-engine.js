@@ -1,0 +1,1172 @@
+/**
+ * live-map-engine.js — Interactive MapLibre GL v5 3D Globe & Cinematic Flyover Engine.
+ *
+ * Powers BOTH:
+ *   1) The full-bleed Migration Atlas (5th canvas view) with clickable portrait pins,
+ *      spherical great-circle migration arcs, 3D Globe / 2D Flat toggle, and zero-API-key
+ *      Atlas (CartoDB Voyager/Dark) · Satellite (Esri World Imagery + Labels) · Terrain (Esri Topo) switcher.
+ *   2) The Animated Trip & Journey Replay modal with Google Earth-style smooth 3D camera flyovers
+ *      (`map.flyTo` with tilted pitch, bearing orientation, and altitude swoop) between real-world stops!
+ *
+ * Zero API keys required. Automatically falls back to the Natural Earth SVG renderer when offline or
+ * when WebGL is unavailable, and preserves the Middle-earth parchment map for Shire Demo trips.
+ */
+
+import { computeGeodesicArc, computeBearing } from '../core/geo-atlas.js';
+import { displayName, formatLifespan } from '../core/gedcom-parser.js';
+import { enhancePersonSelect } from '../features/person-picker.js';
+
+export const BASEMAP_STYLES = {
+  atlas: { id: 'atlas', label: 'Atlas', icon: '🗺️' },
+  satellite: { id: 'satellite', label: 'Satellite', icon: '🛰️' },
+  terrain: { id: 'terrain', label: 'Terrain', icon: '⛰️' },
+};
+
+let mapLibreLoadPromise = null;
+
+export function isMapLibreAvailable() {
+  return typeof window !== 'undefined' && Boolean(window.maplibregl && typeof window.maplibregl.Map === 'function');
+}
+
+export function ensureMapLibreLoaded() {
+  if (isMapLibreAvailable()) return Promise.resolve(window.maplibregl);
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  if (mapLibreLoadPromise) return mapLibreLoadPromise;
+
+  mapLibreLoadPromise = new Promise((resolve) => {
+    const existing = document.querySelector('script[data-maplibre-gl]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(window.maplibregl || null), { once: true });
+      existing.addEventListener('error', () => resolve(null), { once: true });
+      setTimeout(() => resolve(window.maplibregl || null), 4500);
+      return;
+    }
+
+    if (!document.querySelector('link[data-maplibre-css]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css';
+      link.setAttribute('data-maplibre-css', '1');
+      document.head.appendChild(link);
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js';
+    script.async = true;
+    script.setAttribute('data-maplibre-gl', '1');
+    script.onload = () => resolve(window.maplibregl || null);
+    script.onerror = () => resolve(null);
+    document.head.appendChild(script);
+    setTimeout(() => resolve(window.maplibregl || null), 8000);
+  });
+  return mapLibreLoadPromise;
+}
+
+/**
+ * Pure deterministic MapLibre v5 Style JSON builder (zero API keys, zero external style JSON outages!).
+ */
+export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
+  const mode = BASEMAP_STYLES[styleId] ? styleId : 'atlas';
+
+  if (mode === 'satellite') {
+    return {
+      version: 8,
+      sources: {
+        'esri-sat': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 18,
+          attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+        },
+        'esri-labels': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 18,
+        },
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#091420' } },
+        { id: 'sat-layer', type: 'raster', source: 'esri-sat' },
+        { id: 'sat-labels', type: 'raster', source: 'esri-labels', paint: { 'raster-opacity': 0.92 } },
+      ],
+    };
+  }
+
+  if (mode === 'terrain') {
+    return {
+      version: 8,
+      sources: {
+        'esri-topo': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 18,
+          attribution: 'Map © Esri, USGS, NOAA, OpenStreetMap contributors',
+        },
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#D7E5EE' } },
+        {
+          id: 'topo-layer',
+          type: 'raster',
+          source: 'esri-topo',
+          paint: isDark
+            ? { 'raster-brightness-max': 0.78, 'raster-contrast': 0.1 }
+            : { 'raster-saturation': -0.06 },
+        },
+      ],
+    };
+  }
+
+  // Default: Heirloom National Geographic Atlas (light) / Esri Dark Gray Canvas + Labels (dark) — zero API keys, zero watermarks!
+  if (isDark) {
+    return {
+      version: 8,
+      sources: {
+        'esri-dark-base': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 16,
+          attribution: 'Tiles © Esri, HERE, Garmin, OpenStreetMap contributors',
+        },
+        'esri-dark-ref': {
+          type: 'raster',
+          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}'],
+          tileSize: 256,
+          maxzoom: 16,
+        },
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#0B1622' } },
+        { id: 'dark-base', type: 'raster', source: 'esri-dark-base' },
+        { id: 'dark-ref', type: 'raster', source: 'esri-dark-ref', paint: { 'raster-opacity': 0.92 } },
+      ],
+    };
+  }
+
+  return {
+    version: 8,
+    sources: {
+      'esri-natgeo': {
+        type: 'raster',
+        tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}'],
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: 'National Geographic, Esri, Garmin, HERE, UNEP-WCMC, USGS, NASA, ESA, METI, NRCAN, GEBCO, NOAA, increment P Corp.',
+      },
+    },
+    layers: [
+      { id: 'bg', type: 'background', paint: { 'background-color': '#C9DFEE' } },
+      {
+        id: 'atlas-layer',
+        type: 'raster',
+        source: 'esri-natgeo',
+        paint: { 'raster-saturation': -0.05, 'raster-contrast': 0.03 },
+      },
+    ],
+  };
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function getInitials(person, usePreferred = true) {
+  const nm = displayName(person, false, { usePreferredNames: usePreferred }).replace(/["'()]/g, '').trim();
+  const parts = nm.split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function applyGlobeProjection(map, useGlobe, isDark, basemap) {
+  try {
+    if (typeof map.setProjection === 'function') {
+      map.setProjection({ type: useGlobe ? 'globe' : 'mercator' });
+    }
+    if (useGlobe && typeof map.setSky === 'function') {
+      const darkSky = isDark || basemap === 'satellite';
+      map.setSky({
+        'sky-color': darkSky ? '#091522' : '#C8DFEE',
+        'horizon-color': darkSky ? '#18344B' : '#EFE7D6',
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.72, 5, 0.3, 7, 0],
+      });
+    }
+  } catch {
+    // Safe ignore on older WebGL contexts
+  }
+}
+
+function buildAtlasArcsGeoJson(arcs = []) {
+  const features = [];
+  for (const arc of arcs) {
+    if (typeof arc.fromLat !== 'number' || typeof arc.toLat !== 'number') continue;
+    const coords = computeGeodesicArc(arc.fromLat, arc.fromLng, arc.toLat, arc.toLng, arc.isOcean ? 44 : 26);
+    if (coords.length < 2) continue;
+    features.push({
+      type: 'Feature',
+      properties: {
+        kind: arc.kind || (arc.isOcean ? 'ocean' : 'land'),
+        count: arc.count || 1,
+        fromLabel: arc.fromLabel || '',
+        toLabel: arc.toLabel || '',
+        miles: arc.miles || 0,
+      },
+      geometry: { type: 'LineString', coordinates: coords },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function buildHeatmapGeoJson(buckets = []) {
+  const features = [];
+  for (const b of buckets) {
+    if (b.fictional || typeof b.lat !== 'number' || typeof b.lng !== 'number') continue;
+    features.push({
+      type: 'Feature',
+      properties: { weight: Math.min(25, Math.log2(1 + b.count) * 2.4), count: b.count, label: b.label },
+      geometry: { type: 'Point', coordinates: [b.lng, b.lat] },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function addAtlasArcLayers(map, geojson, isDark, basemap, showFlows = true) {
+  const empty = { type: 'FeatureCollection', features: [] };
+  const data = showFlows ? geojson : empty;
+  if (!map.getSource('fts-migration-arcs')) {
+    map.addSource('fts-migration-arcs', { type: 'geojson', data });
+  } else {
+    map.getSource('fts-migration-arcs').setData(data);
+  }
+  const hiContrast = isDark || basemap === 'satellite';
+  const widthExpr = ['interpolate', ['linear'], ['coalesce', ['get', 'count'], 1], 1, 1.9, 5, 3.0, 20, 4.4, 60, 5.8];
+
+  if (!map.getLayer('fts-arcs-ocean')) {
+    map.addLayer({
+      id: 'fts-arcs-ocean',
+      type: 'line',
+      source: 'fts-migration-arcs',
+      filter: ['==', ['get', 'kind'], 'ocean'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': hiContrast ? '#F4CA64' : '#B58428',
+        'line-width': widthExpr,
+        'line-opacity': 0.88,
+        'line-dasharray': [2.4, 1.6],
+      },
+    });
+  }
+  if (!map.getLayer('fts-arcs-land')) {
+    map.addLayer({
+      id: 'fts-arcs-land',
+      type: 'line',
+      source: 'fts-migration-arcs',
+      filter: ['==', ['get', 'kind'], 'land'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': hiContrast ? '#6EE7B7' : '#1E4237',
+        'line-width': widthExpr,
+        'line-opacity': 0.72,
+      },
+    });
+  }
+  if (!map.getLayer('fts-arcs-resi')) {
+    map.addLayer({
+      id: 'fts-arcs-resi',
+      type: 'line',
+      source: 'fts-migration-arcs',
+      filter: ['==', ['get', 'kind'], 'resi'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': hiContrast ? '#7DD3FC' : '#2D5A70',
+        'line-width': ['interpolate', ['linear'], ['coalesce', ['get', 'count'], 1], 1, 1.6, 10, 3.2],
+        'line-opacity': 0.65,
+        'line-dasharray': [1.5, 1.5],
+      },
+    });
+  }
+}
+
+function addHeatmapLayer(map, heatGeoJson, enabled) {
+  const empty = { type: 'FeatureCollection', features: [] };
+  const data = enabled ? heatGeoJson : empty;
+  if (!map.getSource('fts-heatmap-src')) {
+    map.addSource('fts-heatmap-src', { type: 'geojson', data });
+  } else {
+    map.getSource('fts-heatmap-src').setData(data);
+  }
+  if (!map.getLayer('fts-heatmap-layer')) {
+    map.addLayer({
+      id: 'fts-heatmap-layer',
+      type: 'heatmap',
+      source: 'fts-heatmap-src',
+      paint: {
+        'heatmap-weight': ['interpolate', ['linear'], ['get', 'weight'], 0, 0, 12, 1],
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 0, 0.9, 6, 1.8],
+        'heatmap-color': [
+          'interpolate', ['linear'], ['heatmap-density'],
+          0, 'rgba(30,66,55,0)',
+          0.18, 'rgba(42,123,102,0.55)',
+          0.42, 'rgba(212,178,99,0.78)',
+          0.72, 'rgba(232,140,56,0.9)',
+          1, 'rgba(182,53,42,0.95)',
+        ],
+        'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 0, 22, 4, 34, 8, 46],
+        'heatmap-opacity': 0.88,
+      },
+    });
+  }
+}
+
+function countActiveFilters(f) {
+  if (!f) return 0;
+  let n = 0;
+  if (f.locationMode && f.locationMode !== 'birth') n++;
+  if (f.scope && f.scope !== 'all') n++;
+  if (f.groupBy && f.groupBy !== 'cities') n++;
+  if (f.era && f.era !== 'all') n++;
+  if (f.showFlows === false) n++;
+  return n;
+}
+
+/**
+ * 1) Full-bleed Interactive Migration Atlas (MapLibre GL v5 3D Globe + Filters + Clustering + Heatmap)
+ */
+export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
+  const gl = typeof window !== 'undefined' ? window.maplibregl : null;
+  if (!gl || !containerEl || !atlasData || atlasData.isShire) return null;
+
+  let basemap = opts.basemap || 'atlas';
+  let isDark = Boolean(opts.isDark);
+  const filters = atlasData.filters || {
+    locationMode: 'birth',
+    scope: 'all',
+    scopePersonId: atlasData.rootId,
+    groupBy: 'cities',
+    era: 'all',
+    showFlows: true,
+  };
+  const realPts = (atlasData.plotted || []).filter(item => !item.geo.fictional);
+  const realBuckets = (atlasData.buckets || []).filter(b => !b.fictional);
+
+  // Only bail if the tree itself has zero real-world data AND no filters are active
+  const activeFilterCount = countActiveFilters(filters);
+  if (realPts.length === 0 && activeFilterCount === 0) return null;
+
+  const spanLng = realPts.length > 0
+    ? (Math.max(...realPts.map(p => p.geo.lng)) - Math.min(...realPts.map(p => p.geo.lng)))
+    : 80;
+  let useGlobe = opts.useGlobe ?? (spanLng > 36);
+  let selectedId = opts.selectedId || null;
+
+  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', burial: 'Cemeteries & Burials', latest: 'Latest Known', all: 'All Life Places' };
+  const unitLabels = { cities: 'cities', regions: 'states/regions', countries: 'countries', heatmap: 'hotspots', people: 'cities' };
+  const scopeLabels = {
+    all: '',
+    living: 'Living only · ',
+    ancestors: `Ancestors of ${atlasData.anchorName || 'focus'} · `,
+    descendants: `Descendants of ${atlasData.anchorName || 'focus'} · `,
+    close: `Close branch of ${atlasData.anchorName || 'focus'} · `,
+  };
+  const meta = atlasData.meta || { totalPeople: realPts.length, bucketCount: realBuckets.length };
+  const cappedPeopleNote = filters.groupBy === 'people' && realPts.length > 250 ? ' (showing top 250 pins)' : '';
+
+  const statsMessage = realPts.length === 0
+    ? (filters.locationMode === 'current' && meta.livingHiddenByPrivacy > 0
+        ? 'Privacy Mode is hiding living relatives — toggle Privacy Mode off in ⚙️ Settings'
+        : 'No matching locations for this filter — widen filters or click Reset')
+    : `${modeLabels[filters.locationMode] || 'Locations'} · ${scopeLabels[filters.scope] || ''}${meta.totalPeople} ${meta.totalPeople === 1 ? 'person' : 'people'} · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows && atlasData.arcs.length ? ` · ${atlasData.arcs.length} corridors` : ''}${cappedPeopleNote}`;
+
+  const needsAnchorPicker = ['ancestors', 'descendants', 'close'].includes(filters.scope);
+  const treePeople = Array.isArray(opts.tree?.list) ? opts.tree.list : [];
+
+  containerEl.innerHTML = `
+    <div class="live-map-canvas" id="fts-live-map-canvas"></div>
+    <div class="live-map-toolbar" role="toolbar" aria-label="Interactive map controls">
+      <div class="live-map-seg" role="group" aria-label="Location type">
+        <button type="button" class="live-map-btn ${filters.locationMode === 'birth' ? 'active' : ''}" data-loc="birth" title="Show birthplaces">👶 Birth</button>
+        <button type="button" class="live-map-btn ${filters.locationMode === 'current' ? 'active' : ''}" data-loc="current" title="Show where living relatives are now">📍 Now</button>
+        <button type="button" class="live-map-btn ${filters.locationMode === 'burial' ? 'active' : ''}" data-loc="burial" title="Show cemeteries & burial resting places">🪦 Burials</button>
+      </div>
+      <button type="button" class="live-map-btn live-map-pill ${activeFilterCount > 0 ? 'has-filters' : ''}" data-action="filters" aria-expanded="false" aria-controls="live-map-filters-panel" title="Filter people, grouping scale & eras">
+        🎛️ Filters${activeFilterCount > 0 ? ` <span class="live-map-badge">${activeFilterCount}</span>` : ''}
+      </button>
+      <div class="live-map-seg hide-sm-map" role="group" aria-label="Map style">
+        <button type="button" class="live-map-btn ${basemap === 'atlas' ? 'active' : ''}" data-bm="atlas">🗺️ Atlas</button>
+        <button type="button" class="live-map-btn ${basemap === 'satellite' ? 'active' : ''}" data-bm="satellite">🛰️ Sat</button>
+        <button type="button" class="live-map-btn ${basemap === 'terrain' ? 'active' : ''}" data-bm="terrain">⛰️ Topo</button>
+      </div>
+      <div class="live-map-seg">
+        <button type="button" class="live-map-btn" data-action="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+        <button type="button" class="live-map-btn" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+      </div>
+      <button type="button" class="live-map-btn live-map-pill ${useGlobe ? 'active' : ''}" data-action="globe" title="Toggle 3D Globe / 2D Flat Atlas">🌐 3D</button>
+      <button type="button" class="live-map-btn live-map-pill" data-action="fit" title="Fit visible locations into view">⟲ Fit</button>
+    </div>
+
+    <div id="live-map-filters-panel" class="live-map-filters-panel hidden" role="dialog" aria-label="Map filters and visualization options">
+      <div class="lmf-head">
+        <strong>🎛️ Map Filters &amp; Visualization</strong>
+        <button type="button" class="icon-btn" id="lmf-close" aria-label="Close map filters" style="width:28px;height:28px">✕</button>
+      </div>
+
+      <div class="lmf-section">
+        <label class="lmf-label">Which Location to Map</label>
+        <div class="lmf-pills">
+          <button type="button" class="lmf-chip ${filters.locationMode === 'birth' ? 'active' : ''}" data-f-loc="birth">👶 Birthplaces</button>
+          <button type="button" class="lmf-chip ${filters.locationMode === 'current' ? 'active' : ''}" data-f-loc="current">📍 Where Are They Now</button>
+          <button type="button" class="lmf-chip ${filters.locationMode === 'burial' ? 'active' : ''}" data-f-loc="burial">🪦 Cemeteries &amp; Burials</button>
+          <button type="button" class="lmf-chip ${filters.locationMode === 'latest' ? 'active' : ''}" data-f-loc="latest">🧭 Latest Known</button>
+          <button type="button" class="lmf-chip ${filters.locationMode === 'all' ? 'active' : ''}" data-f-loc="all">✨ All Life Places</button>
+        </div>
+      </div>
+
+      <div class="lmf-section">
+        <label class="lmf-label">Group &amp; Visualize As</label>
+        <div class="lmf-pills">
+          <button type="button" class="lmf-chip ${filters.groupBy === 'cities' ? 'active' : ''}" data-f-group="cities">📍 Unique Cities</button>
+          <button type="button" class="lmf-chip ${filters.groupBy === 'regions' ? 'active' : ''}" data-f-group="regions">🗺️ States / Regions</button>
+          <button type="button" class="lmf-chip ${filters.groupBy === 'countries' ? 'active' : ''}" data-f-group="countries">🌍 Countries</button>
+          <button type="button" class="lmf-chip ${filters.groupBy === 'heatmap' ? 'active' : ''}" data-f-group="heatmap">🔥 Heat Map</button>
+          <button type="button" class="lmf-chip ${filters.groupBy === 'people' ? 'active' : ''}" data-f-group="people">👤 People Pins</button>
+        </div>
+      </div>
+
+      <div class="lmf-section">
+        <label class="lmf-label">Filter People</label>
+        <div class="lmf-pills">
+          <button type="button" class="lmf-chip ${filters.scope === 'all' ? 'active' : ''}" data-f-scope="all">Everyone</button>
+          <button type="button" class="lmf-chip ${filters.scope === 'living' ? 'active' : ''}" data-f-scope="living">Living Only</button>
+          <button type="button" class="lmf-chip ${filters.scope === 'descendants' ? 'active' : ''}" data-f-scope="descendants">Descendants Of…</button>
+          <button type="button" class="lmf-chip ${filters.scope === 'ancestors' ? 'active' : ''}" data-f-scope="ancestors">Ancestors Of…</button>
+          <button type="button" class="lmf-chip ${filters.scope === 'close' ? 'active' : ''}" data-f-scope="close">Close Branch</button>
+        </div>
+      </div>
+
+      <div class="lmf-section ${needsAnchorPicker ? '' : 'hidden'}" id="lmf-anchor-wrap">
+        <label class="lmf-label" for="lmf-anchor-select">Anchor Person (Type a Full Name)</label>
+        <select id="lmf-anchor-select" class="studio-input"></select>
+      </div>
+
+      <div class="lmf-section">
+        <label class="lmf-label">Time Era</label>
+        <div class="lmf-pills">
+          <button type="button" class="lmf-chip ${filters.era === 'all' ? 'active' : ''}" data-f-era="all">All Eras</button>
+          <button type="button" class="lmf-chip ${filters.era === 'pre1900' ? 'active' : ''}" data-f-era="pre1900">&lt; 1900</button>
+          <button type="button" class="lmf-chip ${filters.era === '1900-1950' ? 'active' : ''}" data-f-era="1900-1950">1900–1950</button>
+          <button type="button" class="lmf-chip ${filters.era === '1950-2000' ? 'active' : ''}" data-f-era="1950-2000">1950–2000</button>
+          <button type="button" class="lmf-chip ${filters.era === '2000+' ? 'active' : ''}" data-f-era="2000+">2000+</button>
+        </div>
+      </div>
+
+      <div class="lmf-section lmf-row-between">
+        <label class="switch-row" style="padding:2px 0;gap:10px;width:100%">
+          <span style="font-size:12.5px;font-weight:600">〰️ Migration Flow Corridors</span>
+          <input id="lmf-flows-toggle" class="switch-input" type="checkbox" ${filters.showFlows ? 'checked' : ''} />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="lmf-section show-sm-map">
+        <label class="lmf-label">Map Style</label>
+        <div class="lmf-pills">
+          <button type="button" class="lmf-chip ${basemap === 'atlas' ? 'active' : ''}" data-bm="atlas">🗺️ Atlas</button>
+          <button type="button" class="lmf-chip ${basemap === 'satellite' ? 'active' : ''}" data-bm="satellite">🛰️ Satellite</button>
+          <button type="button" class="lmf-chip ${basemap === 'terrain' ? 'active' : ''}" data-bm="terrain">⛰️ Terrain</button>
+        </div>
+      </div>
+
+      ${activeFilterCount > 0 ? '<div class="lmf-footer"><button type="button" class="btn-pill btn-pill-secondary" id="lmf-reset" style="width:100%">Reset All Map Filters</button></div>' : ''}
+    </div>
+
+    <div id="live-map-roster" class="live-map-roster hidden" role="dialog" aria-label="People in selected location"></div>
+
+    <div class="live-map-stats">
+      <span class="live-map-dot"></span>
+      <span>${esc(statsMessage)}</span>
+    </div>
+  `;
+
+  const mapDiv = containerEl.querySelector('#fts-live-map-canvas');
+  const filtersPanel = containerEl.querySelector('#live-map-filters-panel');
+  const filtersBtn = containerEl.querySelector('[data-action="filters"]');
+  const rosterEl = containerEl.querySelector('#live-map-roster');
+  const rootItem = realPts.find(p => p.person.id === atlasData.rootId) || realPts[0] || null;
+
+  let map;
+  try {
+    map = new gl.Map({
+      container: mapDiv,
+      style: buildMapLibreStyle(basemap, isDark),
+      center: rootItem ? [rootItem.geo.lng, rootItem.geo.lat] : [-45, 42],
+      zoom: rootItem ? (spanLng > 50 ? 2.4 : 4.2) : 2.1,
+      pitch: useGlobe ? 22 : 0,
+      scrollZoom: true,
+      dragPan: true,
+      touchZoomRotate: true,
+      doubleClickZoom: true,
+      attributionControl: true,
+    });
+  } catch {
+    containerEl.innerHTML = '';
+    return null;
+  }
+
+  const arcsGeoJson = buildAtlasArcsGeoJson(atlasData.arcs);
+  const heatGeoJson = buildHeatmapGeoJson(realBuckets);
+  const markers = new Map();
+  const clusterMarkers = [];
+
+  const fitBoundsToAll = (animate = true) => {
+    const pts = realBuckets.length ? realBuckets : realPts.map(p => p.geo);
+    if (!pts.length) return;
+    const b = new gl.LngLatBounds();
+    for (const item of pts) {
+      if (typeof item.lng === 'number' && typeof item.lat === 'number') b.extend([item.lng, item.lat]);
+    }
+    const mobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    map.fitBounds(b, {
+      padding: mobile
+        ? { top: 136, bottom: 118, left: 32, right: 32 }
+        : { top: 150, bottom: 118, left: 72, right: 72 },
+      maxZoom: 10.5,
+      duration: animate ? 900 : 0,
+      pitch: useGlobe ? 20 : 0,
+    });
+  };
+
+  const applyLayers = () => {
+    applyGlobeProjection(map, useGlobe, isDark, basemap);
+    addAtlasArcLayers(map, arcsGeoJson, isDark, basemap, filters.showFlows);
+    addHeatmapLayer(map, heatGeoJson, filters.groupBy === 'heatmap');
+  };
+
+  map.on('style.load', applyLayers);
+  map.once('load', () => {
+    if (realPts.length > 0) fitBoundsToAll(false);
+  });
+
+  // Helper: Open searchable Location Roster card when a City / State / Country cluster is clicked
+  function openBucketRoster(bucket) {
+    if (!rosterEl || !bucket) return;
+    filtersPanel?.classList.add('hidden');
+    filtersBtn?.setAttribute('aria-expanded', 'false');
+
+    const isBurial = filters.locationMode === 'burial';
+    const locTag = filters.locationMode === 'current'
+      ? 'Currently / Last Known'
+      : isBurial
+        ? 'Cemetery / Resting Place'
+        : filters.locationMode === 'latest'
+          ? 'Latest Known'
+          : 'Mapped Place';
+    let filterQuery = '';
+
+    const drawRoster = () => {
+      const q = filterQuery.trim().toLowerCase();
+      const filtered = q
+        ? bucket.entries.filter(item => {
+            const nm = displayName(item.person, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false }).toLowerCase();
+            return nm.includes(q) || (item.placeText || '').toLowerCase().includes(q);
+          })
+        : bucket.entries;
+
+      const shown = filtered.slice(0, 60);
+      const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(bucket.label)}`;
+      rosterEl.innerHTML = `
+        <div class="lmr-head">
+          <div style="min-width:0">
+            <strong>${isBurial ? '🪦 ' : ''}${esc(bucket.label)}</strong>
+            <span>${bucket.count} ${bucket.count === 1 ? 'person' : 'people'} · ${locTag}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            ${isBurial ? `<a class="map-pin-link" href="${directionsUrl}" target="_blank" rel="noopener noreferrer" title="Open pilgrimage driving directions in Google Maps" style="font-size:11px;white-space:nowrap">🗺️ Directions ↗</a>` : ''}
+            <button type="button" class="icon-btn" id="lmr-close" aria-label="Close location roster" style="width:28px;height:28px">✕</button>
+          </div>
+        </div>
+        ${bucket.count > 8 ? `<input id="lmr-search" class="studio-input" type="search" value="${esc(filterQuery)}" placeholder="Filter ${bucket.count} people in ${esc(bucket.label)}…" style="margin:6px 0 8px" />` : ''}
+        <div class="lmr-list">
+          ${shown.map(item => {
+            const p = item.person;
+            const nm = displayName(p, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false });
+            const life = formatLifespan(p, opts.maskLiving);
+            const fallbackNote = item.locationKind === 'birth-fallback'
+              ? ' (birthplace)'
+              : item.locationKind === 'household'
+                ? ' (with parents)'
+                : item.locationKind === 'death-memorial'
+                  ? ' (place of passing)'
+                  : '';
+            const av = (!opts.maskLiving && p.photoDataUrl)
+              ? `<img src="${p.photoDataUrl}" alt="" />`
+              : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
+            const fagUrl = isBurial
+              ? `https://www.findagrave.com/memorial/search?firstname=${encodeURIComponent((p.given || '').split(' ')[0] || '')}&lastname=${encodeURIComponent(p.surname || '')}`
+              : '';
+            return `<div class="lmr-row">
+              <button type="button" class="lmr-person-btn" data-roster-pid="${esc(p.id)}">
+                <div class="lmr-av ${p.sex === 'F' ? 'is-f' : p.sex === 'M' ? 'is-m' : ''}">${av}</div>
+                <div class="lmr-info">
+                  <strong>${esc(nm)}</strong>
+                  <span>${esc([life, item.placeText + fallbackNote].filter(Boolean).join(' · '))}</span>
+                </div>
+              </button>
+              ${isBurial
+                ? `<a class="lmr-desc-btn" href="${fagUrl}" target="_blank" rel="noopener noreferrer" title="Search Find A Grave memorial for ${esc(nm)}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">🪦</a>`
+                : `<button type="button" class="lmr-desc-btn" data-edit-city-pid="${esc(p.id)}" title="Update current city for ${esc(nm)}">🏡</button>`}
+              <button type="button" class="lmr-desc-btn" data-desc-pid="${esc(p.id)}" title="Map descendants of ${esc(nm)}">🌿</button>
+            </div>`;
+          }).join('')}
+          ${filtered.length > 60 ? `<div class="lmr-more">Showing 60 of ${filtered.length} — type above to narrow.</div>` : ''}
+        </div>
+      `;
+
+      rosterEl.querySelector('#lmr-close')?.addEventListener('click', () => rosterEl.classList.add('hidden'));
+      const inp = rosterEl.querySelector('#lmr-search');
+      if (inp) {
+        inp.addEventListener('input', (e) => {
+          filterQuery = e.target.value;
+          drawRoster();
+          const nextInp = rosterEl.querySelector('#lmr-search');
+          if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(filterQuery.length, filterQuery.length); }
+        });
+      }
+      rosterEl.querySelectorAll('[data-roster-pid]').forEach(btn => {
+        btn.addEventListener('click', () => opts.onSelectPerson?.(btn.dataset.rosterPid));
+      });
+      rosterEl.querySelectorAll('[data-edit-city-pid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          rosterEl.classList.add('hidden');
+          opts.onEditResidence?.(btn.dataset.editCityPid);
+        });
+      });
+      rosterEl.querySelectorAll('[data-desc-pid]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          rosterEl.classList.add('hidden');
+          opts.onFiltersChange?.({ scope: 'descendants', scopePersonId: btn.dataset.descPid });
+        });
+      });
+    };
+
+    rosterEl.classList.remove('hidden');
+    drawRoster();
+    map.easeTo({ center: [bucket.lng, bucket.lat], zoom: Math.max(map.getZoom(), bucket.level === 'country' ? 3.5 : bucket.level === 'region' ? 5.2 : 6.8), duration: 650 });
+  }
+
+  // Place markers according to `filters.groupBy`
+  if (filters.groupBy === 'people') {
+    const clusterMap = new Map();
+    const ordered = [...realPts].sort((a, b) => {
+      const rank = (x) => (x.person.id === selectedId ? 4 : x.person.id === atlasData.rootId ? 3 : x.person.photoDataUrl ? 2 : x.hops <= 2 ? 1 : 0);
+      return rank(b) - rank(a);
+    }).slice(0, 250).reverse();
+
+    for (const item of ordered) {
+      const p = item.person;
+      const key = `${item.geo.lat.toFixed(2)},${item.geo.lng.toFixed(2)}`;
+      const idx = clusterMap.get(key) || 0;
+      clusterMap.set(key, idx + 1);
+
+      const angle = idx * 2.39996;
+      const rad = idx === 0 ? 0 : Math.min(0.32, 0.045 + Math.sqrt(idx) * 0.045);
+      const lng = item.geo.lng + Math.cos(angle) * rad * 1.25;
+      const lat = Math.max(-82, Math.min(82, item.geo.lat + Math.sin(angle) * rad));
+
+      const isRoot = p.id === atlasData.rootId;
+      const isSel = p.id === selectedId;
+      const shownName = displayName(p, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false });
+      const life = formatLifespan(p, opts.maskLiving);
+      const dimmed = Boolean(opts.timeMachineSnap && item.tmInfo && item.tmInfo.status !== 'alive');
+
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = `live-map-pin ${isRoot ? 'is-root' : ''} ${isSel ? 'is-selected' : ''} ${p.sex === 'F' ? 'is-f' : p.sex === 'M' ? 'is-m' : ''} ${dimmed ? 'is-dimmed' : ''}`;
+      el.dataset.personId = p.id;
+      el.title = `${shownName}${life ? ` (${life})` : ''} — ${item.placeText}`;
+      el.setAttribute('aria-label', `${shownName} — ${item.placeText}`);
+
+      const avatarHtml = (!opts.maskLiving && p.photoDataUrl)
+        ? `<img src="${p.photoDataUrl}" alt="" />`
+        : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
+      el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)}</em>`;
+
+      el.addEventListener('click', (e) => { e.stopPropagation(); opts.onSelectPerson?.(p.id); });
+      el.addEventListener('dblclick', (e) => { e.stopPropagation(); opts.onFocusPerson?.(p.id); });
+
+      const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map);
+      markers.set(p.id, { marker: mk, el, lng, lat });
+    }
+  } else if (filters.groupBy === 'heatmap') {
+    // Subtle clickable hotspot labels for top 16 hubs over the GPU heatmap
+    for (const bucket of realBuckets.slice(0, 16)) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'live-map-heat-chip';
+      el.textContent = `${bucket.label.split(',')[0]} · ${bucket.count}`;
+      el.title = `${bucket.label} — ${bucket.count} people (click to view roster)`;
+      el.addEventListener('click', (e) => { e.stopPropagation(); openBucketRoster(bucket); });
+      const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([bucket.lng, bucket.lat]).addTo(map);
+      clusterMarkers.push(mk);
+    }
+  } else {
+    // Grouped Hierarchical Badges ('cities' | 'regions' | 'countries')
+    const orderedBuckets = [...realBuckets].sort((a, b) => a.count - b.count);
+    for (const bucket of orderedBuckets) {
+      if (bucket.count === 1 && bucket.representative) {
+        const item = bucket.representative;
+        const p = item.person;
+        const isRoot = p.id === atlasData.rootId;
+        const isSel = p.id === selectedId;
+        const shownName = displayName(p, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false });
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `live-map-pin ${isRoot ? 'is-root' : ''} ${isSel ? 'is-selected' : ''} ${p.sex === 'F' ? 'is-f' : p.sex === 'M' ? 'is-m' : ''}`;
+        el.dataset.personId = p.id;
+        el.title = `${shownName} — ${bucket.label}`;
+        el.setAttribute('aria-label', `${shownName} — ${bucket.label}`);
+        const avatarHtml = (!opts.maskLiving && p.photoDataUrl)
+          ? `<img src="${p.photoDataUrl}" alt="" />`
+          : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
+        el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)} · ${esc(bucket.label.split(',')[0])}</em>`;
+        el.addEventListener('click', (e) => { e.stopPropagation(); opts.onSelectPerson?.(p.id); });
+        el.addEventListener('dblclick', (e) => { e.stopPropagation(); opts.onFocusPerson?.(p.id); });
+        const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([bucket.lng, bucket.lat]).addTo(map);
+        markers.set(p.id, { marker: mk, el, lng: bucket.lng, lat: bucket.lat });
+      } else {
+        const size = Math.round(Math.min(58, 34 + Math.log2(1 + bucket.count) * 4.8));
+        const shortName = bucket.label.split(',')[0];
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `live-map-cluster ${bucket.hasSelected ? 'is-selected' : ''} ${bucket.hasRoot ? 'is-root' : ''} ${bucket.level === 'country' ? 'is-country' : bucket.level === 'region' ? 'is-region' : ''}`;
+        el.style.width = `${size}px`;
+        el.style.height = `${size}px`;
+        el.title = `${bucket.label} — ${bucket.count} people (click to view list)`;
+        el.setAttribute('aria-label', `${bucket.label}: ${bucket.count} people`);
+        el.innerHTML = `<strong>${bucket.count}</strong><em class="live-map-cluster-label">${esc(shortName)}</em>`;
+        el.addEventListener('click', (e) => { e.stopPropagation(); openBucketRoster(bucket); });
+        const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([bucket.lng, bucket.lat]).addTo(map);
+        clusterMarkers.push(mk);
+      }
+    }
+  }
+
+  // Wire Searchable Anchor Person Combobox inside Filters Popover
+  const anchorSel = containerEl.querySelector('#lmf-anchor-select');
+  if (anchorSel && treePeople.length > 0) {
+    const chosenId = filters.scopePersonId || atlasData.rootId || treePeople[0].id;
+    const chosenPerson = opts.tree?.individuals?.get(chosenId) || treePeople[0];
+    anchorSel.innerHTML = chosenPerson
+      ? `<option value="${esc(chosenPerson.id)}" selected>${esc(displayName(chosenPerson, opts.maskLiving, { usePreferredNames: opts.usePreferredNames !== false }))}</option>`
+      : '';
+    enhancePersonSelect(anchorSel, treePeople, {
+      maskLiving: opts.maskLiving,
+      usePreferredNames: opts.usePreferredNames !== false,
+      placeholder: 'Type any relative’s full name…',
+      onSelect: (pid) => {
+        if (pid) opts.onFiltersChange?.({ scopePersonId: pid });
+      },
+    });
+  }
+
+  // Wire toolbar & filter popover interactions
+  const syncToolbarUI = () => {
+    containerEl.querySelectorAll('[data-bm]').forEach(b => b.classList.toggle('active', b.dataset.bm === basemap));
+    containerEl.querySelector('[data-action="globe"]')?.classList.toggle('active', useGlobe);
+  };
+
+  const setFiltersOpen = (open) => {
+    filtersPanel?.classList.toggle('hidden', !open);
+    filtersBtn?.setAttribute('aria-expanded', String(open));
+    if (open) rosterEl?.classList.add('hidden');
+    opts.onFiltersOpenChange?.(Boolean(open));
+  };
+
+  if (opts.initialFiltersOpen) {
+    filtersPanel?.classList.remove('hidden');
+    filtersBtn?.setAttribute('aria-expanded', 'true');
+  }
+
+  filtersBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFiltersOpen(filtersPanel?.classList.contains('hidden'));
+  });
+  containerEl.querySelector('#lmf-close')?.addEventListener('click', () => setFiltersOpen(false));
+
+  // Quick location toggle on toolbar
+  containerEl.querySelectorAll('[data-loc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.loc;
+      if (next !== filters.locationMode) opts.onFiltersChange?.({ locationMode: next });
+    });
+  });
+
+  // Popover filter buttons
+  containerEl.querySelectorAll('[data-f-loc]').forEach(btn => {
+    btn.addEventListener('click', () => opts.onFiltersChange?.({ locationMode: btn.dataset.fLoc }));
+  });
+  containerEl.querySelectorAll('[data-f-group]').forEach(btn => {
+    btn.addEventListener('click', () => opts.onFiltersChange?.({ groupBy: btn.dataset.fGroup }));
+  });
+  containerEl.querySelectorAll('[data-f-scope]').forEach(btn => {
+    btn.addEventListener('click', () => opts.onFiltersChange?.({ scope: btn.dataset.fScope }));
+  });
+  containerEl.querySelectorAll('[data-f-era]').forEach(btn => {
+    btn.addEventListener('click', () => opts.onFiltersChange?.({ era: btn.dataset.fEra }));
+  });
+  containerEl.querySelector('#lmf-flows-toggle')?.addEventListener('change', (e) => {
+    opts.onFiltersChange?.({ showFlows: Boolean(e.target.checked) });
+  });
+  containerEl.querySelector('#lmf-reset')?.addEventListener('click', () => {
+    opts.onFiltersChange?.({
+      locationMode: 'birth',
+      scope: 'all',
+      scopePersonId: null,
+      groupBy: 'cities',
+      era: 'all',
+      showFlows: true,
+    });
+  });
+
+  containerEl.querySelectorAll('[data-bm]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.bm;
+      if (next === basemap) return;
+      basemap = next;
+      syncToolbarUI();
+      map.setStyle(buildMapLibreStyle(basemap, isDark));
+      opts.onBasemapChange?.(basemap);
+    });
+  });
+
+  containerEl.querySelector('[data-action="globe"]')?.addEventListener('click', () => {
+    useGlobe = !useGlobe;
+    syncToolbarUI();
+    applyGlobeProjection(map, useGlobe, isDark, basemap);
+    map.easeTo({ pitch: useGlobe ? 28 : 0, duration: 550 });
+  });
+
+  containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 280 }));
+  containerEl.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => map.zoomOut({ duration: 280 }));
+  containerEl.querySelector('[data-action="fit"]')?.addEventListener('click', () => fitBoundsToAll(true));
+
+  map.on('click', () => {
+    setFiltersOpen(false);
+    rosterEl?.classList.add('hidden');
+  });
+
+  return {
+    getBasemap: () => basemap,
+    setSelected(pid) {
+      selectedId = pid;
+      for (const [id, info] of markers.entries()) {
+        info.el.classList.toggle('is-selected', id === pid);
+      }
+      const target = pid ? markers.get(pid) : null;
+      if (target) {
+        map.flyTo({
+          center: [target.lng, target.lat],
+          zoom: Math.max(map.getZoom(), 5.5),
+          pitch: useGlobe ? 34 : 18,
+          duration: 850,
+        });
+      }
+    },
+    updateTheme(nextDark) {
+      if (Boolean(nextDark) === isDark) return;
+      isDark = Boolean(nextDark);
+      if (basemap === 'atlas') map.setStyle(buildMapLibreStyle(basemap, isDark));
+    },
+    zoomIn: () => map.zoomIn({ duration: 280 }),
+    zoomOut: () => map.zoomOut({ duration: 280 }),
+    fitAll: () => fitBoundsToAll(true),
+    resize: () => { try { map.resize(); } catch {} },
+    destroy() {
+      try {
+        for (const info of markers.values()) info.marker.remove();
+        for (const cm of clusterMarkers) cm.remove();
+        markers.clear();
+        clusterMarkers.length = 0;
+        map.remove();
+      } catch {}
+    },
+  };
+}
+
+/**
+ * 2) Cinematic 3D Flyover Engine for Animated Trip Replay (Google Earth-style camera swoops!)
+ */
+export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
+  const gl = typeof window !== 'undefined' ? window.maplibregl : null;
+  const stops = (trip?.stops || []).filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
+  if (!gl || !containerEl || trip?.mapTheme === 'middle-earth' || stops.length === 0) return null;
+
+  let basemap = opts.basemap || 'atlas';
+  let useGlobe = opts.useGlobe !== false;
+  let cinematicFly = opts.cinematicFly !== false;
+  let activeIdx = Math.max(0, Math.min(stops.length - 1, opts.activeIdx || 0));
+  const showConvergence = opts.showConvergence !== false;
+
+  containerEl.innerHTML = `
+    <div class="trip-gl-stage">
+      <div class="trip-gl-canvas"></div>
+      <div class="trip-gl-toolbar">
+        <div class="live-map-seg">
+          <button type="button" class="live-map-btn ${basemap === 'atlas' ? 'active' : ''}" data-bm="atlas">Atlas</button>
+          <button type="button" class="live-map-btn ${basemap === 'satellite' ? 'active' : ''}" data-bm="satellite">Satellite</button>
+          <button type="button" class="live-map-btn ${basemap === 'terrain' ? 'active' : ''}" data-bm="terrain">Terrain</button>
+        </div>
+        <div class="live-map-seg">
+          <button type="button" class="live-map-btn" data-action="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" class="live-map-btn" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+        <button type="button" class="live-map-btn live-map-pill ${useGlobe ? 'active' : ''}" data-action="globe" title="Toggle 3D Globe">🌐 3D</button>
+        <button type="button" class="live-map-btn live-map-pill ${cinematicFly ? 'active' : ''}" data-action="fly" title="Toggle cinematic camera flyover">🎬 Fly</button>
+        <button type="button" class="live-map-btn live-map-pill" data-action="fit" title="Overview entire route">⟲ All</button>
+      </div>
+      <div class="trip-gl-badge" id="trip-gl-badge"></div>
+    </div>
+  `;
+
+  const mapDiv = containerEl.querySelector('.trip-gl-canvas');
+  const badgeEl = containerEl.querySelector('#trip-gl-badge');
+  const firstStop = stops[activeIdx] || stops[0];
+
+  let map;
+  try {
+    map = new gl.Map({
+      container: mapDiv,
+      style: buildMapLibreStyle(basemap, false),
+      center: [firstStop.lng, firstStop.lat],
+      zoom: 5.5,
+      pitch: useGlobe && cinematicFly ? 42 : 0,
+      scrollZoom: true,
+      dragPan: true,
+      touchZoomRotate: true,
+      doubleClickZoom: true,
+      attributionControl: true,
+    });
+  } catch {
+    containerEl.innerHTML = '';
+    return null;
+  }
+
+  const buildRouteFeatures = (uptoIdx) => {
+    const fullFeatures = [];
+    const doneFeatures = [];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const a = stops[i];
+      const b = stops[i + 1];
+      const coords = computeGeodesicArc(a.lat, a.lng, b.lat, b.lng, 36);
+      if (coords.length < 2) continue;
+      const feat = { type: 'Feature', properties: { idx: i }, geometry: { type: 'LineString', coordinates: coords } };
+      fullFeatures.push(feat);
+      if (i < uptoIdx) doneFeatures.push(feat);
+    }
+
+    const convFeatures = [];
+    if (showConvergence && Array.isArray(trip.convergenceHomes) && stops[0]) {
+      for (const h of trip.convergenceHomes) {
+        if (typeof h.lat !== 'number' || typeof h.lng !== 'number') continue;
+        const coords = computeGeodesicArc(h.lat, h.lng, stops[0].lat, stops[0].lng, 32);
+        if (coords.length >= 2) {
+          convFeatures.push({ type: 'Feature', properties: { name: h.name || '' }, geometry: { type: 'LineString', coordinates: coords } });
+        }
+      }
+    }
+    return {
+      full: { type: 'FeatureCollection', features: fullFeatures },
+      done: { type: 'FeatureCollection', features: doneFeatures },
+      conv: { type: 'FeatureCollection', features: convFeatures },
+    };
+  };
+
+  const applyRouteLayers = () => {
+    applyGlobeProjection(map, useGlobe, false, basemap);
+    const data = buildRouteFeatures(activeIdx);
+    const hi = basemap === 'satellite';
+
+    const upsert = (srcId, fc) => {
+      if (!map.getSource(srcId)) map.addSource(srcId, { type: 'geojson', data: fc });
+      else map.getSource(srcId).setData(fc);
+    };
+    upsert('trip-route-full', data.full);
+    upsert('trip-route-done', data.done);
+    upsert('trip-conv-arcs', data.conv);
+
+    if (!map.getLayer('trip-conv-layer')) {
+      map.addLayer({
+        id: 'trip-conv-layer',
+        type: 'line',
+        source: 'trip-conv-arcs',
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': '#D4A847', 'line-width': 2.2, 'line-dasharray': [2.2, 1.5], 'line-opacity': 0.85 },
+      });
+    }
+    if (!map.getLayer('trip-full-layer')) {
+      map.addLayer({
+        id: 'trip-full-layer',
+        type: 'line',
+        source: 'trip-route-full',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': hi ? '#E2E8F0' : '#7C725D', 'line-width': 2.4, 'line-dasharray': [2.2, 2], 'line-opacity': 0.72 },
+      });
+    }
+    if (!map.getLayer('trip-done-layer')) {
+      map.addLayer({
+        id: 'trip-done-layer',
+        type: 'line',
+        source: 'trip-route-done',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': hi ? '#34D399' : '#1E4237', 'line-width': 4.0, 'line-opacity': 0.95 },
+      });
+    }
+  };
+
+  map.on('style.load', applyRouteLayers);
+
+  // Stop & convergence markers
+  const stopMarkers = [];
+  stops.forEach((st, idx) => {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `trip-gl-dot ${idx === activeIdx ? 'active' : idx < activeIdx ? 'done' : ''}`;
+    el.title = `${idx + 1}. ${st.title}`;
+    el.innerHTML = idx === activeIdx ? `<span>${st.mode?.emoji || '📍'}</span>` : `<span>${idx + 1}</span>`;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      opts.onPickStop?.(idx);
+    });
+    const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([st.lng, st.lat]).addTo(map);
+    stopMarkers.push({ mk, el, stop: st });
+  });
+
+  const convMarkers = [];
+  if (showConvergence && Array.isArray(trip.convergenceHomes)) {
+    for (const h of trip.convergenceHomes) {
+      if (typeof h.lat !== 'number' || typeof h.lng !== 'number') continue;
+      const el = document.createElement('div');
+      el.className = 'trip-gl-home';
+      el.title = h.name || 'Origin';
+      el.innerHTML = `<i></i><span>${esc((h.name || '').split('(')[0].trim())}</span>`;
+      convMarkers.push(new gl.Marker({ element: el, anchor: 'center' }).setLngLat([h.lng, h.lat]).addTo(map));
+    }
+  }
+
+  const updateStopVisuals = (idx) => {
+    activeIdx = Math.max(0, Math.min(stops.length - 1, idx));
+    stopMarkers.forEach(({ el, stop }, i) => {
+      el.classList.toggle('active', i === activeIdx);
+      el.classList.toggle('done', i < activeIdx);
+      el.innerHTML = i === activeIdx ? `<span>${stop.mode?.emoji || '📍'}</span>` : `<span>${i + 1}</span>`;
+    });
+    const cur = stops[activeIdx];
+    if (badgeEl && cur) {
+      badgeEl.innerHTML = `<strong>${cur.mode?.emoji || '📍'} ${esc(cur.title)}</strong>${cur.date ? `<span>${esc(cur.date)}</span>` : ''}`;
+    }
+    if (map.isStyleLoaded() && map.getSource('trip-route-done')) {
+      map.getSource('trip-route-done').setData(buildRouteFeatures(activeIdx).done);
+    }
+  };
+
+  const fitAllStops = (animate = true) => {
+    const b = new gl.LngLatBounds();
+    for (const st of stops) b.extend([st.lng, st.lat]);
+    if (showConvergence && Array.isArray(trip.convergenceHomes)) {
+      for (const h of trip.convergenceHomes) {
+        if (typeof h.lat === 'number' && typeof h.lng === 'number') b.extend([h.lng, h.lat]);
+      }
+    }
+    map.fitBounds(b, { padding: { top: 58, bottom: 48, left: 46, right: 46 }, maxZoom: 9, duration: animate ? 900 : 0, pitch: useGlobe ? 22 : 0 });
+  };
+
+  const flyToStop = (idx, animate = true) => {
+    updateStopVisuals(idx);
+    const cur = stops[activeIdx];
+    if (!cur) return;
+    if (!cinematicFly) {
+      if (animate) map.easeTo({ center: [cur.lng, cur.lat], duration: 600 });
+      return;
+    }
+    const prev = activeIdx > 0 ? stops[activeIdx - 1] : null;
+    const next = activeIdx < stops.length - 1 ? stops[activeIdx + 1] : null;
+    const miles = cur.milesFromPrev || 0;
+    const targetZoom = miles > 1800 ? 4.4 : miles > 500 ? 5.6 : miles > 120 ? 7.0 : 8.4;
+    let bearing = 0;
+    if (prev && (prev.lat !== cur.lat || prev.lng !== cur.lng)) {
+      const b = computeBearing(prev.lat, prev.lng, cur.lat, cur.lng);
+      // Gentle subtle heading tilt (-22° to +22°) so labels stay upright & readable!
+      bearing = Math.max(-24, Math.min(24, ((b + 180) % 360 - 180) * 0.14));
+    } else if (next) {
+      const b = computeBearing(cur.lat, cur.lng, next.lat, next.lng);
+      bearing = Math.max(-24, Math.min(24, ((b + 180) % 360 - 180) * 0.14));
+    }
+
+    map.flyTo({
+      center: [cur.lng, cur.lat],
+      zoom: targetZoom,
+      pitch: useGlobe ? 44 : 26,
+      bearing,
+      speed: 0.95,
+      curve: 1.48,
+      essential: true,
+      duration: animate ? 1350 : 0,
+    });
+  };
+
+  map.once('load', () => {
+    updateStopVisuals(activeIdx);
+    if (stops.length > 1 && activeIdx === 0) {
+      fitAllStops(false);
+    } else {
+      flyToStop(activeIdx, false);
+    }
+  });
+
+  // Wire map corner controls
+  const syncBtns = () => {
+    containerEl.querySelectorAll('[data-bm]').forEach(b => b.classList.toggle('active', b.dataset.bm === basemap));
+    containerEl.querySelector('[data-action="globe"]')?.classList.toggle('active', useGlobe);
+    containerEl.querySelector('[data-action="fly"]')?.classList.toggle('active', cinematicFly);
+  };
+  containerEl.querySelectorAll('[data-bm]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      basemap = btn.dataset.bm;
+      syncBtns();
+      map.setStyle(buildMapLibreStyle(basemap, false));
+    });
+  });
+  containerEl.querySelector('[data-action="globe"]')?.addEventListener('click', () => {
+    useGlobe = !useGlobe;
+    syncBtns();
+    applyGlobeProjection(map, useGlobe, false, basemap);
+    map.easeTo({ pitch: useGlobe ? 42 : 0, duration: 500 });
+  });
+  containerEl.querySelector('[data-action="fly"]')?.addEventListener('click', () => {
+    cinematicFly = !cinematicFly;
+    syncBtns();
+    if (cinematicFly) flyToStop(activeIdx, true);
+    else fitAllStops(true);
+  });
+  containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 280 }));
+  containerEl.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => map.zoomOut({ duration: 280 }));
+  containerEl.querySelector('[data-action="fit"]')?.addEventListener('click', () => fitAllStops(true));
+
+  return {
+    focusStop: (idx, animate = true) => flyToStop(idx, animate),
+    zoomIn: () => map.zoomIn({ duration: 280 }),
+    zoomOut: () => map.zoomOut({ duration: 280 }),
+    fitAll: () => fitAllStops(true),
+    resize: () => { try { map.resize(); } catch {} },
+    destroy() {
+      try {
+        for (const s of stopMarkers) s.mk.remove();
+        for (const m of convMarkers) m.remove();
+        map.remove();
+      } catch {}
+    },
+  };
+}

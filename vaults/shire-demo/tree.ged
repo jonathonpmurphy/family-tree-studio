@@ -1,10 +1,4 @@
-/**
- * demo-shire.js — Built-in Tolkien Shire Demo GEDCOM (Baggins · Took · Brandybuck · Gamgee).
- * Keeps the public GitHub Pages app 100% free of private family data while greeting
- * visitors with a playful Tolkien Shire Easter egg on first launch.
- */
-
-export const SHIRE_DEMO_GEDCOM = `0 HEAD
+0 HEAD
 1 SOUR Red Book of Westmarch
 2 NAME Red Book of Westmarch (Shire Archive)
 2 _TREE The Shire — Baggins & Took Lineage
@@ -60,6 +54,7 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 DEAT
 2 DATE 1380
 2 PLAC Brandywine River, Buckland, The Shire
+2 CAUS Boating accident on the Brandywine River
 2 SOUR @S4@
 1 NOTE Known across the Westfarthing for his warmth and fondness for hearty suppers at Brandy Hall with his father-in-law, the Master of Buckland.
 1 FAMC @F2@
@@ -76,6 +71,7 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 DEAT
 2 DATE 1380
 2 PLAC Brandywine River, Buckland, The Shire
+2 CAUS Boating accident on the Brandywine River
 2 SOUR @S4@
 1 NOTE Youngest daughter of Gorbadoc Brandybuck and Mirabella Took; first cousin once removed to Bilbo Baggins.
 1 FAMC @F3@
@@ -113,6 +109,7 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 NAME Gorbadoc /Brandybuck/
 2 GIVN Gorbadoc
 2 SURN Brandybuck
+2 NICK Broadbelt
 1 SEX M
 1 BIRT
 2 DATE 1260
@@ -204,6 +201,7 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 NAME Gerontius /Took/
 2 GIVN Gerontius
 2 SURN Took
+2 NICK The Old Took
 1 SEX M
 1 BIRT
 2 DATE 1190
@@ -429,6 +427,8 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 NAME Meriadoc /Brandybuck/
 2 GIVN Meriadoc
 2 SURN Brandybuck
+2 NICK Merry
+2 _PREF Merry
 1 SEX M
 1 BIRT
 2 DATE 1382
@@ -522,6 +522,8 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 NAME Peregrin /Took/
 2 GIVN Peregrin
 2 SURN Took
+2 NICK Pippin
+2 _PREF Pippin
 1 SEX M
 1 BIRT
 2 DATE 1390
@@ -600,6 +602,8 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 1 NAME Samwise /Gamgee/
 2 GIVN Samwise
 2 SURN Gamgee
+2 NICK Sam
+2 _PREF Sam
 1 SEX M
 1 BIRT
 2 DATE 6 Apr 1380
@@ -759,4 +763,3 @@ export const SHIRE_DEMO_GEDCOM = `0 HEAD
 2 DATE 1 May 1420
 2 PLAC Hobbiton, The Shire
 0 TRLR
-`;

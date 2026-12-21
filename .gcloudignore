@@ -1,0 +1,13 @@
+.git/
+.gitignore
+.env*
+.firebaserc
+firebase-applet-config.json
+dist/
+tests/
+templates/
+scripts/
+node_modules/
+__pycache__/
+*.pyc
+README.md

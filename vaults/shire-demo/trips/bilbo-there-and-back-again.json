@@ -1,0 +1,192 @@
+{
+  "id": "hobbit-there-and-back-again",
+  "title": "There and Back Again — Bilbo's Quest of Erebor",
+  "subtitle": "S.R. 1341 – 1342 (T.A. 2941 – 2942) · 10 Iconic Stops Across Middle-earth",
+  "mapTheme": "middle-earth",
+  "participants": [
+    "@I21@"
+  ],
+  "companionsLabel": "Bilbo Baggins, Gandalf & Thorin Oakenshield's Company",
+  "convergenceHomes": [
+    {
+      "name": "Bilbo Baggins",
+      "from": "Bag End, Hobbiton",
+      "x": 14,
+      "y": 46
+    },
+    {
+      "name": "Thorin & Company",
+      "from": "Blue Mountains (Ered Luin)",
+      "x": 6,
+      "y": 38
+    },
+    {
+      "name": "Gandalf the Grey",
+      "from": "Bree & Eriador",
+      "x": 25,
+      "y": 44
+    }
+  ],
+  "stops": [
+    {
+      "id": "h1",
+      "title": "Bag End & The Green Dragon, Bywater",
+      "region": "The Shire",
+      "date": "27 Apr 1341",
+      "chapter": "Ch. 1–2 · An Unexpected Party",
+      "mode": {
+        "id": "pony",
+        "label": "By Pony",
+        "emoji": "🐴"
+      },
+      "x": 14,
+      "y": 46,
+      "story": "After an unforgettable tea with thirteen Dwarves, Bilbo sprints down the Hill without hat or pocket-handkerchief to join Thorin & Company at the Green Dragon Inn.",
+      "highlight": "Left Bag End on his first adventure at age 50."
+    },
+    {
+      "id": "h2",
+      "title": "The Trollshaws",
+      "region": "Eastern Eriador",
+      "date": "28 May 1341",
+      "chapter": "Ch. 2 · Roast Mutton",
+      "mode": {
+        "id": "pony",
+        "label": "By Pony",
+        "emoji": "🐴"
+      },
+      "x": 31,
+      "y": 41,
+      "story": "Bilbo tries his hand as official burglar against three stone-trolls (Tom, Bert & William). Gandalf delays them until dawn turns them to stone — revealing the Elven blade Sting in their hoard.",
+      "highlight": "Discovered the Gondolin Elven-knife later named Sting."
+    },
+    {
+      "id": "h3",
+      "title": "Rivendell (The Last Homely House)",
+      "region": "Valley of Imladris",
+      "date": "4 – 22 Jun 1341",
+      "chapter": "Ch. 3 · A Short Rest",
+      "mode": {
+        "id": "pony",
+        "label": "By Pony",
+        "emoji": "🐴"
+      },
+      "x": 42,
+      "y": 39,
+      "story": "Lord Elrond welcomes the company for a peaceful Midsummer fortnight and deciphers the hidden moon-letters on Thrór's map, revealing the secret keyhole on Durin's Day.",
+      "highlight": "Elrond reads the moon-letters on Midyear's Day."
+    },
+    {
+      "id": "h4",
+      "title": "High Pass & Goblin-town",
+      "region": "The Misty Mountains",
+      "date": "16 – 18 Jul 1341",
+      "chapter": "Ch. 4–5 · Riddles in the Dark",
+      "mode": {
+        "id": "walk",
+        "label": "On Foot",
+        "emoji": "🚶"
+      },
+      "x": 50,
+      "y": 36,
+      "story": "Sheltering from a thunder-battle, the company is captured by Goblins. Lost alone in the dark, Bilbo finds a plain gold ring, outwits Gollum in a game of riddles, and spares him out of pity.",
+      "highlight": "Found the One Ring & won the Riddle Game."
+    },
+    {
+      "id": "h5",
+      "title": "The Carrock & Beorn's Hall",
+      "region": "Vales of Anduin",
+      "date": "19 – 22 Jul 1341",
+      "chapter": "Ch. 6–7 · Queer Lodgings",
+      "mode": {
+        "id": "eagle",
+        "label": "Giant Eagles",
+        "emoji": "🦅"
+      },
+      "x": 59,
+      "y": 34,
+      "story": "Trapped atop burning pines by Wargs and Goblins, the company is swept through the night sky by the Lord of the Eagles to the Carrock, then hosted by the skin-changer Beorn.",
+      "highlight": "Rescued by the Great Eagles & outfitted with fresh ponies by Beorn."
+    },
+    {
+      "id": "h6",
+      "title": "Mirkwood & the Spider Clearing",
+      "region": "Greenwood the Great",
+      "date": "16 Aug – 1 Sep 1341",
+      "chapter": "Ch. 8 · Flies and Spiders",
+      "mode": {
+        "id": "walk",
+        "label": "On Foot",
+        "emoji": "🚶"
+      },
+      "x": 69,
+      "y": 37,
+      "story": "Without Gandalf, the travelers stray off the Elf-path into dark Mirkwood. Bilbo climbs above the canopy to spot blue butterflies, names his sword Sting, and single-handedly rescues the Dwarves from giant spiders.",
+      "highlight": "Bilbo earns the Dwarves' respect as their bravest rescuer."
+    },
+    {
+      "id": "h7",
+      "title": "Woodland Realm → Forest River",
+      "region": "Halls of Thranduil",
+      "date": "22 Sep 1341",
+      "chapter": "Ch. 9 · Barrels Out of Bond",
+      "mode": {
+        "id": "barrel",
+        "label": "River Barrels",
+        "emoji": "🛢️"
+      },
+      "x": 76,
+      "y": 31,
+      "story": "Captured by the Wood-elves, the Dwarves sit locked in Thranduil's caverns until invisible Bilbo steals the jailer's keys, packs all thirteen Dwarves into empty wine barrels, and rides the rapids downstream.",
+      "highlight": "The legendary barrel escape down the Forest River."
+    },
+    {
+      "id": "h8",
+      "title": "Lake-town (Esgaroth)",
+      "region": "The Long Lake",
+      "date": "24 Sep – 10 Oct 1341",
+      "chapter": "Ch. 10 · A Warm Welcome",
+      "mode": {
+        "id": "boat",
+        "label": "By Boat",
+        "emoji": "⛵"
+      },
+      "x": 82,
+      "y": 36,
+      "story": "Waterlogged barrels float into the wooden stilt-town of Esgaroth, where ancient songs of the King under the Mountain are revived and the townsfolk equip the company with boats and supplies.",
+      "highlight": "First clear glimpse of the Lonely Mountain rising on the horizon."
+    },
+    {
+      "id": "h9",
+      "title": "Erebor — The Lonely Mountain",
+      "region": "Kingdom Under the Mountain",
+      "date": "22 Oct – Nov 1341",
+      "chapter": "Ch. 11–17 · Smaug & Five Armies",
+      "mode": {
+        "id": "walk",
+        "label": "On Foot",
+        "emoji": "🚶"
+      },
+      "x": 87,
+      "y": 24,
+      "story": "On Durin's Day the last autumn sun unlocks the Secret Door. Bilbo steals a golden cup from Smaug, discovers the dragon's bare patch, receives his Mithril Coat, and helps broker peace before the Battle of Five Armies.",
+      "highlight": "Smaug defeated by Bard of Dale; Erebor reclaimed."
+    },
+    {
+      "id": "h10",
+      "title": "Home Again — Bag End, Hobbiton",
+      "region": "The Shire",
+      "date": "22 Jun 1342",
+      "chapter": "Ch. 19 · The Last Stage",
+      "mode": {
+        "id": "pony",
+        "label": "Home by Pony",
+        "emoji": "🐴"
+      },
+      "x": 14,
+      "y": 46,
+      "story": "Returning west with Gandalf and two small chests of treasure, Bilbo arrives at Bag End mid-auction just in time to reclaim his silver spoons from Lobelia Sackville-Baggins — and begin writing his memoir.",
+      "highlight": "Returned 14 months later as a changed Hobbit with a lifetime of stories."
+    }
+  ]
+}

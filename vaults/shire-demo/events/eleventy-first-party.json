@@ -1,0 +1,15 @@
+[
+  {
+    "id": "evt-eleventy-first",
+    "title": "Bilbo's Eleventy-First & Frodo's Thirty-Third Birthday Feast",
+    "date": "22 Sep 1401",
+    "location": "The Party Field, Bag End, Hobbiton, The Shire",
+    "hostIds": ["@I21@", "@I1@"],
+    "guestIds": ["@I21@", "@I1@", "@I37@", "@I38@", "@I26@", "@I32@", "@I22@", "@I24@", "@I25@", "@I30@", "@I31@"],
+    "petNames": ["Bill the Pony"],
+    "description": "A grand open-air marquee beneath the Party Tree celebrating 144 combined years with Gandalf's legendary dragon fireworks, speeches, lanterns, and mountains of seed-cakes.",
+    "liveAlbumUrl": "",
+    "rsvpNote": "144 guests of special magnificence — households automatically deduplicated for invitations.",
+    "convergenceTripId": "hobbit-there-and-back-again"
+  }
+]

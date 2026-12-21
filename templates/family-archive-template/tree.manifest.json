@@ -1,0 +1,39 @@
+{
+  "schema": "family-tree-studio.vault.v1",
+  "vaultId": "my-family-archive",
+  "title": "My Family Archive",
+  "defaultRootId": null,
+  "defaultTheme": "parchment",
+  "crestPack": "classic",
+  "access": {
+    "admins": ["owner@example.com"],
+    "defaultMemberRole": "contributor",
+    "requirePrApproval": true
+  },
+  "modules": {
+    "pets": true,
+    "ancestryLinks": true,
+    "mapsAndStreetView": true,
+    "veteransRoll": true,
+    "groupTimeline": true,
+    "timeMachine": true,
+    "trips": true,
+    "works": true,
+    "heirlooms": true,
+    "dnaSummary": true
+  },
+  "files": {
+    "gedcom": "tree.ged",
+    "patches": [],
+    "stories": [],
+    "pets": [],
+    "works": [],
+    "heirlooms": [],
+    "dna": [],
+    "relations": [],
+    "trips": [],
+    "portraits": {},
+    "gallery": []
+  },
+  "createdAt": "2026-12-21T00:00:00Z"
+}

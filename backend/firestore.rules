@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Allowlisted private family vaults & Admin Group membership
+    match /vaults/{vaultId} {
+      allow read: if request.auth != null
+        && exists(/databases/$(database)/documents/vaults/$(vaultId)/members/$(request.auth.token.email));
+      allow write: if false;
+
+      match /members/{memberEmail} {
+        allow read: if request.auth != null
+          && (request.auth.token.email == memberEmail
+              || get(/databases/$(database)/documents/vaults/$(vaultId)/members/$(request.auth.token.email)).data.role == 'admin');
+        allow write: if request.auth != null
+          && get(/databases/$(database)/documents/vaults/$(vaultId)/members/$(request.auth.token.email)).data.role == 'admin';
+      }
+    }
+
+    // Dynamic Short QR Presets (contain ONLY opaque vault IDs & view styles — never private names)
+    match /shares/{shareCode} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // Per-user personal display preferences (theme, crest, hidden tree toggles)
+    match /user_prefs/{userEmail} {
+      allow read, write: if request.auth != null && request.auth.token.email == userEmail;
+    }
+  }
+}
