@@ -146,6 +146,7 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
   }
 
   return {
+    hasToken: Boolean(token),
     async getRawFile(repo, filePath, ref = 'main') {
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const res = await fetcher(`${apiBase}/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, {

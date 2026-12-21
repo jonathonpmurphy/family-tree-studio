@@ -53,6 +53,9 @@ import {
   initFirebaseFromServer,
   onFirebaseUserChange,
   getFirebaseAuthState,
+  signInWithFirebaseGoogle,
+  signOutFirebase,
+  renderGoogleBrandButtonHtml,
 } from '../integrations/google-workspace.js';
 import { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng } from '../core/geo-atlas.js';
 import {
@@ -273,6 +276,13 @@ const els = {
   lightboxImg: document.getElementById('lightbox-img'),
   lightboxSetPortraitBtn: document.getElementById('lightbox-set-portrait-btn'),
   lightboxCloseBtn: document.getElementById('lightbox-close-btn'),
+  vaultGateOverlay: document.getElementById('vault-gate-overlay'),
+  vaultGateTitle: document.getElementById('vault-gate-title'),
+  vaultGateSubtitle: document.getElementById('vault-gate-subtitle'),
+  vaultGateStatus: document.getElementById('vault-gate-status'),
+  vaultGateActions: document.getElementById('vault-gate-actions'),
+  vaultGateOpenGed: document.getElementById('vault-gate-open-ged'),
+  vaultGateDemoBtn: document.getElementById('vault-gate-demo-btn'),
   toast: document.getElementById('toast'),
 };
 
@@ -1486,6 +1496,205 @@ function getGuidedTour() {
   return guidedTour;
 }
 
+/* ---------- Private Archive QR Landing Card & Auto-Unlock ---------- */
+let pendingPrivateGate = null; // { vaultIds: string[], linkSpec, meta: { title, repoConnected } | null }
+let unlockingPrivateVaults = false;
+
+function formatVaultSlugTitle(slug) {
+  return String(slug || 'Private Family Archive')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function getApiBaseOrigin() {
+  return bridgeClient.getBridgeUrl() || (typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? window.location.origin : '');
+}
+
+function setVaultGateStatus(msg = '') {
+  if (!els.vaultGateStatus) return;
+  if (!msg) {
+    els.vaultGateStatus.textContent = '';
+    els.vaultGateStatus.classList.add('hidden');
+  } else {
+    els.vaultGateStatus.textContent = msg;
+    els.vaultGateStatus.classList.remove('hidden');
+  }
+}
+
+function closeVaultGate() {
+  pendingPrivateGate = null;
+  setVaultGateStatus('');
+  els.vaultGateOverlay?.classList.add('hidden');
+}
+
+function renderVaultGateActions({ busy = false, notAllowlistedEmail = '' } = {}) {
+  if (!els.vaultGateActions) return;
+  const fb = getFirebaseAuthState();
+
+  if (busy) {
+    els.vaultGateActions.innerHTML = `<button class="btn-pill btn-pill-primary" type="button" disabled style="min-width:210px">Unlocking Private Archive…</button>`;
+    return;
+  }
+
+  if (notAllowlistedEmail) {
+    els.vaultGateActions.innerHTML = `
+      <button id="vault-gate-switch-btn" class="btn-pill btn-pill-primary" type="button">Sign Out &amp; Try Another Google Account</button>
+    `;
+    els.vaultGateActions.querySelector('#vault-gate-switch-btn')?.addEventListener('click', async () => {
+      await signOutFirebase();
+      bridgeClient.setSession(null, null);
+      syncAccountBadge();
+      setVaultGateStatus('');
+      renderVaultGateActions({ busy: false });
+    });
+    return;
+  }
+
+  if (fb.user && bridgeClient.idToken) {
+    els.vaultGateActions.innerHTML = `
+      <button id="vault-gate-retry-btn" class="btn-pill btn-pill-primary" type="button">Unlock as ${escHtml(fb.user.displayName || fb.user.email)}</button>
+    `;
+    els.vaultGateActions.querySelector('#vault-gate-retry-btn')?.addEventListener('click', () => {
+      unlockPendingPrivateVaults();
+    });
+    return;
+  }
+
+  els.vaultGateActions.innerHTML = renderGoogleBrandButtonHtml('vault-gate-signin-btn', 'Sign in with Google to Unlock');
+  els.vaultGateActions.querySelector('#vault-gate-signin-btn')?.addEventListener('click', async () => {
+    setVaultGateStatus('');
+    renderVaultGateActions({ busy: true });
+    try {
+      const res = await signInWithFirebaseGoogle();
+      if (res?.redirected) return;
+      const apiOrigin = getApiBaseOrigin();
+      if (apiOrigin && !bridgeClient.isConfigured()) bridgeClient.setBridgeUrl(apiOrigin);
+      bridgeClient.setSession(res.idToken, res.user);
+      syncAccountBadge();
+      await unlockPendingPrivateVaults();
+    } catch (err) {
+      setVaultGateStatus(err?.message || 'Google Sign-In did not complete. Please try again.');
+      renderVaultGateActions({ busy: false });
+    }
+  });
+}
+
+async function openVaultGate(vaultIds = [], linkSpec = null) {
+  if (!els.vaultGateOverlay || !vaultIds.length) return;
+  const primaryId = vaultIds[0];
+  pendingPrivateGate = { vaultIds: [...vaultIds], linkSpec, meta: null };
+
+  if (els.vaultGateTitle) els.vaultGateTitle.textContent = formatVaultSlugTitle(primaryId);
+  if (els.vaultGateSubtitle) {
+    els.vaultGateSubtitle.textContent = vaultIds.length > 1
+      ? `This invitation links ${vaultIds.length} private family archives. Sign in with your allowlisted Google account to unlock them securely.`
+      : 'This family archive is private and invite-only. Sign in with your allowlisted Google account to unlock portraits, stories, and interactive timelines.';
+  }
+  setVaultGateStatus('');
+  renderVaultGateActions({ busy: false });
+  els.vaultGateOverlay.classList.remove('hidden');
+
+  const apiBase = getApiBaseOrigin();
+  if (apiBase) {
+    try {
+      const res = await fetch(`${apiBase}/api/vaults/${encodeURIComponent(primaryId)}/public-meta`);
+      if (res.ok && pendingPrivateGate?.vaultIds?.[0] === primaryId) {
+        const meta = await res.json();
+        pendingPrivateGate.meta = meta;
+        if (meta.title && els.vaultGateTitle) els.vaultGateTitle.textContent = meta.title;
+      }
+    } catch {}
+  }
+
+  // If already signed in via restored Firebase session, unlock automatically!
+  if (bridgeClient.idToken) {
+    unlockPendingPrivateVaults();
+  }
+}
+
+async function unlockPrivateVaultById(vaultId, { memberRecord = null, linkSpec = null, silent = false } = {}) {
+  const apiOrigin = getApiBaseOrigin();
+  if (apiOrigin && !bridgeClient.isConfigured()) bridgeClient.setBridgeUrl(apiOrigin);
+  if (!bridgeClient.isConfigured() || !bridgeClient.idToken) {
+    showToast('Sign in with Google first to open private archives.');
+    return null;
+  }
+
+  if (!silent) showToast(`Unlocking ${memberRecord?.title || vaultId}…`);
+  const baseUrl = bridgeClient.vaultFileBaseUrl(vaultId);
+  const entry = await registry.loadRemoteVault(baseUrl, { fetcher: bridgeClient.getAuthFetcher() });
+  entry.kind = 'private';
+  if (memberRecord?.title && entry.label === vaultId) entry.label = memberRecord.title;
+  activateVaultEntry(entry, true);
+
+  const targetRoot = linkSpec?.rootId || memberRecord?.personId || null;
+  if (targetRoot && state.tree?.individuals.has(targetRoot)) {
+    centerTreeOn(targetRoot, false);
+  }
+  if (!silent) {
+    showToast(`Unlocked ${entry.label} (${entry.tree.stats.people.toLocaleString()} people)!`);
+  }
+  return entry;
+}
+
+async function unlockPendingPrivateVaults(existingMe = null) {
+  if (unlockingPrivateVaults || !pendingPrivateGate || !bridgeClient.idToken) return false;
+  const gate = pendingPrivateGate;
+  unlockingPrivateVaults = true;
+  renderVaultGateActions({ busy: true });
+  setVaultGateStatus('');
+
+  try {
+    const apiOrigin = getApiBaseOrigin();
+    if (apiOrigin && !bridgeClient.isConfigured()) bridgeClient.setBridgeUrl(apiOrigin);
+    const me = existingMe || await bridgeClient.getMe();
+    const allowed = Array.isArray(me?.vaults) ? me.vaults : [];
+    const matched = gate.vaultIds
+      .map(id => allowed.find(v => v.vaultId === id))
+      .filter(Boolean);
+
+    if (matched.length === 0) {
+      const email = me?.email || getFirebaseAuthState().user?.email || 'your account';
+      setVaultGateStatus(`Signed in as ${email}, which isn't on the invite list for "${els.vaultGateTitle?.textContent || gate.vaultIds[0]}" yet. Ask a family Admin to invite your email, or try another Google account.`);
+      renderVaultGateActions({ busy: false, notAllowlistedEmail: email });
+      return false;
+    }
+
+    const unlockedEntries = [];
+    for (const m of matched) {
+      const entry = await unlockPrivateVaultById(m.vaultId, {
+        memberRecord: m,
+        linkSpec: gate.linkSpec,
+        silent: true,
+      });
+      if (entry) unlockedEntries.push(entry);
+    }
+
+    if (unlockedEntries.length > 1) {
+      activateFederatedTree(registry.getFederatedView(unlockedEntries.map(e => e.id)));
+    }
+
+    const activeSpec = gate.linkSpec;
+    closeVaultGate();
+    showToast(`Welcome! Unlocked ${unlockedEntries.map(e => e.label).join(' + ')}.`);
+
+    const effPrefs = { ...loadUserPreferences(), ...(me?.prefs || {}) };
+    if (shouldAutoStartTour('welcome', { linkSpec: activeSpec, userPrefs: effPrefs }) && !getGuidedTour().isActive()) {
+      setTimeout(() => getGuidedTour().start('welcome'), 420);
+    }
+    return true;
+  } catch (err) {
+    const msg = err?.message || 'Unable to stream private archive right now.';
+    setVaultGateStatus(msg.includes('503')
+      ? 'You are allowlisted! To finish activating live streaming, a vault Admin needs to attach a repo-scoped GITHUB_TOKEN on Cloud Run (or click "Open Local .ged" below in the meantime).'
+      : msg);
+    renderVaultGateActions({ busy: false });
+    return false;
+  } finally {
+    unlockingPrivateVaults = false;
+  }
+}
+
 function openIntegrationsHub(initialTab = 'account') {
   renderIntegrationsModal({
     tree: state.tree,
@@ -1503,8 +1712,9 @@ function openIntegrationsHub(initialTab = 'account') {
       bridgeClient.setSession(res.idToken, res.user);
       syncAccountBadge();
       let mergedPrefs = loadUserPreferences();
+      let me = null;
       try {
-        const me = await bridgeClient.getMe();
+        me = await bridgeClient.getMe();
         if (me?.prefs && Object.keys(me.prefs).length > 0) {
           mergedPrefs = { ...mergedPrefs, ...me.prefs };
           applyResolvedPrefsToState(mergedPrefs);
@@ -1513,6 +1723,11 @@ function openIntegrationsHub(initialTab = 'account') {
           renderDiagram(true);
         }
       } catch {}
+      if (pendingPrivateGate) {
+        closeModal();
+        await unlockPendingPrivateVaults(me);
+        return;
+      }
       if (shouldAutoStartTour('signin', { userPrefs: mergedPrefs }) && !getGuidedTour().isActive()) {
         closeModal();
         setTimeout(() => getGuidedTour().start('signin'), 280);
@@ -1638,6 +1853,14 @@ function openTreeSwitcher() {
     showToast,
     onTriggerUpload: () => els.gedFileInput.click(),
     onTriggerMediaFolder: () => els.mediaFolderInput?.click(),
+    onUnlockPrivateVault: async (vid) => {
+      try {
+        const mem = (bridgeClient?.profile?.vaults || []).find(v => v.vaultId === vid) || null;
+        await unlockPrivateVaultById(vid, { memberRecord: mem });
+      } catch (err) {
+        showToast(err?.message || 'Could not unlock private vault.');
+      }
+    },
     onSelectVault: (vid) => {
       const entry = registry.setActive(vid);
       if (entry) activateVaultEntry(entry, false);
@@ -2476,6 +2699,16 @@ async function boot() {
   syncThemeSelectionUI();
   bindEvents();
 
+  // Wire Private Archive QR Landing secondary buttons
+  els.vaultGateOpenGed?.addEventListener('click', () => {
+    closeVaultGate();
+    els.gedFileInput?.click();
+  });
+  els.vaultGateDemoBtn?.addEventListener('click', () => {
+    closeVaultGate();
+    showToast('Exploring the Shire Demo Vault — click Apps anytime to sign in to your private archive.');
+  });
+
   // Auto-initialize Firebase Auth & Firestore preference sync when served from Cloud Run
   const apiOrigin = bridgeClient.getBridgeUrl() || (typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? window.location.origin : '');
   if (apiOrigin) {
@@ -2484,8 +2717,9 @@ async function boot() {
       if (fb.user && fb.idToken) {
         if (!bridgeClient.isConfigured()) bridgeClient.setBridgeUrl(apiOrigin);
         bridgeClient.setSession(fb.idToken, fb.user);
+        let me = null;
         try {
-          const me = await bridgeClient.getMe();
+          me = await bridgeClient.getMe();
           if (me?.prefs && Object.keys(me.prefs).length > 0 && !linkSpec.hasParams) {
             applyResolvedPrefsToState({ ...loadUserPreferences(), ...me.prefs });
             applyBodyTheme();
@@ -2493,8 +2727,12 @@ async function boot() {
             if (state.tree) renderDiagram(true);
           }
         } catch {}
+        if (pendingPrivateGate) {
+          await unlockPendingPrivateVaults(me);
+        }
       } else {
         bridgeClient.setSession(null, null);
+        if (pendingPrivateGate) renderVaultGateActions({ busy: false });
       }
     });
     initFirebaseFromServer(apiOrigin).then(() => syncAccountBadge()).catch(() => {});
@@ -2528,7 +2766,7 @@ async function boot() {
       activateVaultEntry(demo, true);
     }
 
-    // Track any private vault IDs requested by a multi-tree QR code that aren't locally loaded yet
+    // Track any private vault IDs requested by a QR code that aren't locally loaded yet
     if (linkSpec.vaults.length > 0) {
       for (const vid of linkSpec.vaults) {
         if (!registry.vaults.has(vid)) unavailableVaultIds.push(vid);
@@ -2549,11 +2787,13 @@ async function boot() {
       updateTimeMachineUi();
       renderDiagram(true);
     }
-    if (linkSpec.tripId) {
+    if (unavailableVaultIds.length > 0) {
+      openVaultGate(unavailableVaultIds, linkSpec);
+    } else if (linkSpec.tripId) {
       openTripReplay();
     } else if (linkSpec.theater) {
       launchHeirloomTheater({ tree: state.tree, maskLiving: state.maskLiving });
-    } else if (linkSpec.promptVisibility && (registry.listVaults().length > 1 || unavailableVaultIds.length > 0)) {
+    } else if (linkSpec.promptVisibility && registry.listVaults().length > 1) {
       renderMultiTreePromptModal({
         loadedVaults: registry.listVaults(),
         unavailableVaultIds,
@@ -2574,6 +2814,7 @@ async function boot() {
     } else if (shouldAutoStartTour('welcome', { linkSpec, userPrefs: effPrefs })) {
       setTimeout(() => {
         if (!els.modalBackdrop.classList.contains('hidden')) return;
+        if (pendingPrivateGate) return;
         getGuidedTour().start('welcome');
       }, 480);
     }

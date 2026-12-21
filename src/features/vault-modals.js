@@ -63,6 +63,7 @@ export function renderTreeSwitcherModal({
   onActivateFederatedTree,
   onTriggerUpload,
   onTriggerMediaFolder,
+  onUnlockPrivateVault,
   onLoadedRemoteVault,
   showToast,
 }) {
@@ -79,12 +80,15 @@ export function renderTreeSwitcherModal({
   function draw() {
     const vaults = registry.listVaults();
     const active = registry.getActive();
+    const loadedIds = new Set(vaults.map(v => v.id));
+    const cloudVaults = (bridgeClient?.profile?.vaults || []).filter(v => !loadedIds.has(v.vaultId));
 
     let paneHtml = '';
 
     if (activeTab === 'vaults') {
       const kindLabel = (v) => {
         if (v.kind === 'demo') return 'Public Vault (./vaults/shire-demo)';
+        if (v.kind === 'private') return 'Private Family Archive (Signed In)';
         if (v.kind === 'remote') return 'Remote Vault Repository';
         return 'Loaded Locally (.ged)';
       };
@@ -98,7 +102,25 @@ export function renderTreeSwitcherModal({
         </button>
       `).join('');
 
+      const privateRows = cloudVaults.length > 0 ? `
+        <div class="insp-section">
+          <h3>Private Archives Available (${cloudVaults.length})</h3>
+          <div class="audit-list">
+            ${cloudVaults.map(v => `
+              <button class="audit-row" type="button" data-unlock-private="${esc(v.vaultId)}">
+                <div>
+                  <strong>🔐 ${esc(v.title || v.vaultId)}</strong>
+                  <div style="font-size:12px;color:var(--ink-secondary)">Allowlisted (${esc(v.role || 'member')}) · Click to stream securely</div>
+                </div>
+                <span class="sev-pill sev-info">Unlock</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : '';
+
       paneHtml = `
+        ${privateRows}
         <div class="insp-section">
           <h3>Loaded Trees (${vaults.length})</h3>
           <div class="audit-list">${rows}</div>
@@ -212,6 +234,14 @@ export function renderTreeSwitcherModal({
 
     root.querySelectorAll('[data-pick-vault]').forEach(btn => {
       btn.addEventListener('click', () => { closeModal(); onSelectVault(btn.dataset.pickVault); });
+    });
+    root.querySelectorAll('[data-unlock-private]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const vid = btn.dataset.unlockPrivate;
+        btn.disabled = true;
+        closeModal();
+        await onUnlockPrivateVault?.(vid);
+      });
     });
     root.querySelector('#ts-open-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
     root.querySelector('#ts-load-media')?.addEventListener('click', () => { closeModal(); onTriggerMediaFolder?.(); });

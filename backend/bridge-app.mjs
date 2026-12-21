@@ -142,6 +142,30 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       return;
     }
 
+    // Zero-PII public vault teaser for Private QR Landing Cards (never exposes emails, repo names, or tree data!)
+    const publicMetaMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/public-meta$/);
+    if (method === 'GET' && publicMetaMatch) {
+      try {
+        const vid = decodeURIComponent(publicMetaMatch[1]);
+        const v = await store.getVault(vid);
+        if (!v) {
+          sendJson(res, 404, { ok: false, exists: false, vaultId: vid }, corsOrigin);
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          exists: true,
+          vaultId: v.vaultId || vid,
+          title: v.title || vid,
+          private: true,
+          repoConnected: github?.hasToken !== false,
+        }, corsOrigin);
+      } catch (err) {
+        sendJson(res, 500, { error: err.message }, corsOrigin);
+      }
+      return;
+    }
+
     // All routes below require a verified Bearer token
     const authHeader = req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -194,6 +218,12 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       if (!membership) { sendJson(res, 403, { error: 'You are not allowlisted for this private family archive.' }, corsOrigin); return; }
 
       if (method === 'GET' && subPath.startsWith('file/')) {
+        if (github?.hasToken === false) {
+          sendJson(res, 503, {
+            error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet. Ask a vault Admin to connect a fine-grained GitHub token scoped to this archive.',
+          }, corsOrigin);
+          return;
+        }
         const rel = safeVaultPath(subPath.slice(5));
         if (!rel) { sendJson(res, 400, { error: 'Invalid file path' }, corsOrigin); return; }
         const file = await github.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');

@@ -3620,8 +3620,106 @@ body.tm-open .toast {
   }
 }
 
+/* ---------- Private Archive QR Landing Card ---------- */
+.vault-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 135;
+  background: rgba(14, 24, 20, 0.58);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.vault-gate-card {
+  width: min(448px, 100%);
+  background: var(--glass-bg-solid);
+  color: var(--ink-primary);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: 22px;
+  box-shadow: 0 28px 68px rgba(10, 18, 15, 0.42);
+  padding: 28px 26px 22px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.vault-gate-crest {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #1e4237, #142c24);
+  border: 1.5px solid rgba(212, 178, 99, 0.65);
+  color: #f5ebd0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 20px rgba(18, 42, 34, 0.25);
+}
+
+.vault-gate-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--forest);
+  background: var(--forest-tint);
+  padding: 4px 11px;
+  border-radius: 999px;
+}
+
+.vault-gate-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 25px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.vault-gate-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  max-width: 36ch;
+}
+
+.vault-gate-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.vault-gate-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--glass-border);
+  margin-top: 4px;
+}
+
+.vault-gate-note {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
 @media print {
-  .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .tour-layer, .toast {
+  .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast {
     display: none !important;
   }
   .studio-shell, .canvas-stage, .svg-viewport, .svg-transform-layer {
