@@ -41,7 +41,7 @@ export const TOUR_CATALOG = {
       badge: 'Instant Search',
       target: '#search-island',
       mobileTarget: '#mobile-search-btn',
-      title: 'Jump by Name, Nickname, Year or Town',
+      title: 'Search by Name, Nickname, Year or Town',
       body: 'Search by legal name, nickname (like "Pippin" or "Broadbelt"), birth year, or town — or press / on desktop — to fly straight to any relative.',
       placement: 'bottom',
     },

@@ -2148,9 +2148,46 @@ function openInspector(personId) {
     els.inspAvatar.setAttribute('aria-label', masked ? 'Portrait hidden in Privacy Mode' : els.inspAvatar.title);
   }
 
-  const flagHtml = !masked && person.origin.countryCode
-    ? `${renderInlineFlagHtml(person.origin.countryCode, 17, 11)} <span>${escHtml(person.origin.state ? `${person.origin.state}, ${person.origin.countryName}` : person.origin.countryName)}</span>`
-    : `<span>${masked ? 'Living · Privacy Mode' : 'Family Member'}</span>`;
+  const shortPlace = (raw) => {
+    const parts = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (parts.length <= 2) return parts.join(', ');
+    // Drop trailing USA / United States for compact eyebrow display
+    const cleaned = /^(usa|united states|united states of america|us)$/i.test(parts[parts.length - 1])
+      ? parts.slice(0, -1)
+      : parts;
+    if (cleaned.length <= 2) return cleaned.join(', ');
+    return `${cleaned[0]}, ${cleaned[cleaned.length - 1]}`;
+  };
+  let flagHtml;
+  if (masked) {
+    flagHtml = `<span>Living · Privacy Mode</span>`;
+  } else if (person.origin.countryCode) {
+    const originText = person.origin.state
+      ? `${person.origin.state}, ${person.origin.countryName}`
+      : person.origin.countryName;
+    const hasBirthPlace = Boolean(person.birth?.place);
+    const originPrefix = hasBirthPlace ? 'Born in' : 'Earliest record:';
+
+    // Show a crisp secondary hint when their current residence (living) or later/passing place differs from origin!
+    let laterHint = '';
+    const resiEvents = (person.events || []).filter(e => (e.tag === 'RESI' || e.tag === 'ADDR') && e.place);
+    const latestResi = resiEvents.length
+      ? [...resiEvents].sort((a, b) => ((b.date?.endYear ?? b.date?.year ?? -1) - (a.date?.endYear ?? a.date?.year ?? -1)))[0]
+      : null;
+    const laterRaw = person.isLiving
+      ? (latestResi?.place || '')
+      : (person.death?.place || latestResi?.place || '');
+    if (laterRaw) {
+      const originCmp = (person.origin.state || person.origin.countryName || '').toLowerCase();
+      if (originCmp && !laterRaw.toLowerCase().includes(originCmp)) {
+        const laterLabel = person.isLiving ? 'Lives in' : (person.death?.place ? 'Passed in' : 'Later in');
+        laterHint = ` · ${laterLabel} ${shortPlace(laterRaw)}`;
+      }
+    }
+    flagHtml = `${renderInlineFlagHtml(person.origin.countryCode, 17, 11)} <span>${escHtml(`${originPrefix} ${originText}${laterHint}`)}</span>`;
+  } else {
+    flagHtml = `<span>Family Member</span>`;
+  }
   els.inspFlagWrap.innerHTML = flagHtml;
   els.inspName.textContent = story.name;
 

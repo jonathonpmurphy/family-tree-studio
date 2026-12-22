@@ -271,3 +271,35 @@ test('share-link.js supports new v3.21 views and colorLens default preference', 
     assert.equal(parsed.view, v, `URL deep-link should accept view=${v}`);
   }
 });
+
+test('Birthplaces map mode uses chronologically earliest residence (earliest-record) instead of latest retirement place when birth place is missing', async () => {
+  const { parseGedcom } = await import('../src/core/gedcom-parser.js');
+  const ged = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Clara /Sample/
+1 SEX F
+1 BIRT
+2 DATE 1920
+1 RESI
+2 DATE 1930
+2 PLAC South Bend, Indiana, USA
+1 RESI
+2 DATE 1995
+2 PLAC Phoenix, Arizona, USA
+1 DEAT
+2 DATE 2002
+2 PLAC Phoenix, Arizona, USA
+0 TRLR`;
+  const tree = parseGedcom(ged, 'sample.ged');
+  const birthMap = renderChart(tree, '@I1@', {
+    view: 'map',
+    mapFilters: { locationMode: 'birth', scope: 'all', groupBy: 'cities' },
+  });
+  const pt = birthMap.atlasData.plotted.find(x => x.person.id === '@I1@');
+  assert.ok(pt, 'Clara Sample should be plotted in birth mode');
+  assert.equal(pt.locationKind, 'earliest-record', 'Missing birth place should be tagged earliest-record, not mislabeled birth-fallback');
+  assert.match(pt.placeText, /Indiana/i, 'Birthplaces fallback must pick 1930 Indiana residence, not 1995 Arizona retirement home');
+});
+

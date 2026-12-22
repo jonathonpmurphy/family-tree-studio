@@ -2253,6 +2253,20 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo, tree = null) {
     return null;
   };
 
+  const findEarliestFromTags = (tags, kind) => {
+    const matching = events.filter(e => tags.includes(e.tag) && e.place);
+    if (!matching.length) return null;
+    // Prefer earliest dated event (birth/childhood); if undated, preserve first occurrence in GEDCOM
+    const dated = [...matching.filter(e => (e.date?.year ?? null) !== null)]
+      .sort((a, b) => (a.date.year - b.date.year) || ((a.date?.month ?? 99) - (b.date?.month ?? 99)));
+    const undated = matching.filter(e => (e.date?.year ?? null) === null);
+    for (const ev of [...dated, ...undated]) {
+      const hit = geoEvent(ev, kind);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
   if (locationMode === 'current') {
     if (!person.isLiving) return [];
     const resi = findLatestFromTags(['RESI', 'ADDR'], 'current');
@@ -2342,14 +2356,14 @@ function resolvePersonMapPlaces(person, locationMode, tmInfo, tree = null) {
     return out;
   }
 
-  // Default: 'birth'
+  // Default: 'birth' — strictly prefer birth/baptism, falling back to EARLIEST known residence/census (never latest retirement home!)
   if (person.birth?.place) {
     const b = geoEvent(person.birth, 'birth');
     if (b) return [b];
   }
-  const chr = findLatestFromTags(['CHR', 'BAPM'], 'birth');
+  const chr = findEarliestFromTags(['CHR', 'BAPM'], 'birth');
   if (chr) return [chr];
-  const fallbackResi = findLatestFromTags(['RESI'], 'birth-fallback');
+  const fallbackResi = findEarliestFromTags(['RESI', 'CENS', 'ADDR'], 'earliest-record');
   if (fallbackResi) return [fallbackResi];
   if (person.death?.place) {
     const d = geoEvent(person.death, 'death-fallback');

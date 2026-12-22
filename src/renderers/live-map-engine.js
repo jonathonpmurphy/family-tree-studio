@@ -599,11 +599,15 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
             const life = formatLifespan(p, opts.maskLiving);
             const fallbackNote = item.locationKind === 'birth-fallback'
               ? ' (birthplace)'
-              : item.locationKind === 'household'
-                ? ' (with parents)'
-                : item.locationKind === 'death-memorial'
-                  ? ' (place of passing)'
-                  : '';
+              : item.locationKind === 'earliest-record'
+                ? ' (earliest known residence)'
+                : item.locationKind === 'death-fallback'
+                  ? ' (place of passing — birth unrecorded)'
+                  : item.locationKind === 'household'
+                    ? ' (with parents)'
+                    : item.locationKind === 'death-memorial'
+                      ? ' (place of passing)'
+                      : '';
             const av = (!opts.maskLiving && p.photoDataUrl)
               ? `<img src="${p.photoDataUrl}" alt="" />`
               : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
