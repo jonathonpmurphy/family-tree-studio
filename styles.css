@@ -2300,7 +2300,12 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .toast {
-    bottom: 66px;
+    bottom: 110px;
+    pointer-events: none;
+    white-space: normal;
+    text-align: center;
+    border-radius: 14px;
+    max-width: calc(100vw - 24px);
   }
 }
 
