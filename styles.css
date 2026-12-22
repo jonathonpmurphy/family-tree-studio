@@ -43,6 +43,22 @@
   --shadow-island: 0 1px 2px rgba(18, 28, 24, 0.06), 0 8px 24px rgba(18, 28, 24, 0.08);
   --shadow-panel: 0 4px 12px rgba(18, 28, 24, 0.08), 0 20px 50px rgba(18, 28, 24, 0.16);
   --shadow-poster: 0 16px 48px rgba(18, 28, 24, 0.16), 0 2px 8px rgba(18, 28, 24, 0.08);
+
+  /* Canonical Z-Index Scale */
+  --z-substrip: 30;
+  --z-map-toolbar: 36;
+  --z-zoom: 38;
+  --z-dock: 40;
+  --z-map-roster: 42;
+  --z-more-views: 62;
+  --z-hud-top: 70;
+  --z-backdrop: 75;
+  --z-sheet: 80;
+  --z-popover: 82;
+  --z-search: 85;
+  --z-modal: 120;
+  --z-feedback: 165;
+  --z-toast: 190;
 }
 
 /* Adaptive Studio Atmospheres (all verified >= WCAG 2.1/2.2 AA contrast) */
@@ -1399,7 +1415,10 @@ body[data-theme="emerald"] .view-tab.active {
 }
 
 .seg-btn {
-  height: 30px;
+  min-height: 30px;
+  height: auto;
+  padding: 5px 6px;
+  line-height: 1.25;
   border: none;
   border-radius: 9px;
   background: transparent;
@@ -1408,6 +1427,10 @@ body[data-theme="emerald"] .view-tab.active {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   transition: background 120ms ease, color 120ms ease;
 }
 
@@ -1415,6 +1438,23 @@ body[data-theme="emerald"] .view-tab.active {
   background: var(--glass-bg-solid);
   color: var(--forest);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.settings-tab-bar {
+  display: grid;
+  grid-template-columns: repeat(var(--stab-cols, 4), minmax(0, 1fr));
+}
+
+@media (max-width: 540px) {
+  .settings-tab-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .settings-tab-bar .seg-btn {
+    min-height: 36px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
 }
 
 /* Custom iOS-style Toggle Switches (Zero 90s checkboxes!) */
@@ -2047,13 +2087,60 @@ body[data-theme="emerald"] .view-tab.active {
   text-overflow: ellipsis;
 }
 
-/* ---------- Responsive: Tablet & Compact Desktop ---------- */
-@media (max-width: 1020px) {
+/* ---------- Responsive: Compact Desktop & Laptop (<= 1420px) ---------- */
+@media (max-width: 1420px) {
+  .hud-dock {
+    gap: 4px;
+    padding: 4px;
+  }
+  .view-tab {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .dock-style-btn {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .dock-pets-btn {
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+  .step-val {
+    min-width: 38px;
+    font-size: 11.5px;
+  }
+  .hud-zoom {
+    right: 12px;
+    padding: 4px;
+  }
+  .zoom-btn {
+    min-width: 30px;
+  }
+  .zoom-text-btn {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+  .zoom-rotate-btn {
+    padding: 0 7px;
+  }
+}
+
+/* ---------- Responsive: Tablet & Narrow Desktop (<= 1220px) ---------- */
+@media (max-width: 1220px) {
   .hide-md {
     display: none !important;
   }
   .hud-gen-mobile {
     display: inline-flex;
+    left: 12px;
+    bottom: 66px;
+  }
+  .hud-zoom {
+    right: 12px;
+    bottom: 66px;
+  }
+  .time-machine-bar {
+    bottom: 114px;
   }
   .brand-sub {
     max-width: 130px;
@@ -2121,6 +2208,7 @@ body[data-theme="emerald"] .view-tab.active {
     left: 8px;
     right: 8px;
     gap: 5px;
+    z-index: var(--z-hud-top);
   }
 
   .brand-island {
@@ -2145,7 +2233,10 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .privacy-chip {
-    padding: 3px 4px;
+    min-width: 26px;
+    min-height: 32px;
+    padding: 4px 5px;
+    justify-content: center;
   }
 
   .privacy-label {
@@ -2165,7 +2256,7 @@ body[data-theme="emerald"] .view-tab.active {
     right: 10px;
     max-width: none;
     height: 46px;
-    z-index: 85;
+    z-index: var(--z-search);
     border-radius: 14px;
     background: var(--glass-bg-solid);
   }
@@ -2174,20 +2265,38 @@ body[data-theme="emerald"] .view-tab.active {
     display: none;
   }
 
+  /* Disable backdrop-filter on mobile actions-island so fixed popovers anchor to the full viewport */
   .actions-island {
     padding: 3px;
     gap: 2px;
     border-radius: 12px;
     flex-shrink: 0;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--glass-bg-solid);
+  }
+
+  .hud-top .glass-popover,
+  .hud-top .popover-explore {
+    position: fixed;
+    top: 58px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: 366px;
+    margin: 0 auto;
+    max-height: calc(100dvh - 80px);
+    overflow-y: auto;
+    z-index: var(--z-popover);
   }
 
   .icon-action {
-    width: 29px;
-    height: 29px;
+    width: 31px;
+    height: 34px;
   }
 
   .btn-pill {
-    height: 29px;
+    height: 34px;
     padding: 0 7px;
     font-size: 12px;
     border-radius: 8px;
@@ -2230,32 +2339,32 @@ body[data-theme="emerald"] .view-tab.active {
 
   .hud-gen-mobile {
     left: 10px;
-    bottom: 64px;
+    bottom: 66px;
     padding: 3px;
     gap: 1px;
   }
 
   .hud-gen-mobile .step-btn {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 34px;
     font-size: 15px;
   }
 
   .hud-gen-mobile .step-val {
     font-size: 11px;
-    min-width: 38px;
+    min-width: 36px;
     padding: 0 2px;
   }
 
   .hud-zoom {
     right: 10px;
-    bottom: 64px;
+    bottom: 66px;
     padding: 3px;
   }
 
   .zoom-btn {
-    min-width: 28px;
-    height: 28px;
+    min-width: 30px;
+    height: 34px;
     font-size: 14px;
   }
 
@@ -2300,7 +2409,7 @@ body[data-theme="emerald"] .view-tab.active {
   }
 
   .toast {
-    bottom: 110px;
+    bottom: 112px;
     pointer-events: none;
     white-space: normal;
     text-align: center;
@@ -2329,18 +2438,19 @@ body[data-theme="emerald"] .view-tab.active {
     display: none;
   }
   .btn-pill {
-    height: 27px;
-    padding: 0 5px;
+    height: 34px;
+    min-width: 28px;
+    padding: 0 6px;
   }
   .icon-action {
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 34px;
   }
   .brand-title {
     font-size: 13px;
   }
   .view-tab {
-    padding: 0 9px;
+    padding: 0 8px;
     font-size: 11.5px;
   }
 }
@@ -3306,13 +3416,6 @@ body.tm-open .toast {
 }
 
 @media (max-width: 768px) {
-  .view-tab {
-    padding: 0 7.5px;
-    font-size: 11.5px;
-  }
-  .dock-style-btn {
-    padding: 0 8px;
-  }
   .qr-layout {
     grid-template-columns: 1fr;
   }
@@ -3332,25 +3435,22 @@ body.tm-open .toast {
     justify-content: center;
   }
   .sheet-backdrop {
-    z-index: 75;
+    z-index: var(--z-backdrop);
   }
   .style-panel,
   .inspector {
-    z-index: 80;
+    z-index: var(--z-sheet);
   }
   .util-grid {
     grid-template-columns: 1fr;
   }
   .time-machine-bar {
-    bottom: 108px;
+    bottom: 112px;
     padding: 6px 10px;
     gap: 8px;
   }
   body.tm-open .toast {
-    bottom: 162px;
-  }
-  .popover-explore {
-    width: min(312px, calc(100vw - 24px));
+    bottom: 166px;
   }
 }
 
@@ -3434,7 +3534,7 @@ body.tm-open .toast {
 .media-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: var(--z-modal);
   background: rgba(11, 18, 16, 0.84);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -3464,6 +3564,32 @@ body.tm-open .toast {
   padding: 12px 16px;
   border-bottom: 1px solid var(--glass-border);
   flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .media-lightbox {
+    padding: 10px;
+  }
+  .media-lightbox-header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .media-lightbox-meta {
+    flex: 1 1 100%;
+  }
+  .media-lightbox-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .media-lightbox-actions .btn-pill {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
 }
 
 .media-lightbox-meta {
@@ -4467,7 +4593,7 @@ summary:focus-visible,
   right: 0;
   max-height: 240px;
   overflow-y: auto;
-  z-index: 120;
+  z-index: calc(var(--z-modal) + 25);
   background: var(--glass-bg-solid);
   border: 1px solid var(--glass-border-strong);
   border-radius: var(--radius-md);
@@ -5445,43 +5571,7 @@ body[data-theme="midnight"] .live-map-badge {
   padding: 0 10px;
 }
 
-/* Ensure bottom dock with Pets filter + Style icon fits comfortably inside 390px phones */
-@media (max-width: 600px) {
-  .hud-dock {
-    padding: 4px 5px;
-    gap: 3px;
-    max-width: calc(100vw - 12px);
-    overflow: hidden;
-  }
-
-  .view-tabs {
-    gap: 1px;
-  }
-
-  .view-tab {
-    height: 32px;
-    padding: 0 7px;
-    font-size: 11.5px;
-  }
-
-  .hud-dock .dock-sep {
-    margin: 0 1px;
-    height: 16px;
-  }
-
-  .dock-pets-btn {
-    height: 30px;
-    padding: 0 7px;
-    font-size: 12px;
-    flex-shrink: 0;
-  }
-
-  .dock-style-btn {
-    height: 30px;
-    padding: 0 8px;
-    flex-shrink: 0;
-  }
-}
+/* Mobile dock & compact <=380px overrides consolidated below */
 
 /* ---------- Accessible Tree Rotate Widget ---------- */
 .zoom-rotate-btn {
@@ -5975,12 +6065,44 @@ body[data-theme="midnight"] .live-map-badge {
   .hide-xs-inline {
     display: none !important;
   }
+  .hud-dock {
+    padding: 4px 5px;
+    gap: 3px;
+    max-width: calc(100vw - 12px);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hud-dock::-webkit-scrollbar {
+    display: none;
+  }
+  .view-tabs {
+    gap: 1px;
+    flex-shrink: 0;
+  }
   .view-tab {
-    padding: 0 6px;
+    height: 34px;
+    padding: 0 6.5px;
     font-size: 11px;
   }
+  .hud-dock .dock-sep {
+    margin: 0 1px;
+    height: 16px;
+  }
+  .dock-pets-btn {
+    height: 34px;
+    padding: 0 7px;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .dock-style-btn {
+    height: 34px;
+    padding: 0 8px;
+    flex-shrink: 0;
+  }
   .more-views-menu {
-    bottom: 62px;
+    bottom: 66px;
   }
   .photo-wall-layer {
     padding: 106px 12px 116px;
@@ -5988,6 +6110,72 @@ body[data-theme="midnight"] .live-map-badge {
   .pw-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+  }
+}
+
+/* Compact Phones (<= 380px, e.g. 360x780 Android): zero horizontal overflow on top HUD & bottom dock */
+@media (max-width: 380px) {
+  .hud-top {
+    left: 5px;
+    right: 5px;
+    gap: 3px;
+  }
+  .brand-island {
+    padding: 2px 4px 2px 3px;
+    gap: 3px;
+  }
+  .brand-emblem {
+    width: 24px;
+    height: 24px;
+  }
+  .brand-title {
+    font-size: 12px;
+    max-width: 82px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .privacy-chip {
+    min-width: 22px;
+    min-height: 30px;
+    padding: 2px 3px;
+  }
+  .actions-island {
+    padding: 2px;
+    gap: 1px;
+  }
+  .actions-island .btn-pill {
+    height: 32px;
+    min-width: 26px;
+    padding: 0 4.5px;
+  }
+  .actions-island .icon-action {
+    width: 26px;
+    height: 32px;
+  }
+  .hud-dock {
+    padding: 3px 4px;
+    gap: 2px;
+    max-width: calc(100vw - 10px);
+  }
+  .view-tab {
+    height: 34px;
+    padding: 0 5px;
+    font-size: 10.6px;
+  }
+  .dock-pets-btn,
+  .dock-style-btn {
+    height: 34px;
+    padding: 0 6px;
+  }
+  .hud-gen-mobile {
+    left: 6px;
+  }
+  .hud-zoom {
+    right: 6px;
+  }
+  .zoom-text-btn {
+    padding: 0 6px;
+    font-size: 10.5px;
   }
 }
 
@@ -6006,7 +6194,7 @@ body[data-theme="midnight"] .live-map-badge {
 }
 
 .feedback-modal-overlay {
-  z-index: 165;
+  z-index: var(--z-feedback);
 }
 
 .fb-modal-card {

@@ -499,6 +499,47 @@
       .shot-grid { grid-template-columns: 1fr; }
       .shot-card.wide { grid-column: auto; }
     }
+    @media (max-width: 600px) {
+      .topbar-inner {
+        padding: 8px 12px;
+        gap: 6px 10px;
+      }
+      .brand-mark {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+      }
+      .brand strong {
+        font-size: 16px;
+      }
+      .brand small {
+        display: none;
+      }
+      .top-actions {
+        width: 100%;
+        gap: 6px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 1px;
+      }
+      .top-actions::-webkit-scrollbar {
+        display: none;
+      }
+      .top-actions .btn {
+        padding: 5px 10px;
+        font-size: 12px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .wrap {
+        padding: 20px 14px 64px;
+      }
+      section.guide-sec {
+        scroll-margin-top: 92px;
+      }
+    }
   </style>
 </head>
 <body>

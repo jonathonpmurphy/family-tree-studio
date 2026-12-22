@@ -83,10 +83,21 @@ test('Private vault file fetch enforces allowlist (403) and returns graceful 503
     const errBody = await r503.json();
     assert.match(errBody.error, /GITHUB_TOKEN/i);
 
-    // Short QR code persists tour=true cleanly
-    const rShare = await fetch(`${base}/api/shares`, {
+    // Custom vanity QR slug requires authentication (blocks anonymous slug hijacking -> 401)
+    const rAnonCustom = await fetch(`${base}/api/shares`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'oak', vaults: ['oak-family-archive'], tour: true }),
+    });
+    assert.equal(rAnonCustom.status, 401);
+
+    // Authenticated short QR code persists tour=true cleanly
+    const rShare = await fetch(`${base}/api/shares`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer admin@example.com',
+      },
       body: JSON.stringify({ code: 'oak', vaults: ['oak-family-archive'], tour: true }),
     });
     assert.equal(rShare.status, 201);

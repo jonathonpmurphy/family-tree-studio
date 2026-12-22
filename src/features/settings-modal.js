@@ -262,7 +262,7 @@ export function renderSettingsModal({
     }
 
     root.innerHTML = `
-      <div class="seg-control" style="margin-bottom:10px;grid-template-columns:repeat(${visibleTabs.length}, minmax(0, 1fr))">
+      <div class="seg-control settings-tab-bar" style="margin-bottom:10px;--stab-cols:${visibleTabs.length}">
         ${visibleTabs.map(t => `<button class="seg-btn ${activeTab === t.id ? 'active' : ''}" data-stab="${t.id}" type="button">${t.label}</button>`).join('')}
       </div>
       ${pane}

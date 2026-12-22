@@ -2811,9 +2811,9 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
       const pt = projectGeo(hub);
       const shortLbl = truncate(hub.label.split(',')[0], 18);
       const pillW = Math.max(66, shortLbl.length * 6.4 + 24);
-      hubsSvg += `<g transform="translate(${pt.x.toFixed(1)}, ${(pt.y + 24).toFixed(1)})">
-        <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.88" stroke="${theme.cardStroke}" stroke-width="0.9"/>
-        <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textSecondary}">${esc(shortLbl)} (${hub.count})</text>
+      hubsSvg += `<g transform="translate(${pt.x.toFixed(1)}, ${(pt.y + 28).toFixed(1)})">
+        <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.93" stroke="${theme.cardStroke}" stroke-width="0.9"/>
+        <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textPrimary}">${esc(shortLbl)} (${hub.count})</text>
       </g>`;
     }
 
@@ -2861,7 +2861,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     : `${modeLabels[filters.locationMode]} · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${mapBackdrop}${arcsSvg}${hubsSvg}${pinsSvg}${legendSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${mapBackdrop}${arcsSvg}${pinsSvg}${hubsSvg}${legendSvg}</svg>`,
     width,
     height,
     preferFit: true,

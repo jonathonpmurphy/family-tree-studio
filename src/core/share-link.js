@@ -103,6 +103,7 @@ export function saveUserPreferences(prefs) {
     colorLens: ['branch', 'heritage', 'gaps', 'stories'].includes(prefs.colorLens) ? prefs.colorLens : 'branch',
     orientationMode: ['auto', 'vertical', 'horizontal'].includes(prefs.orientationMode) ? prefs.orientationMode : 'auto',
     autoRotateDeep: prefs.autoRotateDeep !== false,
+    nameLabelMode: NAME_LABEL_MODES[prefs.nameLabelMode] ? prefs.nameLabelMode : DEFAULT_USER_PREFS.nameLabelMode,
     showFlags: prefs.showFlags !== false,
     showDates: prefs.showDates !== false,
     showPlaces: prefs.showPlaces !== false,
@@ -167,7 +168,7 @@ export function parseStudioShareUrl(urlOrSearch) {
   const p = new URLSearchParams(search);
 
   const shortCode = p.get('s')?.trim() || null;
-  const vaultsRaw = p.get('vaults') || p.get('tree') || '';
+  const vaultsRaw = p.get('vaults') || p.get('vault') || p.get('tree') || '';
   const vaults = vaultsRaw.split(',').map(s => s.trim()).filter(Boolean);
   const remoteUrl = p.get('vurl')?.trim() || null;
   const rootId = p.get('root')?.trim() || null;

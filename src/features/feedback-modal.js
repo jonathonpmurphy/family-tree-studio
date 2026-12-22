@@ -68,6 +68,8 @@ export function buildStandaloneFeedbackHtml({ category, summary, message, contex
 </html>`;
 }
 
+let feedbackOpening = false;
+
 /**
  * Opens the in-app Feedback dialog on top of the current screen.
  * Immediately captures page context + automatic screenshot BEFORE showing the backdrop!
@@ -83,32 +85,42 @@ export async function openFeedbackModal({
   showToast = () => {},
   onSubmitted = null,
 }) {
-  // Prevent stacking duplicate feedback overlays
+  // Prevent stacking duplicate feedback overlays or wiping unsaved text on repeat Shift+F
   const existing = document.getElementById('feedback-modal-overlay');
   if (existing) {
-    existing.remove();
+    const focusEl = existing.querySelector('#fb-summary, #fb-message, textarea, input, button');
+    focusEl?.focus?.();
     return;
   }
+  if (feedbackOpening) return;
+  feedbackOpening = true;
 
-  // 1. Capture exact live page context BEFORE opening the feedback modal
-  const context = buildFeedbackContext({
-    state,
-    registry,
-    activeLiveMap,
-    inspectorOpen,
-    activeModalTitle,
-    lightboxOpen,
-  });
-
-  // 2. Capture automatic zero-popup screenshot BEFORE mounting the overlay
+  let context;
   let screenshot = null;
   try {
-    screenshot = await captureStudioScreenshot({
+    // 1. Capture exact live page context BEFORE opening the feedback modal
+    context = buildFeedbackContext({
+      state,
+      registry,
       activeLiveMap,
-      contextSummary: context.humanSummary,
+      inspectorOpen,
+      activeModalTitle,
+      lightboxOpen,
     });
-  } catch {
-    screenshot = null;
+
+    // 2. Capture automatic zero-popup screenshot BEFORE mounting the overlay
+    try {
+      screenshot = await captureStudioScreenshot({
+        activeLiveMap,
+        contextSummary: context.humanSummary,
+      });
+    } catch {
+      screenshot = null;
+    }
+
+    if (document.getElementById('feedback-modal-overlay')) return;
+  } finally {
+    feedbackOpening = false;
   }
 
   // Resolve whether this user can submit directly to the active private vault

@@ -74,7 +74,7 @@ export function showTreeHealthModal({ tree, rootId, maskLiving, openModal, onSco
   );
 }
 
-export function showKinshipModal({ tree, rootId, selectedId, maskLiving, openModal }) {
+export function showKinshipModal({ tree, rootId, selectedId, maskLiving, openModal, closeModal, onTracePath }) {
   const people = tree.list;
   const defaultA = rootId;
   const defaultB = people.find(p => p.id !== defaultA && p.surname && p.id !== selectedId)?.id || people[Math.min(1, people.length - 1)]?.id;
@@ -118,11 +118,24 @@ export function showKinshipModal({ tree, rootId, selectedId, maskLiving, openMod
       const btn = `<button class="rel-chip" type="button" data-modal-jump="${esc(s.id)}"><strong>${esc(s.name)}</strong>${s.lifespan ? ` <small>${esc(s.lifespan)}</small>` : ''}</button>`;
       return idx === 0 ? btn : `<span class="chain-arrow">→ ${esc(s.edge)} →</span>${btn}`;
     }).join('');
+    const canTrace = typeof onTracePath === 'function' && Array.isArray(res.steps) && res.steps.length > 1;
     out.innerHTML = `
-      <div style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:4px"><strong>${esc(pB)}</strong> is ${esc(pA)}'s:</div>
-      <div class="kinship-headline">${esc(res.relationship)}</div>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+        <div>
+          <div style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:2px"><strong>${esc(pB)}</strong> is ${esc(pA)}'s:</div>
+          <div class="kinship-headline">${esc(res.relationship)}</div>
+        </div>
+        ${canTrace ? `<button id="kin-trace-on-tree-btn" class="btn-pill btn-pill-primary" type="button" style="height:32px;font-size:12px">✨ Trace on Tree</button>` : ''}
+      </div>
       ${chain ? `<div class="kinship-chain">${chain}</div>` : ''}
     `;
+    if (canTrace) {
+      out.querySelector('#kin-trace-on-tree-btn')?.addEventListener('click', () => {
+        const pathIds = res.steps.map(s => s.id).filter(Boolean);
+        onTracePath(pathIds, `${pA} → ${pB}: ${res.relationship}`, idA);
+        closeModal?.();
+      });
+    }
   }
 
   const kinAEl = document.getElementById('kin-a');

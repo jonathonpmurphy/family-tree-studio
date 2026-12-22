@@ -42,9 +42,52 @@ async function defaultSendEmail({ to, subject, html }) {
   return { sent: res.ok, status: res.status };
 }
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+};
+
+function escEmailHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getClientIp(req) {
+  const fwd = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket?.remoteAddress || 'unknown';
+}
+
+function createRateLimiter({ windowMs = 10 * 60 * 1000, max = 25 } = {}) {
+  const buckets = new Map();
+  return function check(key) {
+    const now = Date.now();
+    const arr = (buckets.get(key) || []).filter(ts => now - ts < windowMs);
+    if (arr.length >= max) {
+      buckets.set(key, arr);
+      return false;
+    }
+    arr.push(now);
+    buckets.set(key, arr);
+    if (buckets.size > 2000) {
+      for (const [k, v] of buckets.entries()) {
+        if (!v.some(ts => now - ts < windowMs)) buckets.delete(k);
+      }
+    }
+    return true;
+  };
+}
+
 function sendJson(res, status, data, corsOrigin) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': corsOrigin || '*',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-GitHub-Token',
@@ -92,6 +135,7 @@ function tryServeStatic(staticDir, pathname, res) {
   }
   const ext = path.extname(fullPath).toLowerCase();
   res.writeHead(200, {
+    ...SECURITY_HEADERS,
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Cache-Control': (ext === '.html' || cleanPath === '/sw.js') ? 'no-cache' : 'public, max-age=300',
   });
@@ -99,7 +143,9 @@ function tryServeStatic(staticDir, pathname, res) {
   return true;
 }
 
-export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '*', staticDir = null, publicConfig = {}, sendEmail = defaultSendEmail }) {
+export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '*', staticDir = null, publicConfig = {}, sendEmail = defaultSendEmail, shareRateLimit = null }) {
+  const allowShareRequest = createRateLimiter(shareRateLimit || { windowMs: 10 * 60 * 1000, max: 25 });
+
   return async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost');
     const pathname = url.pathname;
@@ -107,8 +153,9 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
     if (method === 'OPTIONS') {
       res.writeHead(204, {
+        ...SECURITY_HEADERS,
         'Access-Control-Allow-Origin': corsOrigin,
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-GitHub-Token',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       });
       res.end();
@@ -152,6 +199,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
     if (method === 'POST' && pathname === '/api/shares') {
       try {
+        if (!allowShareRequest(getClientIp(req))) {
+          sendJson(res, 429, { error: 'Too many short QR links created recently. Please wait a few minutes and try again.' }, corsOrigin);
+          return;
+        }
         const body = await readJsonBody(req, 32 * 1024);
         let creator = 'public';
         const authHdr = req.headers.authorization || '';
@@ -162,6 +213,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           } catch {}
         }
         if (body?.code) {
+          if (creator === 'public') {
+            sendJson(res, 401, { error: 'Sign in with Google to reserve a custom share code.' }, corsOrigin);
+            return;
+          }
           const requestedCode = String(body.code).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24);
           const existingShare = requestedCode ? await store.getShare(requestedCode) : null;
           if (existingShare && existingShare.createdBy && existingShare.createdBy !== 'public' && existingShare.createdBy !== creator) {
@@ -400,7 +455,9 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         if (!rel) { sendJson(res, 400, { error: 'Invalid file path' }, corsOrigin); return; }
         const file = await github.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
         res.writeHead(200, {
+          ...SECURITY_HEADERS,
           'Content-Type': file.contentType,
+          'Content-Security-Policy': "default-src 'none'; sandbox",
           'Access-Control-Allow-Origin': corsOrigin,
           'Cache-Control': 'private, max-age=60',
         });
@@ -459,7 +516,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
             const em = await sendEmail({
               to: adminEmails,
               subject: `[${vault.title || vaultId}] New family update from ${contributor.name} (PR #${pr.number})`,
-              html: `<p><strong>${contributor.name}</strong> submitted ${plan.commits.length} update(s) to <strong>${vault.title || vaultId}</strong>.</p><p>${vaultLink ? `<a href="${vaultLink}">Open Admin Review Queue</a>` : 'Open Family Tree Studio → Apps → Admin Review Queue to review and approve.'}</p>`,
+              html: `<p><strong>${escEmailHtml(contributor.name)}</strong> submitted ${plan.commits.length} update(s) to <strong>${escEmailHtml(vault.title || vaultId)}</strong>.</p><p>${vaultLink ? `<a href="${escEmailHtml(vaultLink)}">Open Admin Review Queue</a>` : 'Open Family Tree Studio → Apps → Admin Review Queue to review and approve.'}</p>`,
             });
             adminsNotified = Boolean(em?.sent);
           }
@@ -605,7 +662,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
             const em = await sendEmail({
               to: adminEmails,
               subject: `[${vault.title || vaultId}] New ${category} feedback from ${reporterName}`,
-              html: `<p><strong>${reporterName}</strong> sent in-app feedback (${category}):</p><blockquote>${message.replace(/</g, '&lt;').slice(0, 600)}</blockquote><p><strong>Context:</strong> ${String(context?.humanSummary || '').replace(/</g, '&lt;')}</p><p>${vaultLink ? `<a href="${vaultLink}">Open Feedback Inbox</a>` : 'Open Family Tree Studio → Apps → Feedback Inbox.'}</p>`,
+              html: `<p><strong>${escEmailHtml(reporterName)}</strong> sent in-app feedback (${escEmailHtml(category)}):</p><blockquote>${escEmailHtml(message.slice(0, 600))}</blockquote><p><strong>Context:</strong> ${escEmailHtml(context?.humanSummary || '')}</p><p>${vaultLink ? `<a href="${escEmailHtml(vaultLink)}">Open Feedback Inbox</a>` : 'Open Family Tree Studio → Apps → Feedback Inbox.'}</p>`,
             });
             adminsNotified = Boolean(em?.sent);
           }
@@ -684,6 +741,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         }
         const ext = dm[1].toLowerCase() === 'png' ? 'png' : 'jpg';
         const cid = personId.replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!cid) {
+          sendJson(res, 400, { error: 'personId must contain alphanumeric characters.' }, corsOrigin);
+          return;
+        }
         const relPath = `media/portraits/${cid}.${ext}`;
         const baseBranch = vault.defaultBranch || 'main';
         const actorName = user.name || user.email.split('@')[0];
@@ -777,7 +838,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
               const em = await sendEmail({
                 to: m.email,
                 subject: `You're invited to ${vault.title || vaultId} on Family Tree Studio`,
-                html: `<p><strong>${inviterName}</strong> invited you (${m.role}) to explore and contribute to <strong>${vault.title || vaultId}</strong>.</p><p>${link ? `<a href="${link}">Open Private Family Tree →</a>` : 'Sign in with Google on Family Tree Studio to unlock your private family archive.'}</p>`,
+                html: `<p><strong>${escEmailHtml(inviterName)}</strong> invited you (${escEmailHtml(m.role)}) to explore and contribute to <strong>${escEmailHtml(vault.title || vaultId)}</strong>.</p><p>${link ? `<a href="${escEmailHtml(link)}">Open Private Family Tree →</a>` : 'Sign in with Google on Family Tree Studio to unlock your private family archive.'}</p>`,
               });
               if (em?.sent) emailedCount++;
             } catch {}

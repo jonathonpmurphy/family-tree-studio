@@ -22,10 +22,50 @@ export const BASEMAP_STYLES = {
   terrain: { id: 'terrain', label: 'Terrain', icon: '⛰️' },
 };
 
+const MAPLIBRE_V6_VERSION = '6.23.0';
+const MAPLIBRE_V5_FALLBACK = '5.24.1';
+
 let mapLibreLoadPromise = null;
 
 export function isMapLibreAvailable() {
   return typeof window !== 'undefined' && Boolean(window.maplibregl && typeof window.maplibregl.Map === 'function');
+}
+
+function hasWebGL2Support() {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(canvas.getContext('webgl2'));
+  } catch {
+    return false;
+  }
+}
+
+function ensureMapLibreCss(href) {
+  if (typeof document === 'undefined') return;
+  let link = document.querySelector('link[data-maplibre-css]');
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.setAttribute('data-maplibre-css', '1');
+    document.head.appendChild(link);
+  }
+  if (link.href !== href) link.href = href;
+}
+
+function loadClassicScript(src, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.setAttribute('data-maplibre-gl', '1');
+    let settled = false;
+    const done = (val) => { if (!settled) { settled = true; resolve(val); } };
+    script.onload = () => done(window.maplibregl || null);
+    script.onerror = () => { script.remove(); done(null); };
+    document.head.appendChild(script);
+    setTimeout(() => done(window.maplibregl || null), timeoutMs);
+  });
 }
 
 export function ensureMapLibreLoaded() {
@@ -33,44 +73,83 @@ export function ensureMapLibreLoaded() {
   if (typeof document === 'undefined') return Promise.resolve(null);
   if (mapLibreLoadPromise) return mapLibreLoadPromise;
 
-  mapLibreLoadPromise = new Promise((resolve) => {
-    const existing = document.querySelector('script[data-maplibre-gl]');
-    if (existing) {
-      existing.addEventListener('load', () => resolve(window.maplibregl || null), { once: true });
-      existing.addEventListener('error', () => resolve(null), { once: true });
-      setTimeout(() => resolve(window.maplibregl || null), 4500);
-      return;
+  mapLibreLoadPromise = (async () => {
+    // Prefer MapLibre GL JS v6.23.0 ESM on WebGL2 browsers — fixes globe stencil wrap-around (#9272),
+    // pole holes (#8638), behind-globe markers (#9223), iOS worker recovery (#8491), and CVE-2026-85061!
+    if (hasWebGL2Support()) {
+      const esmCandidates = [
+        {
+          css: `https://unpkg.com/maplibre-gl@${MAPLIBRE_V6_VERSION}/dist/maplibre-gl.css`,
+          mjs: `https://unpkg.com/maplibre-gl@${MAPLIBRE_V6_VERSION}/dist/maplibre-gl.mjs`,
+        },
+        {
+          css: `https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE_V6_VERSION}/dist/maplibre-gl.css`,
+          mjs: `https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE_V6_VERSION}/dist/maplibre-gl.mjs`,
+        },
+      ];
+      for (const cand of esmCandidates) {
+        try {
+          ensureMapLibreCss(cand.css);
+          const mod = await import(/* @vite-ignore */ cand.mjs);
+          const gl = mod?.Map ? mod : (mod?.default?.Map ? mod.default : null);
+          if (gl && typeof gl.Map === 'function') {
+            window.maplibregl = gl;
+            return gl;
+          }
+        } catch {
+          // Try next CDN or v5 UMD fallback
+        }
+      }
     }
 
-    if (!document.querySelector('link[data-maplibre-css]')) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css';
-      link.setAttribute('data-maplibre-css', '1');
-      document.head.appendChild(link);
+    // Fallback: MapLibre GL JS v5.24.1 UMD (WebGL1+2 compatible, includes CVE-2026-85061 patch)
+    const umdCandidates = [
+      {
+        css: `https://unpkg.com/maplibre-gl@${MAPLIBRE_V5_FALLBACK}/dist/maplibre-gl.css`,
+        js: `https://unpkg.com/maplibre-gl@${MAPLIBRE_V5_FALLBACK}/dist/maplibre-gl.js`,
+      },
+      {
+        css: `https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE_V5_FALLBACK}/dist/maplibre-gl.css`,
+        js: `https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE_V5_FALLBACK}/dist/maplibre-gl.js`,
+      },
+    ];
+    for (const cand of umdCandidates) {
+      ensureMapLibreCss(cand.css);
+      const gl = await loadClassicScript(cand.js, 8000);
+      if (gl && typeof gl.Map === 'function') return gl;
     }
 
-    const script = document.createElement('script');
-    script.src = 'https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js';
-    script.async = true;
-    script.setAttribute('data-maplibre-gl', '1');
-    script.onload = () => resolve(window.maplibregl || null);
-    script.onerror = () => resolve(null);
-    document.head.appendChild(script);
-    setTimeout(() => resolve(window.maplibregl || null), 8000);
-  });
+    // Allow future retries if offline temporarily
+    mapLibreLoadPromise = null;
+    return null;
+  })();
+
   return mapLibreLoadPromise;
 }
 
+function buildSkySpec(isDark, basemap) {
+  const darkSky = isDark || basemap === 'satellite';
+  return {
+    'sky-color': darkSky ? '#091522' : '#C8DFEE',
+    'horizon-color': darkSky ? '#18344B' : '#EFE7D6',
+    'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.72, 5, 0.3, 7, 0],
+  };
+}
+
 /**
- * Pure deterministic MapLibre v5 Style JSON builder (zero API keys, zero external style JSON outages!).
+ * Pure deterministic MapLibre Style JSON builder (zero API keys, zero external style JSON outages!).
+ * Embeds projection + sky directly inside the style spec so setStyle(..., { diff: false }) restores cleanly.
  */
-export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
+export function buildMapLibreStyle(styleId = 'atlas', isDark = false, useGlobe = true) {
   const mode = BASEMAP_STYLES[styleId] ? styleId : 'atlas';
+  const projection = { type: useGlobe ? 'globe' : 'mercator' };
+  const sky = useGlobe ? buildSkySpec(isDark, mode) : undefined;
 
   if (mode === 'satellite') {
     return {
       version: 8,
+      projection,
+      ...(sky ? { sky } : {}),
       sources: {
         'esri-sat': {
           type: 'raster',
@@ -97,6 +176,8 @@ export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
   if (mode === 'terrain') {
     return {
       version: 8,
+      projection,
+      ...(sky ? { sky } : {}),
       sources: {
         'esri-topo': {
           type: 'raster',
@@ -124,6 +205,8 @@ export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
   if (isDark) {
     return {
       version: 8,
+      projection,
+      ...(sky ? { sky } : {}),
       sources: {
         'esri-dark-base': {
           type: 'raster',
@@ -149,6 +232,8 @@ export function buildMapLibreStyle(styleId = 'atlas', isDark = false) {
 
   return {
     version: 8,
+    projection,
+    ...(sky ? { sky } : {}),
     sources: {
       'esri-natgeo': {
         type: 'raster',
@@ -174,6 +259,11 @@ function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function safeImageUrl(url) {
+  const s = typeof url === 'string' ? url.trim() : '';
+  return /^(?:data:image\/|blob:|https?:\/\/|\.?\/)/i.test(s) ? s : '';
+}
+
 function getInitials(person, usePreferred = true) {
   const nm = displayName(person, false, { usePreferredNames: usePreferred }).replace(/["'()]/g, '').trim();
   const parts = nm.split(/\s+/).filter(Boolean);
@@ -188,16 +278,102 @@ function applyGlobeProjection(map, useGlobe, isDark, basemap) {
       map.setProjection({ type: useGlobe ? 'globe' : 'mercator' });
     }
     if (useGlobe && typeof map.setSky === 'function') {
-      const darkSky = isDark || basemap === 'satellite';
-      map.setSky({
-        'sky-color': darkSky ? '#091522' : '#C8DFEE',
-        'horizon-color': darkSky ? '#18344B' : '#EFE7D6',
-        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.72, 5, 0.3, 7, 0],
-      });
+      map.setSky(buildSkySpec(isDark, basemap));
+    }
+    if (typeof map.triggerRepaint === 'function') {
+      map.triggerRepaint();
     }
   } catch {
     // Safe ignore on older WebGL contexts
   }
+}
+
+/**
+ * Splits any geodesic coordinate array that crosses the ±180° antimeridian into clean segments
+ * so MapLibre never draws a horizontal streak across the globe or mercator viewport.
+ */
+export function splitAntimeridianCoords(coords = []) {
+  if (!Array.isArray(coords) || coords.length < 2) return [];
+  const segments = [];
+  let current = [coords[0]];
+  for (let i = 1; i < coords.length; i++) {
+    const prev = coords[i - 1];
+    const next = coords[i];
+    const lng1 = prev[0];
+    const lat1 = prev[1];
+    const lng2 = next[0];
+    const lat2 = next[1];
+    if (Math.abs(lng2 - lng1) > 180) {
+      const edge1 = lng1 >= 0 ? 180 : -180;
+      const edge2 = -edge1;
+      const dLng = lng2 > lng1 ? (lng2 - 360) - lng1 : (lng2 + 360) - lng1;
+      const t = Math.abs(dLng) > 1e-9 ? Math.max(0, Math.min(1, (edge1 - lng1) / dLng)) : 0.5;
+      const crossLat = lat1 + (lat2 - lat1) * t;
+      current.push([edge1, crossLat]);
+      if (current.length >= 2) segments.push(current);
+      current = [[edge2, crossLat], next];
+    } else {
+      current.push(next);
+    }
+  }
+  if (current.length >= 2) segments.push(current);
+  return segments;
+}
+
+function coordsToGeoJsonGeometry(coords) {
+  const segs = splitAntimeridianCoords(coords);
+  if (segs.length === 0) return null;
+  if (segs.length === 1) return { type: 'LineString', coordinates: segs[0] };
+  return { type: 'MultiLineString', coordinates: segs };
+}
+
+function attachMapResilience(map, mapDiv, { onRestore } = {}) {
+  const canvas = typeof map.getCanvas === 'function' ? map.getCanvas() : null;
+  let rafResizeId = 0;
+  let destroyed = false;
+
+  const onContextLost = (e) => {
+    try { e.preventDefault(); } catch {}
+  };
+  const onContextRestored = () => {
+    if (destroyed) return;
+    try {
+      onRestore?.();
+      map.resize();
+      map.triggerRepaint?.();
+    } catch {}
+  };
+
+  canvas?.addEventListener('webglcontextlost', onContextLost, false);
+  canvas?.addEventListener('webglcontextrestored', onContextRestored, false);
+
+  // Swallow transient Esri tile fetch hiccups during fast globe panning without stalling render loop
+  map.on('error', () => {});
+
+  let resizeObserver = null;
+  if (typeof ResizeObserver === 'function' && mapDiv) {
+    resizeObserver = new ResizeObserver(() => {
+      if (destroyed || rafResizeId) return;
+      rafResizeId = requestAnimationFrame(() => {
+        rafResizeId = 0;
+        if (!destroyed) {
+          try {
+            map.resize();
+            map.triggerRepaint?.();
+          } catch {}
+        }
+      });
+    });
+    resizeObserver.observe(mapDiv);
+  }
+
+  return () => {
+    destroyed = true;
+    if (rafResizeId) cancelAnimationFrame(rafResizeId);
+    try { resizeObserver?.disconnect(); } catch {}
+    canvas?.removeEventListener('webglcontextlost', onContextLost, false);
+    canvas?.removeEventListener('webglcontextrestored', onContextRestored, false);
+  };
 }
 
 function buildAtlasArcsGeoJson(arcs = []) {
@@ -205,7 +381,8 @@ function buildAtlasArcsGeoJson(arcs = []) {
   for (const arc of arcs) {
     if (typeof arc.fromLat !== 'number' || typeof arc.toLat !== 'number') continue;
     const coords = computeGeodesicArc(arc.fromLat, arc.fromLng, arc.toLat, arc.toLng, arc.isOcean ? 44 : 26);
-    if (coords.length < 2) continue;
+    const geometry = coordsToGeoJsonGeometry(coords);
+    if (!geometry) continue;
     features.push({
       type: 'Feature',
       properties: {
@@ -215,7 +392,7 @@ function buildAtlasArcsGeoJson(arcs = []) {
         toLabel: arc.toLabel || '',
         miles: arc.miles || 0,
       },
-      geometry: { type: 'LineString', coordinates: coords },
+      geometry,
     });
   }
   return { type: 'FeatureCollection', features };
@@ -501,10 +678,15 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
   try {
     map = new gl.Map({
       container: mapDiv,
-      style: buildMapLibreStyle(basemap, isDark),
+      style: buildMapLibreStyle(basemap, isDark, useGlobe),
       center: rootItem ? [rootItem.geo.lng, rootItem.geo.lat] : [-45, 42],
       zoom: rootItem ? (spanLng > 50 ? 2.4 : 4.2) : 2.1,
+      minZoom: 0.85,
       pitch: useGlobe ? 22 : 0,
+      maxPitch: 55,
+      maxTileCacheSize: 96,
+      fadeDuration: 150,
+      renderWorldCopies: true,
       scrollZoom: true,
       dragPan: true,
       touchZoomRotate: true,
@@ -519,6 +701,12 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     containerEl.innerHTML = '';
     return null;
   }
+
+  const cleanupResilience = attachMapResilience(map, mapDiv, {
+    onRestore: () => {
+      map.setStyle(buildMapLibreStyle(basemap, isDark, useGlobe), { diff: false });
+    },
+  });
 
   const arcsGeoJson = buildAtlasArcsGeoJson(atlasData.arcs);
   const heatGeoJson = buildHeatmapGeoJson(realBuckets);
@@ -609,8 +797,9 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
                     : item.locationKind === 'death-memorial'
                       ? ' (place of passing)'
                       : '';
-            const av = (!opts.maskLiving && p.photoDataUrl)
-              ? `<img src="${p.photoDataUrl}" alt="" />`
+            const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
+            const av = safePhoto
+              ? `<img src="${esc(safePhoto)}" alt="" />`
               : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
             const fagUrl = isBurial
               ? `https://www.findagrave.com/memorial/search?firstname=${encodeURIComponent((p.given || '').split(' ')[0] || '')}&lastname=${encodeURIComponent(p.surname || '')}`
@@ -697,8 +886,9 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       el.title = `${shownName}${life ? ` (${life})` : ''} — ${item.placeText}`;
       el.setAttribute('aria-label', `${shownName} — ${item.placeText}`);
 
-      const avatarHtml = (!opts.maskLiving && p.photoDataUrl)
-        ? `<img src="${p.photoDataUrl}" alt="" />`
+      const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
+      const avatarHtml = safePhoto
+        ? `<img src="${esc(safePhoto)}" alt="" />`
         : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
       el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)}</em>`;
 
@@ -736,8 +926,9 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
         el.dataset.personId = p.id;
         el.title = `${shownName} — ${bucket.label}`;
         el.setAttribute('aria-label', `${shownName} — ${bucket.label}`);
-        const avatarHtml = (!opts.maskLiving && p.photoDataUrl)
-          ? `<img src="${p.photoDataUrl}" alt="" />`
+        const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
+        const avatarHtml = safePhoto
+          ? `<img src="${esc(safePhoto)}" alt="" />`
           : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
         el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)} · ${esc(bucket.label.split(',')[0])}</em>`;
         el.addEventListener('click', (e) => { e.stopPropagation(); opts.onSelectPerson?.(p.id); });
@@ -845,7 +1036,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       if (next === basemap) return;
       basemap = next;
       syncToolbarUI();
-      map.setStyle(buildMapLibreStyle(basemap, isDark));
+      map.setStyle(buildMapLibreStyle(basemap, isDark, useGlobe), { diff: false });
       opts.onBasemapChange?.(basemap);
     });
   });
@@ -855,6 +1046,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     syncToolbarUI();
     applyGlobeProjection(map, useGlobe, isDark, basemap);
     map.easeTo({ pitch: useGlobe ? 28 : 0, duration: 550 });
+    opts.onGlobeChange?.(useGlobe);
   });
 
   containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 280 }));
@@ -886,7 +1078,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     updateTheme(nextDark) {
       if (Boolean(nextDark) === isDark) return;
       isDark = Boolean(nextDark);
-      if (basemap === 'atlas') map.setStyle(buildMapLibreStyle(basemap, isDark));
+      if (basemap === 'atlas') map.setStyle(buildMapLibreStyle(basemap, isDark, useGlobe), { diff: false });
     },
     zoomIn: () => map.zoomIn({ duration: 280 }),
     zoomOut: () => map.zoomOut({ duration: 280 }),
@@ -916,6 +1108,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     },
     destroy() {
       try {
+        cleanupResilience?.();
         for (const info of markers.values()) info.marker.remove();
         for (const cm of clusterMarkers) cm.remove();
         markers.clear();
@@ -969,10 +1162,15 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   try {
     map = new gl.Map({
       container: mapDiv,
-      style: buildMapLibreStyle(basemap, false),
+      style: buildMapLibreStyle(basemap, false, useGlobe),
       center: [firstStop.lng, firstStop.lat],
       zoom: 5.5,
+      minZoom: 0.85,
       pitch: useGlobe && cinematicFly ? 42 : 0,
+      maxPitch: 55,
+      maxTileCacheSize: 96,
+      fadeDuration: 150,
+      renderWorldCopies: true,
       scrollZoom: true,
       dragPan: true,
       touchZoomRotate: true,
@@ -985,6 +1183,12 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     return null;
   }
 
+  const cleanupResilience = attachMapResilience(map, mapDiv, {
+    onRestore: () => {
+      map.setStyle(buildMapLibreStyle(basemap, false, useGlobe), { diff: false });
+    },
+  });
+
   const buildRouteFeatures = (uptoIdx) => {
     const fullFeatures = [];
     const doneFeatures = [];
@@ -992,8 +1196,9 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       const a = stops[i];
       const b = stops[i + 1];
       const coords = computeGeodesicArc(a.lat, a.lng, b.lat, b.lng, 36);
-      if (coords.length < 2) continue;
-      const feat = { type: 'Feature', properties: { idx: i }, geometry: { type: 'LineString', coordinates: coords } };
+      const geometry = coordsToGeoJsonGeometry(coords);
+      if (!geometry) continue;
+      const feat = { type: 'Feature', properties: { idx: i }, geometry };
       fullFeatures.push(feat);
       if (i < uptoIdx) doneFeatures.push(feat);
     }
@@ -1003,8 +1208,9 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       for (const h of trip.convergenceHomes) {
         if (typeof h.lat !== 'number' || typeof h.lng !== 'number') continue;
         const coords = computeGeodesicArc(h.lat, h.lng, stops[0].lat, stops[0].lng, 32);
-        if (coords.length >= 2) {
-          convFeatures.push({ type: 'Feature', properties: { name: h.name || '' }, geometry: { type: 'LineString', coordinates: coords } });
+        const geometry = coordsToGeoJsonGeometry(coords);
+        if (geometry) {
+          convFeatures.push({ type: 'Feature', properties: { name: h.name || '' }, geometry });
         }
       }
     }
@@ -1165,9 +1371,11 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   };
   containerEl.querySelectorAll('[data-bm]').forEach(btn => {
     btn.addEventListener('click', () => {
-      basemap = btn.dataset.bm;
+      const next = btn.dataset.bm;
+      if (next === basemap) return;
+      basemap = next;
       syncBtns();
-      map.setStyle(buildMapLibreStyle(basemap, false));
+      map.setStyle(buildMapLibreStyle(basemap, false, useGlobe), { diff: false });
     });
   });
   containerEl.querySelector('[data-action="globe"]')?.addEventListener('click', () => {
@@ -1194,6 +1402,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     resize: () => { try { map.resize(); } catch {} },
     destroy() {
       try {
+        cleanupResilience?.();
         for (const s of stopMarkers) s.mk.remove();
         for (const m of convMarkers) m.remove();
         map.remove();

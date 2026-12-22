@@ -9,6 +9,7 @@ import { renderQrSvg } from '../core/qr-encoder.js';
 import { buildStudioShareUrl } from '../core/share-link.js';
 import { displayName } from '../core/gedcom-parser.js';
 import { exportGreetingCardInsert } from '../renderers/exporter.js';
+import { enhancePersonSelect } from './person-picker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -34,18 +35,23 @@ export function renderQrShareModal({
 }) {
   const vaults = registry.listVaults();
   const active = registry.getActive();
-  const rootPerson = state.tree?.individuals.get(state.rootId);
-  const rootName = rootPerson ? displayName(rootPerson, state.maskLiving) : '';
+  const people = state.tree?.list || [];
 
   let selectedVaultIds = new Set(active ? [active.id] : []);
   let extraVaultIdsText = '';
   let includeRoot = true;
+  let selectedRootId = state.rootId || '';
   let includeStyle = true;
   let lockStyle = false;
   let includeTm = Boolean(state.timeMachineActive);
   let includeTour = false;
   let shortCode = '';
   let lastQr = null;
+
+  const getSelectedRootName = () => {
+    const p = state.tree?.individuals.get(selectedRootId);
+    return p ? displayName(p, state.maskLiving) : '';
+  };
 
   openModal(
     'Share & Generate Extensible QR Code',
@@ -70,7 +76,7 @@ export function renderQrShareModal({
     const vList = getVaultList();
     return buildStudioShareUrl(baseUrl, {
       vaults: vList,
-      rootId: includeRoot ? state.rootId : null,
+      rootId: includeRoot ? (selectedRootId || state.rootId) : null,
       view: state.view,
       generations: state.viewGens?.[state.view],
       includeStyle,
@@ -86,6 +92,7 @@ export function renderQrShareModal({
 
   function draw() {
     const url = currentUrl();
+    const rootName = getSelectedRootName();
     let qrHtml = '';
     try {
       lastQr = renderQrSvg(url, { size: 224, fg: '#1A2320', bg: '#FFFFFF', ecLevel: 'M' });
@@ -98,6 +105,14 @@ export function renderQrShareModal({
 
     const vList = getVaultList();
     const canSaveShort = Boolean(bridgeClient?.isConfigured() || (window.location.origin && !window.location.origin.includes('github.io') && window.location.protocol.startsWith('http')));
+    const rootSelectOpts = people
+      .slice()
+      .sort((a, b) => displayName(a, state.maskLiving).localeCompare(displayName(b, state.maskLiving)))
+      .map(p => {
+        const yr = p.birth?.date?.year ? ` (${p.birth.date.year})` : '';
+        return `<option value="${esc(p.id)}" ${p.id === selectedRootId ? 'selected' : ''}>${esc(displayName(p, state.maskLiving))}${yr}</option>`;
+      })
+      .join('');
 
     container.innerHTML = `
       <div class="qr-layout">
@@ -124,10 +139,13 @@ export function renderQrShareModal({
           <div class="panel-section">
             <div class="section-label">Embedded View &amp; Recipient Preferences</div>
             <label class="switch-row">
-              <span>Center on ${esc(rootName || 'current focus person')}</span>
+              <span>Center on ${esc(rootName || 'focus person')}</span>
               <input id="qr-opt-root" class="switch-input" type="checkbox" ${includeRoot ? 'checked' : ''} />
               <span class="switch-track"></span>
             </label>
+            ${includeRoot && people.length > 0 ? `<div style="margin:2px 0 6px">
+              <select id="qr-root-select" class="studio-input" aria-label="Center QR link on relative">${rootSelectOpts}</select>
+            </div>` : ''}
             <label class="switch-row">
               <span>Include current theme &amp; crest (${esc(state.theme)})</span>
               <input id="qr-opt-style" class="switch-input" type="checkbox" ${includeStyle ? 'checked' : ''} />
@@ -183,6 +201,19 @@ export function renderQrShareModal({
       } catch {}
     });
     container.querySelector('#qr-opt-root')?.addEventListener('change', e => { shortCode = ''; includeRoot = e.target.checked; draw(); });
+    const qrRootSel = container.querySelector('#qr-root-select');
+    if (qrRootSel && people.length > 0) {
+      enhancePersonSelect(qrRootSel, people, {
+        maskLiving: state.maskLiving,
+        placeholder: 'Type relative name to center QR on…',
+        allowClear: false,
+      });
+      qrRootSel.addEventListener('change', () => {
+        shortCode = '';
+        selectedRootId = qrRootSel.value || state.rootId;
+        draw();
+      });
+    }
     container.querySelector('#qr-opt-style')?.addEventListener('change', e => { shortCode = ''; includeStyle = e.target.checked; draw(); });
     container.querySelector('#qr-opt-tour')?.addEventListener('change', e => { shortCode = ''; includeTour = e.target.checked; draw(); });
     container.querySelector('#qr-opt-tm')?.addEventListener('change', e => { shortCode = ''; includeTm = e.target.checked; draw(); });
@@ -266,7 +297,7 @@ export function renderQrShareModal({
           headers: { 'Content-Type': 'application/json', ...(bridgeClient?.idToken ? { Authorization: `Bearer ${bridgeClient.idToken}` } : {}) },
           body: JSON.stringify({
             vaults: getVaultList(),
-            rootId: includeRoot ? state.rootId : null,
+            rootId: includeRoot ? (selectedRootId || state.rootId) : null,
             view: state.view,
             generations: state.viewGens?.[state.view],
             theme: includeStyle ? state.theme : null,

@@ -1600,6 +1600,7 @@ function handleFileObject(file, companionImages = []) {
 let activeLiveMap = null;
 let activeLiveMapSignature = '';
 let liveMapBasemap = 'atlas';
+let liveMapUseGlobe = true;
 let liveMapFiltersOpen = false;
 let liveMapMountToken = 0;
 
@@ -1687,6 +1688,7 @@ function syncLiveMigrationMap(rendered) {
     const handle = mountMigrationMapLibre(els.liveMapLayer, atlasSnapshot, {
       tree: state.tree,
       basemap: liveMapBasemap,
+      useGlobe: liveMapUseGlobe,
       isDark: isCurrentThemeDark(),
       selectedId: state.selectedId,
       maskLiving: state.maskLiving,
@@ -1695,6 +1697,7 @@ function syncLiveMigrationMap(rendered) {
       initialFiltersOpen: liveMapFiltersOpen,
       onFiltersOpenChange: (open) => { liveMapFiltersOpen = Boolean(open); },
       onBasemapChange: (bm) => { liveMapBasemap = bm; },
+      onGlobeChange: (g) => { liveMapUseGlobe = Boolean(g); },
       onFiltersChange: (patch) => {
         state.mapFilters = { ...state.mapFilters, ...patch };
         renderDiagram(true);
@@ -2013,10 +2016,29 @@ function focusOnRoot(animate = true) {
   const rootPos = state.lastRender.nodePositions?.[state.rootId];
   state.scale = minReadable;
 
+  // Lifespan Timeline: anchor left portrait/name column cleanly inside the safe viewport inset!
+  if (state.view === 'timeline') {
+    const scaledW = cw * state.scale;
+    state.tx = scaledW <= availW
+      ? ins.left + (availW - scaledW) / 2
+      : ins.left + 6;
+    state.ty = ins.top - 4;
+    applyTransform(animate);
+    return;
+  }
+
   if (isVertical) {
     // Center root horizontally and place top rows cleanly below the HUD so users scroll DOWN naturally
+    const anchorX = rootPos ? rootPos.x : fp.x;
     const targetCenterX = ins.left + availW * 0.5;
-    state.tx = targetCenterX - fp.x * state.scale;
+    state.tx = targetCenterX - anchorX * state.scale;
+    if (isMobileViewport() && rootPos) {
+      const rootLeft = rootPos.x - (rootPos.w || 254) / 2;
+      const minTxForRoot = ins.left + 6 - rootLeft * state.scale;
+      if (state.tx + rootLeft * state.scale < ins.left + 4) {
+        state.tx = minTxForRoot;
+      }
+    }
     if (state.view === 'hourglass') {
       const targetCenterY = ins.top + availH * 0.5;
       state.ty = targetCenterY - fp.y * state.scale;
@@ -2029,7 +2051,7 @@ function focusOnRoot(animate = true) {
 
   if (isMobileViewport() && rootPos && (state.view === 'pedigree' || state.view === 'descendants')) {
     const rootLeft = rootPos.x - (rootPos.w || 254) / 2;
-    state.tx = ins.left + 4 - rootLeft * state.scale;
+    state.tx = ins.left + 6 - rootLeft * state.scale;
   } else {
     const targetCenterX = ins.left + availW * (state.view === 'pedigree' ? 0.44 : 0.5);
     state.tx = targetCenterX - fp.x * state.scale;
@@ -2147,10 +2169,13 @@ function openInspector(personId) {
   const selfId = getSelfPersonIdForActiveVault();
   const isMe = Boolean(selfId && selfId === person.id);
 
-  if (!masked && person.photoDataUrl) {
+  const safePhotoUrl = (!masked && typeof person.photoDataUrl === 'string' && /^(?:data:image\/|blob:|https?:\/\/|\.?\/)/i.test(person.photoDataUrl.trim()))
+    ? person.photoDataUrl.trim()
+    : '';
+  if (safePhotoUrl) {
     const slideCount = buildPersonLightboxSlides(person, { personName: story.name }).length;
     const moreHint = slideCount > 1 ? ` & browse all ${slideCount} photos` : ' larger';
-    els.inspAvatar.innerHTML = `<img src="${person.photoDataUrl}" alt="${escHtml(story.name)}" />`;
+    els.inspAvatar.innerHTML = `<img src="${escHtml(safePhotoUrl)}" alt="${escHtml(story.name)}" />`;
     els.inspAvatar.classList.add('has-photo');
     els.inspAvatar.title = `Click to view ${story.name}'s portrait${moreHint}`;
     els.inspAvatar.setAttribute('aria-label', `View ${story.name}'s portrait${moreHint}`);
@@ -4166,6 +4191,14 @@ function bindEvents() {
       selectedId: state.selectedId,
       maskLiving: state.maskLiving,
       openModal,
+      closeModal,
+      onTracePath: (pathIds, label, focusId) => {
+        if (focusId && state.tree?.individuals?.has(focusId) && state.rootId !== focusId) {
+          setRoot(focusId, false);
+        }
+        setKinshipPathHighlight(pathIds, label);
+        showToast(`✨ ${label}`);
+      },
     });
   });
   els.openOriginsBtn.addEventListener('click', () => {
@@ -4815,6 +4848,7 @@ function bindEvents() {
     if (getGuidedTour().isActive()) return;
     if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
+      if (e.repeat) return;
       openFeedbackDialog();
       return;
     }
@@ -4939,7 +4973,12 @@ async function resolveIncomingLinkSpec() {
   if (!apiBase) return raw;
   try {
     const res = await fetch(`${apiBase}/api/shares/${encodeURIComponent(raw.shortCode)}`);
-    if (!res.ok) return raw;
+    if (!res.ok) {
+      if (res.status === 404) {
+        setTimeout(() => showToast(`Share code "${raw.shortCode}" was not found or has expired — showing default tree.`), 450);
+      }
+      return raw;
+    }
     const data = await res.json();
     const s = data.share || {};
     return {

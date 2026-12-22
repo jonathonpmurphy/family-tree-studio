@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Family Tree Studio — Local-First Interactive Genealogy &amp; Archive Studio</title>
   <meta name="description" content="Privacy-first, modular interactive GEDCOM family tree studio with portrait cards, animated trip replays, parallel timelines, Time Machine scrubber, contact & calendar utilities, and hermetic private vaults." />
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.24.2" />
+  <link rel="stylesheet" href="./styles.css?v=3.24.3" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -392,7 +392,7 @@
         <button class="view-tab active" data-view="pedigree" role="tab" aria-selected="true" type="button">Pedigree</button>
         <button class="view-tab" data-view="fan" role="tab" aria-selected="false" type="button">Fan</button>
         <button class="view-tab" data-view="hourglass" role="tab" aria-selected="false" type="button">Hourglass</button>
-        <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" type="button">Desc<span class="hide-xs-inline">endants</span></button>
+        <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" aria-label="Descendants" type="button">Desc<span class="hide-xs-inline">endants</span></button>
         <button class="view-tab" data-view="map" role="tab" aria-selected="false" type="button">Map</button>
         <button id="more-views-btn" class="view-tab more-views-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="More views: Timeline, Bowtie, Extended Family & Photo Wall">
           <span id="more-views-label">More</span> <span aria-hidden="true" style="font-size:9px;opacity:.75">▾</span>
@@ -603,7 +603,7 @@
 
         <section id="color-lens-group-section" class="panel-section">
           <div class="section-label">Smart Color Lens</div>
-          <div class="seg-control" id="color-lens-group" role="radiogroup" aria-label="Color-coding lens for cards and fan chart">
+          <div class="seg-control seg-2" id="color-lens-group" role="radiogroup" aria-label="Color-coding lens for cards and fan chart">
             <button class="seg-btn active" data-lens="branch" type="button" title="Default 4-branch lineage colors">Branch</button>
             <button class="seg-btn" data-lens="heritage" type="button" title="Color by birth country & region">Heritage</button>
             <button class="seg-btn" data-lens="gaps" type="button" title="Highlight missing portraits, dates & research gaps">Gaps</button>
@@ -779,7 +779,7 @@
         <div id="lightbox-loading" class="media-lightbox-loading hidden" role="status">Loading photo…</div>
         <div id="lightbox-fallback" class="media-lightbox-fallback hidden"></div>
         <div id="lightbox-img-wrap" class="lightbox-img-wrap">
-          <img id="lightbox-img" class="media-lightbox-img" src="" alt="" />
+          <img id="lightbox-img" class="media-lightbox-img" alt="" />
           <div id="lightbox-tags-layer" class="lightbox-tags-layer"></div>
         </div>
         <button id="lightbox-next-btn" class="media-lightbox-nav media-lightbox-next hidden" type="button" aria-label="Next photo" title="Next photo (→)">›</button>
@@ -844,6 +844,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.24.2"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.24.3"></script>
 </body>
 </html>
