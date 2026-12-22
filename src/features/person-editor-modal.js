@@ -101,7 +101,7 @@ export function openPersonEditorModal({
             ` : `
               <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:600">
                 Marriage Date (if Spouse)
-                <input id="pe-marr-date" class="studio-input" type="text" placeholder="e.g. 14 Oct 2025 (optional)" />
+                <input id="pe-marr-date" class="studio-input" type="text" placeholder="e.g. 15 Oct 2025 (optional)" />
               </label>
             `}
           </div>
