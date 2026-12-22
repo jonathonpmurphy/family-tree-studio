@@ -177,3 +177,94 @@ function describeKinshipEdges(edges, targetSex = 'U') {
   }
   return `Connected in ${edges.length} steps (in-law / extended family)`;
 }
+
+/**
+ * Computes human-readable chronological overlap between an anchor person ("You")
+ * and another relative (e.g., "Overlapped your life by 14 yrs", "Passed 9 yrs before you were born").
+ * Works for both real-world calendars and fictional historical eras (e.g., Shire Third Age).
+ */
+export function computeLifeOverlap(anchorPerson, targetPerson, { currentYear = new Date().getFullYear(), maskLiving = false } = {}) {
+  if (!anchorPerson || !targetPerson) {
+    return { status: 'unknown', overlapYears: 0, gapYears: 0, label: '', shortLabel: '' };
+  }
+  if (anchorPerson.id === targetPerson.id) {
+    return { status: 'same', overlapYears: 0, gapYears: 0, label: '', shortLabel: '' };
+  }
+  if (maskLiving && targetPerson.isLiving) {
+    return { status: 'masked', overlapYears: 0, gapYears: 0, label: 'Living relative', shortLabel: 'Living' };
+  }
+
+  const aStart = Number.isFinite(anchorPerson.birth?.date?.year)
+    ? anchorPerson.birth.date.year
+    : (Number.isFinite(anchorPerson.birthYear) ? anchorPerson.birthYear : null);
+  const tStart = Number.isFinite(targetPerson.birth?.date?.year)
+    ? targetPerson.birth.date.year
+    : (Number.isFinite(targetPerson.birthYear) ? targetPerson.birthYear : null);
+  if (aStart == null || tStart == null) {
+    return { status: 'unknown', overlapYears: 0, gapYears: 0, label: '', shortLabel: '' };
+  }
+
+  const aDeath = Number.isFinite(anchorPerson.death?.date?.year)
+    ? anchorPerson.death.date.year
+    : (Number.isFinite(anchorPerson.deathYear) ? anchorPerson.deathYear : null);
+  const tDeath = Number.isFinite(targetPerson.death?.date?.year)
+    ? targetPerson.death.date.year
+    : (Number.isFinite(targetPerson.deathYear) ? targetPerson.deathYear : null);
+
+  // Detect fictional medieval/Shire calendar (< 1600) so we don't project living span to 2026
+  const refYear = (aStart < 1600 && tStart < 1600)
+    ? Math.max(aStart + 70, tStart + 70, aDeath || 0, tDeath || 0)
+    : currentYear;
+
+  const aEnd = aDeath != null
+    ? aDeath
+    : (anchorPerson.isLiving ? refYear : Math.min(refYear, aStart + 82));
+  const tEnd = tDeath != null
+    ? tDeath
+    : (targetPerson.isLiving ? refYear : Math.min(refYear, tStart + 82));
+
+  const bothLiving = Boolean(anchorPerson.isLiving && targetPerson.isLiving && aDeath == null && tDeath == null);
+  const overlapStart = Math.max(aStart, tStart);
+  const overlapEnd = Math.min(aEnd, tEnd);
+
+  if (overlapEnd >= overlapStart) {
+    const yrs = Math.max(1, overlapEnd - overlapStart);
+    if (bothLiving && refYear === currentYear) {
+      return {
+        status: 'overlap',
+        overlapYears: yrs,
+        gapYears: 0,
+        label: `Alive together · ${yrs} yr${yrs === 1 ? '' : 's'}`,
+        shortLabel: `${yrs}y together`,
+      };
+    }
+    return {
+      status: 'overlap',
+      overlapYears: yrs,
+      gapYears: 0,
+      label: `Overlapped your life by ${yrs} yr${yrs === 1 ? '' : 's'}`,
+      shortLabel: `${yrs}y overlap`,
+    };
+  }
+
+  if (tEnd < aStart) {
+    const gap = aStart - tEnd;
+    return {
+      status: 'before',
+      overlapYears: 0,
+      gapYears: gap,
+      label: `Passed ${gap} yr${gap === 1 ? '' : 's'} before you were born`,
+      shortLabel: `${gap}y before`,
+    };
+  }
+
+  const gap = tStart - aEnd;
+  return {
+    status: 'after',
+    overlapYears: 0,
+    gapYears: gap,
+    label: `Born ${gap} yr${gap === 1 ? '' : 's'} after`,
+    shortLabel: `${gap}y after`,
+  };
+}
+

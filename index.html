@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.20" />
+  <link rel="stylesheet" href="./styles.css?v=3.21" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -26,6 +26,7 @@
         <div id="svg-transform-layer" class="svg-transform-layer"></div>
       </div>
       <div id="live-map-layer" class="live-map-layer hidden" aria-label="Interactive 3D Migration Map"></div>
+      <div id="photo-wall-layer" class="photo-wall-layer hidden" aria-label="Living Photo Wall — Faces Across Time"></div>
     </main>
 
     <!-- Floating Top HUD (Single serene row on desktop & mobile) -->
@@ -379,8 +380,11 @@
         <button class="view-tab active" data-view="pedigree" role="tab" aria-selected="true" type="button">Pedigree</button>
         <button class="view-tab" data-view="fan" role="tab" aria-selected="false" type="button">Fan</button>
         <button class="view-tab" data-view="hourglass" role="tab" aria-selected="false" type="button">Hourglass</button>
-        <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" type="button">Descendants</button>
+        <button class="view-tab" data-view="descendants" role="tab" aria-selected="false" type="button">Desc<span class="hide-xs-inline">endants</span></button>
         <button class="view-tab" data-view="map" role="tab" aria-selected="false" type="button">Map</button>
+        <button id="more-views-btn" class="view-tab more-views-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="More views: Timeline, Bowtie, Extended Family & Photo Wall">
+          <span id="more-views-label">More</span> <span aria-hidden="true" style="font-size:9px;opacity:.75">▾</span>
+        </button>
       </div>
 
       <span class="dock-sep hide-md" aria-hidden="true"></span>
@@ -393,16 +397,48 @@
 
       <span class="dock-sep" aria-hidden="true"></span>
 
-      <button id="quick-pets-toggle-btn" class="dock-pets-btn active" type="button" aria-pressed="true" title="Toggle family pet photos on the tree diagram">
+      <button id="quick-pets-toggle-btn" class="dock-pets-btn active" type="button" aria-pressed="true" title="Toggle family pet companion cards & photos on the tree">
         <span aria-hidden="true">🐾</span>
         <span class="hide-sm">Pets</span>
       </button>
 
-      <button id="toggle-style-btn" class="dock-style-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Customize theme, crests, depth, and card details">
+      <button id="toggle-style-btn" class="dock-style-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Customize theme, color lens, crests, depth, and card details">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         <span class="hide-xs">Style</span>
       </button>
     </nav>
+
+    <!-- Upward Popover Menu for Extra Views (Timeline, Bowtie, Extended Family, Living Photo Wall) -->
+    <div id="more-views-menu" class="more-views-menu hidden" role="menu" aria-label="Additional visualization views">
+      <button class="more-view-item" data-view="timeline" role="menuitem" type="button">
+        <span class="mvi-icon" aria-hidden="true">⏳</span>
+        <span class="mvi-copy">
+          <strong>Lifespan Timeline</strong>
+          <small>Who was alive together + historical eras</small>
+        </span>
+      </button>
+      <button class="more-view-item" data-view="bowtie" role="menuitem" type="button">
+        <span class="mvi-icon" aria-hidden="true">🎀</span>
+        <span class="mvi-copy">
+          <strong>Couple’s Bowtie</strong>
+          <small>Both sides’ ancestors fanning left &amp; right</small>
+        </span>
+      </button>
+      <button class="more-view-item" data-view="constellation" role="menuitem" type="button">
+        <span class="mvi-icon" aria-hidden="true">👨‍👩‍👧‍👦</span>
+        <span class="mvi-copy">
+          <strong>Extended Family</strong>
+          <small>Siblings, aunts, uncles, cousins &amp; pets</small>
+        </span>
+      </button>
+      <button class="more-view-item" data-view="photos" role="menuitem" type="button">
+        <span class="mvi-icon" aria-hidden="true">🖼️</span>
+        <span class="mvi-copy">
+          <strong>Living Photo Wall</strong>
+          <small>Faces across time, scans, pets &amp; “At My Age”</small>
+        </span>
+      </button>
+    </div>
 
     <!-- Floating Bottom-Left Live Generation Stepper (Visible on Tablet & Mobile where Dock Stepper collapses) -->
     <div id="hud-gen-mobile" class="hud-gen-mobile" aria-label="Adjust generations shown">
@@ -550,6 +586,16 @@
           <div class="seg-control seg-2" role="radiogroup" aria-label="Branch connector style">
             <button class="seg-btn active" data-line="curved" type="button">Curved</button>
             <button class="seg-btn" data-line="classic" type="button">Classic Bracket</button>
+          </div>
+        </section>
+
+        <section id="color-lens-group-section" class="panel-section">
+          <div class="section-label">Smart Color Lens</div>
+          <div class="seg-control" id="color-lens-group" role="radiogroup" aria-label="Color-coding lens for cards and fan chart">
+            <button class="seg-btn active" data-lens="branch" type="button" title="Default 4-branch lineage colors">Branch</button>
+            <button class="seg-btn" data-lens="heritage" type="button" title="Color by birth country & region">Heritage</button>
+            <button class="seg-btn" data-lens="gaps" type="button" title="Highlight missing portraits, dates & research gaps">Gaps</button>
+            <button class="seg-btn" data-lens="stories" type="button" title="Highlight relatives with voices, stories & media">Stories</button>
           </div>
         </section>
 
@@ -781,6 +827,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.19"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.21"></script>
 </body>
 </html>

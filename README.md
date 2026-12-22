@@ -23,16 +23,19 @@ A **privacy-first, modular interactive family tree studio, 3D migration atlas, p
 
 ---
 
-## Core Features (`v3.18`)
+## Core Features (`v3.21`)
 
-### Interactive Views, Accessibility & Personalization
-- **5 Dynamic Views + Native Vertical Rotate:**
-  - **Classic Pedigree Chart** with portraits, vector country-of-origin flag emblems, compact `b. · m. · d.` marriage lines, generation headers, and **Always-On Kinship Gold Path Glow (`✨ Trace on Tree`)**
-  - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations on one framed poster)
+### Interactive Views, Color Lenses, Accessibility & Personalization
+- **9 Dynamic Views + Live Generation Stepper & Native Vertical Rotate:**
+  - **Classic Pedigree Chart** with portraits, vector country-of-origin flag emblems, compact `b. · m. · d.` marriage lines, inline **`+N sib`** jump pills, generation headers, and **Always-On Kinship Gold Path Glow (`✨ Trace on Tree`)**
+  - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations) with **upright circular portraits** on Center Locket + Rings 1–4, subtle **outer-rim heritage origin color ticks**, and an optional Center Pet medallion
   - **Hourglass View** (ancestors & descendants centered on any person)
-  - **Descendant Tree** (forward cascade across generations)
+  - **Descendant Tree** (forward cascade across generations with tethered Pet Companion Tiles)
   - **3D Globe Migration Map** (interactive MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, scroll/pinch zoom, **Birthplaces**, **Where Are They Now**, and **🪦 Cemeteries & Burials** pilgrimage mode with Google Maps Directions & Find A Grave links — plus Tolkien's illustrated Middle-earth cartography for the Shire demo!)
-- **Natural Vertical Scroll & Auto-Rotate:** Dedicated **Rotate** widget switches between vertical and horizontal tree orientation, with automatic vertical rotation past 4 generations (and back to horizontal at ≤4) for effortless scrolling.
+  - **4 Additional Views inside `More ▾`:** **⏳ Lifespan Timeline ("Who Was Alive Together")** with golden overlap band & historical milestones, **🎀 Couple's Bowtie Dual Pedigree**, **🏡 Extended Family & Cousins Wall**, and **🖼️ Living Photo Wall ("Faces Across Time")** with live search & `Portraits / Scans / 🐾 Pets / At My Age / 🎙️ Stories` filters
+- **Smart Color Lenses:** Recolor Fan, Pedigree, Hourglass, Descendants, Bowtie, Extended Family, and Timeline by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** — complete with an inline WCAG-accessible SVG legend pill.
+- **Full Pet Companion Tiles (`🐾`):** Dedicated warm-gold dashed-border pill cards with full circular pet portraits, species/breed, and dotted gold tethers across Pedigree, Descendants, Bowtie, Extended Family, and Timeline (1-tap toggle right on the bottom dock).
+- **Natural Vertical Scroll & Auto-Rotate:** Dedicated **Rotate** widget switches between Horizontal (`↔`, default `1–4 gen`) and Vertical (`↕`, auto-switches at `5+ gen` and back to Horizontal at `≤4 gen`) with live `− N gen +` controls on both desktop and mobile.
 - **Preferred Names & Nicknames (AKA):** Extracts GEDCOM `2 NICK`, Ancestry `1 FACT / 2 TYPE AKA`, and sidecar preferred-name overrides with full legal names preserved cleanly.
 - **6 WCAG 2.1/2.2 AA Accessible Themes + Role-Aware `⚙️ Settings` Hub:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (mathematically verified in `tests/accessibility-contrast.test.js`), custom Theme Designer, Family Crest & Browser Tab Favicon uploaders, and automatic Role-Based hiding of Admin controls for Contributors & Viewers.
 - **Installable PWA:** Add to your iPhone/Android home screen for native full-screen browsing (public shell cache only; private `/api/` payloads are never persisted in Service Worker cache).

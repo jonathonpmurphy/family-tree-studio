@@ -63,7 +63,8 @@ import {
   getWorkYouTubeId,
 } from './showcase-modal.js';
 import { enhancePersonSelect } from './person-picker.js';
-import { computeKinshipPath } from '../core/kinship-path.js';
+import { computeKinshipPath, computeLifeOverlap } from '../core/kinship-path.js';
+import { renderPhotoWallInto } from './photo-wall.js';
 import { buildFamilyPulse } from '../core/family-pulse.js';
 import { isFictionalShireTree, getHistoricalContextForSpan, getHistoricalContextForYear } from '../core/historical-context.js';
 import { buildHermeticVaultZip } from '../core/zip-exporter.js';
@@ -114,6 +115,17 @@ const VIEW_BOUNDS = {
   hourglass: { min: 2, max: 4 },
   descendants: { min: 1, max: 6 },
   map: { min: 2, max: 6 },
+  timeline: { min: 2, max: 5 },
+  bowtie: { min: 2, max: 4 },
+  constellation: { min: 2, max: 4 },
+  photos: { min: 2, max: 4 },
+};
+
+const MORE_VIEW_LABELS = {
+  timeline: 'Timeline',
+  bowtie: 'Bowtie',
+  constellation: 'Family',
+  photos: 'Photos',
 };
 
 const registry = new VaultRegistry();
@@ -127,10 +139,13 @@ const state = {
   history: [],
   view: 'pedigree',
   viewGens: IS_MOBILE_INIT
-    ? { pedigree: 2, fan: 3, hourglass: 2, descendants: 2, map: 3 }
-    : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3, map: 4 },
+    ? { pedigree: 2, fan: 3, hourglass: 2, descendants: 2, map: 3, timeline: 3, bowtie: 2, constellation: 3, photos: 3 }
+    : { pedigree: 3, fan: 4, hourglass: 2, descendants: 3, map: 4, timeline: 3, bowtie: 3, constellation: 3, photos: 3 },
   fanAngle: 240,
   lineStyle: 'curved',
+  colorLens: 'branch',
+  photoWallFilter: 'all',
+  photoWallQuery: '',
   orientationMode: 'auto',
   autoRotateDeep: true,
   theme: 'parchment',
@@ -263,7 +278,11 @@ const els = {
   tmSlider: document.getElementById('tm-year-slider'),
   tmCloseBtn: document.getElementById('tm-close-btn'),
 
-  viewTabs: document.querySelectorAll('.view-tab'),
+  viewTabs: document.querySelectorAll('.view-tab[data-view]'),
+  moreViewsBtn: document.getElementById('more-views-btn'),
+  moreViewsLabel: document.getElementById('more-views-label'),
+  moreViewsMenu: document.getElementById('more-views-menu'),
+  moreViewItems: document.querySelectorAll('.more-view-item[data-view]'),
   dockGenMinus: document.getElementById('dock-gen-minus'),
   dockGenPlus: document.getElementById('dock-gen-plus'),
   dockGenLabel: document.getElementById('dock-gen-label'),
@@ -305,6 +324,7 @@ const els = {
   fanAngleBtns: document.querySelectorAll('#fan-angle-group .seg-btn'),
   connectorStyleGroup: document.getElementById('connector-style-group'),
   lineStyleBtns: document.querySelectorAll('#connector-style-group .seg-btn'),
+  colorLensBtns: document.querySelectorAll('#color-lens-group .seg-btn'),
   orientationGroup: document.getElementById('orientation-group'),
   orientationBtns: document.querySelectorAll('#orientation-mode-group .seg-btn'),
   optAutoRotate: document.getElementById('opt-auto-rotate'),
@@ -325,6 +345,7 @@ const els = {
   viewport: document.getElementById('svg-viewport'),
   transformLayer: document.getElementById('svg-transform-layer'),
   liveMapLayer: document.getElementById('live-map-layer'),
+  photoWallLayer: document.getElementById('photo-wall-layer'),
   hudZoom: document.querySelector('.hud-zoom'),
   zoomInBtn: document.getElementById('zoom-in-btn'),
   zoomOutBtn: document.getElementById('zoom-out-btn'),
@@ -1587,7 +1608,7 @@ function teardownLiveMap() {
   document.body.classList.remove('live-map-active');
   els.viewport?.classList.remove('hidden');
   els.hudZoom?.classList.remove('hidden');
-  els.hudGenMobile?.classList.toggle('hidden', state.view === 'map');
+  els.hudGenMobile?.classList.toggle('hidden', ['map', 'photos', 'constellation'].includes(state.view));
 }
 
 function syncLiveMigrationMap(rendered) {
@@ -1743,6 +1764,37 @@ function syncOrientationUI() {
   return info;
 }
 
+function syncViewTabUI() {
+  const isMoreView = Boolean(MORE_VIEW_LABELS[state.view]);
+  els.viewTabs?.forEach(t => {
+    const active = t.dataset.view === state.view;
+    t.classList.toggle('active', active);
+    t.setAttribute('aria-selected', String(active));
+  });
+  if (els.moreViewsBtn) {
+    els.moreViewsBtn.classList.toggle('active', isMoreView);
+    els.moreViewsBtn.setAttribute('aria-selected', String(isMoreView));
+  }
+  if (els.moreViewsLabel) {
+    els.moreViewsLabel.textContent = isMoreView ? MORE_VIEW_LABELS[state.view] : 'More';
+  }
+  els.moreViewItems?.forEach(item => {
+    item.classList.toggle('active', item.dataset.view === state.view);
+  });
+  els.colorLensBtns?.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.lens === (state.colorLens || 'branch'));
+  });
+}
+
+function setActiveView(nextView) {
+  if (!nextView) return;
+  state.view = nextView;
+  els.moreViewsMenu?.classList.add('hidden');
+  els.moreViewsBtn?.setAttribute('aria-expanded', 'false');
+  syncViewTabUI();
+  renderAndFocus(true);
+}
+
 function updateGenerationControls() {
   const b = VIEW_BOUNDS[state.view] || { min: 2, max: 6 };
   const val = Math.max(b.min, Math.min(b.max, currentGen()));
@@ -1754,23 +1806,31 @@ function updateGenerationControls() {
 
   const label = state.view === 'hourglass'
     ? `±${val} gen`
-    : state.view === 'map'
+    : state.view === 'map' || state.view === 'timeline'
       ? `${val} deg`
-      : `${val + 1} gen`;
+      : state.view === 'bowtie'
+        ? `${val} gen`
+        : state.view === 'constellation'
+          ? 'Family'
+          : state.view === 'photos'
+            ? 'Gallery'
+            : `${val + 1} gen`;
   els.genValueLabel.textContent = label;
   els.dockGenLabel.textContent = label;
   if (els.mobileGenLabel) els.mobileGenLabel.textContent = label;
   els.genMinTick.textContent = state.view === 'hourglass' ? `±${b.min} gen` : `${b.min + 1} gen`;
   els.genMaxTick.textContent = state.view === 'hourglass' ? `±${b.max} gen` : `${b.max + 1} gen`;
-  els.dockGenMinus.disabled = val <= b.min;
-  els.dockGenPlus.disabled = val >= b.max;
-  if (els.mobileGenMinus) els.mobileGenMinus.disabled = val <= b.min;
-  if (els.mobileGenPlus) els.mobileGenPlus.disabled = val >= b.max;
-  els.hudGenMobile?.classList.toggle('hidden', state.view === 'map');
+  const noGenStepper = state.view === 'photos' || state.view === 'constellation';
+  els.dockGenMinus.disabled = noGenStepper || val <= b.min;
+  els.dockGenPlus.disabled = noGenStepper || val >= b.max;
+  if (els.mobileGenMinus) els.mobileGenMinus.disabled = noGenStepper || val <= b.min;
+  if (els.mobileGenPlus) els.mobileGenPlus.disabled = noGenStepper || val >= b.max;
+  els.hudGenMobile?.classList.toggle('hidden', state.view === 'map' || noGenStepper);
 
   els.fanAngleGroup.classList.toggle('hidden', state.view !== 'fan');
-  els.connectorStyleGroup.classList.toggle('hidden', state.view === 'fan' || state.view === 'map');
+  els.connectorStyleGroup.classList.toggle('hidden', ['fan', 'map', 'timeline', 'photos'].includes(state.view));
   els.optHeadersRow.classList.toggle('hidden', state.view !== 'pedigree');
+  syncViewTabUI();
   syncOrientationUI();
 }
 
@@ -1794,6 +1854,7 @@ function buildRenderOptions(forExport = false) {
     orientation: orientInfo.orientation,
     fanAngle: state.fanAngle,
     lineStyle: state.lineStyle,
+    colorLens: state.colorLens || 'branch',
     theme: state.theme,
     crestPack: state.crestPack,
     customTheme: state.customTheme,
@@ -1814,10 +1875,58 @@ function buildRenderOptions(forExport = false) {
   };
 }
 
+function renderActivePhotoWall() {
+  if (!els.photoWallLayer || !state.tree) return;
+  const selfId = state.selfPersonByVault?.[state.activeVaultId] || state.rootId;
+  renderPhotoWallInto(els.photoWallLayer, state.tree, {
+    anchorId: selfId || state.rootId,
+    maskLiving: state.maskLiving,
+    usePreferredNames: state.showNicknames,
+    activeFilter: state.photoWallFilter || 'all',
+    searchQuery: state.photoWallQuery || '',
+    onFilterChange: (nextFilter) => {
+      state.photoWallFilter = nextFilter;
+      renderActivePhotoWall();
+    },
+    onSearchChange: (nextQ) => {
+      state.photoWallQuery = nextQ;
+      renderActivePhotoWall();
+      const inp = els.photoWallLayer.querySelector('#pw-search-input');
+      if (inp) { inp.focus(); inp.setSelectionRange(nextQ.length, nextQ.length); }
+    },
+    onSelectPerson: (pid) => {
+      openInspector(pid);
+    },
+    onOpenLightbox: (_lbItems, idx, pid) => {
+      const item = _lbItems?.[idx];
+      if (item?.petId && pid) {
+        openPetLightbox(pid, item.petId);
+      } else if (pid) {
+        openPersonGalleryLightbox(pid, typeof item?.mediaIndex === 'number' && item.mediaIndex >= 0 ? { mediaIdx: item.mediaIndex } : {});
+      }
+    },
+  });
+  hydratePrivateMediaImages(els.photoWallLayer);
+}
+
 function renderDiagram(preserveTransform = true, animateCamera = false) {
   if (!state.tree || !state.rootId) return;
   updateGenerationControls();
   updateBreadcrumbs();
+
+  if (state.view === 'photos') {
+    teardownLiveMap();
+    els.viewport?.classList.add('hidden');
+    els.hudZoom?.classList.add('hidden');
+    els.hudGenMobile?.classList.add('hidden');
+    els.photoWallLayer?.classList.remove('hidden');
+    renderActivePhotoWall();
+    return;
+  }
+
+  els.photoWallLayer?.classList.add('hidden');
+  els.viewport?.classList.remove('hidden');
+  els.hudZoom?.classList.remove('hidden');
 
   const rendered = renderChart(state.tree, state.rootId, buildRenderOptions(false));
   state.lastRender = rendered;
@@ -1980,6 +2089,8 @@ function closeDropdowns() {
   els.insightsBtn.setAttribute('aria-expanded', 'false');
   els.exportDropdown.classList.add('hidden');
   els.exportBtn.setAttribute('aria-expanded', 'false');
+  els.moreViewsMenu?.classList.add('hidden');
+  els.moreViewsBtn?.setAttribute('aria-expanded', 'false');
 }
 
 function closeInspector(rerender = true) {
@@ -2135,7 +2246,7 @@ function openInspector(personId) {
 
   let html = '';
 
-  // Always-On "How I'm Related" Kinship Badge + 1-Click Trace Connection on Tree!
+  // Always-On "How I'm Related" Kinship Badge + Lived Overlap + 1-Click Trace Connection on Tree!
   const kinshipAnchorId = selfId || state.rootId;
   if (!masked && kinshipAnchorId && kinshipAnchorId !== person.id) {
     const kp = computeKinshipPath(state.tree, kinshipAnchorId, person.id);
@@ -2144,10 +2255,12 @@ function openInspector(personId) {
       const anchorPrefix = selfId
         ? 'Your'
         : `${(anchorP?.preferredName || anchorP?.given || 'Focus').split(' ')[0]}’s`;
+      const ov = computeLifeOverlap(anchorP, person, { maskLiving: state.maskLiving });
       html += `<div class="kinship-live-banner">
         <div class="kinship-live-copy">
           <span class="kinship-live-eyebrow">🌿 ${escHtml(anchorPrefix)} Relation · ${kp.hops} step${kp.hops === 1 ? '' : 's'}</span>
           <strong>${escHtml(kp.shortBadge || kp.label)}</strong>
+          ${ov?.label ? `<span class="kinship-overlap-sub">⏳ ${escHtml(ov.label)}</span>` : ''}
         </div>
         <button class="btn-pill btn-pill-secondary" type="button" data-trace-kinship="${escHtml(kinshipAnchorId)}::${escHtml(person.id)}" style="height:28px;font-size:11.5px;white-space:nowrap">✨ Trace on Tree</button>
       </div>`;
@@ -3059,6 +3172,7 @@ function persistCurrentPrefs() {
     faviconMode: state.faviconMode || 'auto',
     customFaviconDataUrl: state.customFaviconDataUrl || '',
     lineStyle: state.lineStyle,
+    colorLens: state.colorLens || 'branch',
     orientationMode: state.orientationMode || 'auto',
     autoRotateDeep: state.autoRotateDeep !== false,
     showFlags: state.showFlags,
@@ -3542,16 +3656,26 @@ function bindEvents() {
   });
   els.tmCloseBtn?.addEventListener('click', () => setTimeMachineActive(false));
 
-  // View tabs
+  // View tabs + More Views popover (Timeline, Bowtie, Extended Family, Living Photo Wall)
   els.viewTabs.forEach(tab => {
     tab.addEventListener('click', () => {
-      state.view = tab.dataset.view;
-      els.viewTabs.forEach(t => {
-        const active = t === tab;
-        t.classList.toggle('active', active);
-        t.setAttribute('aria-selected', String(active));
-      });
-      renderAndFocus(true);
+      setActiveView(tab.dataset.view);
+    });
+  });
+
+  els.moreViewsBtn?.addEventListener('click', e => {
+    e.stopPropagation();
+    const opening = els.moreViewsMenu?.classList.contains('hidden');
+    closeDropdowns();
+    if (opening && els.moreViewsMenu) {
+      els.moreViewsMenu.classList.remove('hidden');
+      els.moreViewsBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  els.moreViewItems?.forEach(item => {
+    item.addEventListener('click', () => {
+      setActiveView(item.dataset.view);
     });
   });
 
@@ -3630,6 +3754,22 @@ function bindEvents() {
       els.lineStyleBtns.forEach(b => b.classList.toggle('active', b === btn));
       persistCurrentPrefs();
       renderDiagram(true);
+    });
+  });
+
+  const COLOR_LENS_LABELS = {
+    branch: 'Branch',
+    heritage: 'Heritage Origins',
+    gaps: 'Research Gaps',
+    stories: 'Stories & Voices',
+  };
+  els.colorLensBtns?.forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.colorLens = btn.dataset.lens || 'branch';
+      els.colorLensBtns.forEach(b => b.classList.toggle('active', b === btn));
+      persistCurrentPrefs();
+      renderDiagram(true);
+      showToast(`Color Lens: ${COLOR_LENS_LABELS[state.colorLens] || state.colorLens}`);
     });
   });
 
@@ -3822,7 +3962,7 @@ function bindEvents() {
     if (!e.target.closest('#search-island') && !e.target.closest('#mobile-search-btn')) {
       els.searchResults.classList.add('hidden');
     }
-    if (!e.target.closest('#insights-menu-wrap') && !e.target.closest('#export-menu-wrap')) {
+    if (!e.target.closest('#insights-menu-wrap') && !e.target.closest('#export-menu-wrap') && !e.target.closest('#more-views-btn') && !e.target.closest('#more-views-menu')) {
       closeDropdowns();
     }
     if (!isMobileViewport() && !els.stylePanel.classList.contains('hidden')) {
@@ -4451,6 +4591,17 @@ function bindEvents() {
 
     if (wasSingle && !gestureDragged) {
       const target = document.elementFromPoint(e.clientX, e.clientY);
+      const sibEl = target?.closest?.('[data-sibling-of]');
+      if (sibEl?.dataset.siblingOf && state.tree?.individuals.has(sibEl.dataset.siblingOf)) {
+        const pid = sibEl.dataset.siblingOf;
+        if (state.rootId && state.rootId !== pid) state.history.push(state.rootId);
+        state.rootId = pid;
+        state.selectedId = pid;
+        setActiveView('constellation');
+        const p = state.tree.individuals.get(pid);
+        showToast(`Showing siblings & extended family of ${fmtPersonName(p, state.maskLiving)}`);
+        return;
+      }
       const petEl = target?.closest?.('[data-pet-id]');
       if (petEl?.dataset.petOwner) {
         const ownerId = petEl.dataset.petOwner;
@@ -4583,6 +4734,7 @@ function applyResolvedPrefsToState(prefs) {
   state.faviconMode = prefs.faviconMode || 'auto';
   state.customFaviconDataUrl = prefs.customFaviconDataUrl || '';
   state.lineStyle = prefs.lineStyle === 'classic' ? 'classic' : 'curved';
+  state.colorLens = ['branch', 'heritage', 'gaps', 'stories'].includes(prefs.colorLens) ? prefs.colorLens : 'branch';
   state.orientationMode = ['auto', 'vertical', 'horizontal'].includes(prefs.orientationMode) ? prefs.orientationMode : 'auto';
   state.autoRotateDeep = prefs.autoRotateDeep !== false;
   state.showFlags = prefs.showFlags !== false;
@@ -4615,6 +4767,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
   syncQuickPetsToggleUI();
   syncOrientationUI();
+  syncViewTabUI();
   if (els.optNicknames) els.optNicknames.checked = state.showNicknames;
   if (els.optSources) els.optSources.checked = state.showSources;
   if (els.optMaskLiving) els.optMaskLiving.checked = state.maskLiving;
@@ -4704,11 +4857,7 @@ async function boot() {
 
   if (linkSpec.view) {
     state.view = linkSpec.view;
-    els.viewTabs.forEach(t => {
-      const active = t.dataset.view === state.view;
-      t.classList.toggle('active', active);
-      t.setAttribute('aria-selected', String(active));
-    });
+    syncViewTabUI();
   }
   if (linkSpec.generations != null) {
     setCurrentGen(linkSpec.generations);

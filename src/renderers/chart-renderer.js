@@ -20,6 +20,12 @@ import {
   haversineMiles,
 } from '../core/geo-atlas.js';
 import { renderMiddleEarthAtlasSvg } from './middle-earth-atlas.js';
+import { resolvePersonLens, getLensLegend, getHeritageOrigin } from '../core/chart-lenses.js';
+import {
+  renderTimelineChart,
+  renderBowtieChart,
+  renderExtendedFamilyChart,
+} from './extra-views.js';
 
 export const CREST_PACKS = {
   classic: {
@@ -473,9 +479,99 @@ function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, m
   <text x="${cx}" y="${cy + (r >= 16 ? 5 : 3.8)}" text-anchor="middle" class="poster-title" font-size="${r >= 16 ? 13.5 : 10.5}" font-weight="700" fill="${accent}">${esc(initials)}</text>`;
 }
 
+function birthYearOf(p) {
+  if (Number.isFinite(p?.birth?.date?.year)) return p.birth.date.year;
+  return Number.isFinite(p?.birthYear) ? p.birthYear : null;
+}
+
+/**
+ * Renders a distinct, warm-gold Companion Pet Tile (soft rounded pill card with real portrait photo,
+ * full pet name, species/breed & lifespan) — unmistakably separate from human lineage cards.
+ */
+function renderPetCompanionTile(pet, ownerId, x, y, w, h, theme) {
+  if (!pet) return '';
+  const petName = truncate(pet.name || 'Family Pet', Math.max(12, Math.floor((w - 58) / 6.8)));
+  const subParts = [
+    pet.species || '',
+    Number.isFinite(pet.birthYear) ? `${pet.birthYear}${Number.isFinite(pet.deathYear) ? `–${pet.deathYear}` : '–'}` : '',
+  ].filter(Boolean).join(' · ');
+  const avR = Math.min(16, Math.max(12, (h - 12) / 2));
+  const avCx = x + 10 + avR;
+  const avCy = y + h / 2;
+  const textLeft = avCx + avR + 9;
+  const maxSubCh = Math.max(14, Math.floor((w - (textLeft - x) - 10) / 5.4));
+
+  let avSvg = '';
+  const petPhoto = pet.photoDataUrl || (pet.photoUrl && !/\/api\/vaults\//.test(pet.photoUrl) ? pet.photoUrl : '');
+  if (petPhoto) {
+    const cid = `petClip_${++avatarClipSeq}`;
+    avSvg = `<defs><clipPath id="${cid}"><circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}"/></clipPath></defs>
+      <image href="${esc(petPhoto)}" x="${(avCx - avR).toFixed(1)}" y="${(avCy - avR).toFixed(1)}" width="${(avR * 2).toFixed(1)}" height="${(avR * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+      <circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}" fill="none" stroke="${theme.accentGold}" stroke-width="1.5"/>`;
+  } else {
+    avSvg = `<circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.3"/>
+      <text x="${avCx.toFixed(1)}" y="${(avCy + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🐾</text>`;
+  }
+
+  return `<g class="pet-tree-node" data-pet-tile="1" data-pet-id="${esc(pet.id || pet.name || '')}" data-pet-owner="${esc(ownerId || '')}" style="cursor:pointer" filter="url(#cardShadow)">
+    <g class="pet-companion-tile">
+      <title>🐾 ${esc(pet.name || 'Pet')}${subParts ? ` (${esc(subParts)})` : ''} — Click to view pet photos &amp; story</title>
+      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(18, Math.round(h / 2))}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-dasharray="4 2" stroke-width="1.35"/>
+      ${avSvg}
+      <text x="${textLeft.toFixed(1)}" y="${(y + (subParts ? h / 2 - 2 : h / 2 + 4)).toFixed(1)}" class="poster-ui" font-size="11.5" font-weight="700" fill="${theme.textPrimary}">🐾 ${esc(petName)}</text>
+      ${subParts ? `<text x="${textLeft.toFixed(1)}" y="${(y + h / 2 + 12).toFixed(1)}" class="poster-ui" font-size="9.2" fill="${theme.textSecondary}">${esc(truncate(subParts, maxSubCh))}</text>` : ''}
+    </g>
+  </g>`;
+}
+
+/**
+ * Renders a compact floating SVG legend pill at the bottom of a chart when a Smart Color Lens is active.
+ */
+function renderLensLegendSvg(lens, centerX, centerY, theme, isShire = false) {
+  const entries = getLensLegend(lens, { isDark: Boolean(theme.isDark), isShire });
+  if (!entries.length) return '';
+  const lensTitles = { heritage: 'Heritage Lens:', gaps: 'Research Gaps:', stories: 'Stories & Voices:' };
+  const heading = lensTitles[lens] || 'Color Lens:';
+  const itemWidths = entries.map(e => Math.max(76, e.label.length * 6.0 + 26));
+  const headingW = heading.length * 6.2 + 14;
+  const totalW = Math.min(920, headingW + itemWidths.reduce((a, b) => a + b, 0) + 28);
+  const startX = centerX - totalW / 2;
+  const topY = centerY - 14;
+
+  let itemsSvg = `<text x="${(startX + 14).toFixed(1)}" y="${(centerY + 3.5).toFixed(1)}" class="poster-ui" font-size="10.2" font-weight="700" fill="${theme.textPrimary}">${esc(heading)}</text>`;
+  let cx = startX + 14 + headingW;
+  entries.forEach((e, idx) => {
+    itemsSvg += `<circle cx="${(cx + 5).toFixed(1)}" cy="${centerY.toFixed(1)}" r="5" fill="${e.fill}" stroke="${e.accent}" stroke-width="1.4"/>
+      <text x="${(cx + 15).toFixed(1)}" y="${(centerY + 3.5).toFixed(1)}" class="poster-ui" font-size="10" font-weight="600" fill="${theme.textSecondary}">${esc(e.label)}</text>`;
+    cx += itemWidths[idx];
+  });
+
+  return `<g class="lens-legend-pill">
+    <rect x="${startX.toFixed(1)}" y="${topY.toFixed(1)}" width="${totalW.toFixed(1)}" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.94" stroke="${theme.cardStroke}" stroke-width="1"/>
+    ${itemsSvg}
+  </g>`;
+}
+
+function countSiblingsFor(families, person) {
+  if (!families || !person?.famc?.length) return 0;
+  const seen = new Set([person.id]);
+  let count = 0;
+  for (const fid of person.famc) {
+    const fam = families.get(fid);
+    if (!fam?.children) continue;
+    for (const cid of fam.children) {
+      if (!seen.has(cid)) {
+        seen.add(cid);
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
 /**
  * Renders a crisp, modern heirloom person card with portrait (or origin flag emblem / initials monogram),
- * readable serif name, b./m./d. lifespan line, and birthplace.
+ * readable serif name, b./m./d. lifespan line, birthplace, Smart Color Lens indicator, and optional +N sib badge.
  */
 function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSelected = false, isHighlighted = false) {
   const { accent, tint } = personPalette(person, theme);
@@ -498,17 +594,30 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
   const inlinePlaceFlag = showFlag && !flagInAvatar;
   const initials = initialsFor(person, opts.maskLiving, opts);
 
+  const useLens = Boolean(opts.colorLens && opts.colorLens !== 'branch');
+  const lensInfo = useLens
+    ? resolvePersonLens(person, opts.colorLens, { theme, isDark: Boolean(theme.isDark), maskLiving: opts.maskLiving })
+    : null;
+
   const borderCol = isSelected
     ? theme.selectedStroke
-    : isRoot
-      ? accent
-      : isHighlighted
-        ? theme.lineActive
-        : theme.cardStroke;
-  const borderW = isSelected ? 2.4 : isRoot ? 1.8 : isHighlighted ? 1.5 : 1.1;
-  const cardFill = isRoot ? theme.cardBgRoot : theme.cardBg;
+    : useLens
+      ? lensInfo.accent
+      : isRoot
+        ? accent
+        : isHighlighted
+          ? theme.lineActive
+          : theme.cardStroke;
+  const borderW = isSelected ? 2.4 : isRoot ? 1.8 : useLens ? 1.6 : isHighlighted ? 1.5 : 1.1;
+  const cardFill = useLens ? lensInfo.fill : (isRoot ? theme.cardBgRoot : theme.cardBg);
 
   let content = '';
+  if (useLens) {
+    content += `<title>${esc(name)} — ${esc(lensInfo.bucketLabel)}${lensInfo.detail ? ` (${esc(lensInfo.detail)})` : ''}</title>`;
+    if (!ultraCompact) {
+      content += `<rect x="${x + 1.5}" y="${y + 8}" width="4" height="${Math.max(14, h - 16)}" rx="2" fill="${lensInfo.accent}"/>`;
+    }
+  }
 
   if (ultraCompact) {
     const flagW = 15, flagH = 10;
@@ -517,7 +626,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const maxCh = Math.max(12, Math.floor((w - 11 - rightReserve) / 6.2));
     const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
     const line = life ? `${truncate(name, maxCh - 8)} · ${life}` : truncate(name, maxCh);
-    content += `<rect x="${x + 1.5}" y="${y + 5}" width="3.2" height="${h - 10}" rx="1.6" fill="${accent}"/>`;
+    content += `<rect x="${x + 1.5}" y="${y + 5}" width="3.2" height="${h - 10}" rx="1.6" fill="${useLens ? lensInfo.accent : accent}"/>`;
     content += `<text x="${textLeft}" y="${y + h / 2 + 3.6}" class="poster-ui" font-size="10.5" font-weight="600" fill="${theme.textPrimary}">${esc(line)}</text>`;
     if (showFlag) {
       content += renderSvgFlag(person.origin.countryCode, x + w - flagW - 7, y + (h - flagH) / 2, flagW, flagH);
@@ -604,6 +713,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
 
     // Time Machine Live Age Badge (overrides top-right corner when scrubbing a year!)
     const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
+    const petsRenderedExternally = Boolean(opts.petTilesExternalIds && opts.petTilesExternalIds.has(person.id));
     if (tmInfo && !masked) {
       if (tmInfo.status === 'alive') {
         const label = tmInfo.age !== null ? `Age ${tmInfo.age}` : 'Alive';
@@ -612,7 +722,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         content += `<rect x="${bx}" y="${by}" width="46" height="16" rx="8" fill="#1E4237"/>
         <text x="${bx + 23}" y="${by + 11}" text-anchor="middle" class="poster-mono" font-size="8.5" font-weight="700" fill="#F9F6EE">${label}</text>`;
       }
-    } else if (opts.showPets !== false && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources) {
+    } else if (opts.showPets !== false && !petsRenderedExternally && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources) {
       const petsToDraw = person.pets.slice(0, 2);
       const extraCount = person.pets.length - petsToDraw.length;
       const firstPet = petsToDraw[0];
@@ -663,10 +773,24 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
       }
     }
 
+    // Inline +N Siblings Quick Pill on Pedigree / Hourglass cards (so sisters/brothers/aunts/uncles are 1 click away!)
+    const sibCount = opts.showSiblingPills && !masked && h >= 66 ? countSiblingsFor(opts._families, person) : 0;
+    if (sibCount > 0 && !opts.showSources && !tmInfo) {
+      const sibTxt = `+${sibCount} sib`;
+      const sw = Math.max(40, sibTxt.length * 5.5 + 12);
+      const sx = x + w - sw - 6;
+      const sy = y - 8;
+      content += `<g class="sibling-pill-btn" data-sibling-of="${esc(person.id)}" style="cursor:pointer">
+        <title>Show ${sibCount} sibling${sibCount === 1 ? '' : 's'} of ${esc(name)}</title>
+        <rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw.toFixed(1)}" height="16" rx="8" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1"/>
+        <text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + 11).toFixed(1)}" text-anchor="middle" class="poster-mono" font-size="8.2" font-weight="700" fill="${theme.headerText}">${sibTxt}</text>
+      </g>`;
+    }
+
     // Subtle FOCUS indicator dot on root card (or DNA confirmed badge)
-    if (isRoot && !opts.showSources && !tmInfo) {
+    if (isRoot && !opts.showSources && !tmInfo && sibCount === 0) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="${theme.accentGold}"/>`;
-    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo) {
+    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo && sibCount === 0) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="#196B4A"/>`;
     }
   }
@@ -838,8 +962,14 @@ function renderPedigree(tree, rootId, opts, theme) {
   }
 
   const hasHighlight = highlightedSlots.size > 0;
-  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}</g>`
-    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+  let petTethers = '';
+  const extPetIds = new Set();
+  const rootRect = pos.get(1);
+  const rootPets = (opts.showPets !== false && !(opts.maskLiving && rootPerson?.isLiving) && maxGen <= 4 && Array.isArray(rootPerson?.pets))
+    ? rootPerson.pets.slice(0, 2)
+    : [];
+  if (rootPets.length > 0 && rootPerson) extPetIds.add(rootPerson.id);
+  const cardOpts = { ...opts, showSiblingPills: true, petTilesExternalIds: extPetIds };
 
   let cardsSvg = '<g>';
   for (let g = 0; g <= maxGen; g++) {
@@ -851,16 +981,31 @@ function renderPedigree(tree, rootId, opts, theme) {
       if (!person && g > 0 && !nodes.get(Math.floor(idx / 2))) continue;
       const p = pos.get(idx);
       cardsSvg += renderPersonCard(
-        person, p.x, p.y, p.w, p.h, opts, theme,
+        person, p.x, p.y, p.w, p.h, cardOpts, theme,
         idx === 1,
         person?.id === opts.selectedId,
         highlightedSlots.has(idx)
       );
     }
   }
+  if (rootPets.length > 0 && rootRect && rootPerson) {
+    let py = rootRect.y + rootRect.h + 12;
+    for (const pt of rootPets) {
+      petTethers += `<path d="M ${(rootRect.x + 22).toFixed(1)} ${(rootRect.y + rootRect.h).toFixed(1)} V ${(py + 22).toFixed(1)} H ${(rootRect.x + 30).toFixed(1)}" stroke="${theme.accentGold}" stroke-dasharray="3 3" stroke-width="1.4"/>`;
+      cardsSvg += renderPetCompanionTile(pt, rootPerson.id, rootRect.x + 28, py, Math.max(176, rootRect.w - 28), 44, theme);
+      py += 50;
+    }
+  }
   cardsSvg += '</g>';
 
-  const rootRect = pos.get(1);
+  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}${petTethers}</g>`
+    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = opts.colorLens && opts.colorLens !== 'branch'
+    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 30, theme, isShire)
+    : '';
+
   // Frame slightly to the right of root so Root + Parents + Grandparents fill the screen gracefully!
   const focusPoint = {
     x: Math.min(width / 2, rootRect.x + cardW * 1.45),
@@ -868,7 +1013,7 @@ function renderPedigree(tree, rootId, opts, theme) {
   };
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${body}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${body}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'horizontal',
@@ -1020,8 +1165,14 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
   }
 
   const hasHighlight = highlightedSlots.size > 0;
-  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}</g>`
-    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+  let petTethers = '';
+  const extPetIds = new Set();
+  const rootRect = pos.get(1);
+  const rootPets = (opts.showPets !== false && !(opts.maskLiving && rootPerson?.isLiving) && maxGen <= 4 && Array.isArray(rootPerson?.pets))
+    ? rootPerson.pets.slice(0, 2)
+    : [];
+  if (rootPets.length > 0 && rootPerson) extPetIds.add(rootPerson.id);
+  const cardOpts = { ...opts, showSiblingPills: true, petTilesExternalIds: extPetIds };
 
   let cardsSvg = '<g>';
   for (let g = 0; g <= maxGen; g++) {
@@ -1033,16 +1184,37 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
       if (!person && g > 0 && !nodes.get(Math.floor(idx / 2))) continue;
       const p = pos.get(idx);
       cardsSvg += renderPersonCard(
-        person, p.x, p.y, p.w, p.h, opts, theme,
+        person, p.x, p.y, p.w, p.h, cardOpts, theme,
         idx === 1,
         person?.id === opts.selectedId,
         highlightedSlots.has(idx)
       );
     }
   }
+  if (rootPets.length > 0 && rootRect && rootPerson) {
+    // Row 0 has wide-open breathing room beside Focus Person — tether Companion Pet Tiles cleanly to the right!
+    const tileW = 186;
+    const tileH = rootPets.length === 1 ? 46 : 38;
+    const gap = 6;
+    const stackH = rootPets.length * tileH + (rootPets.length - 1) * gap;
+    let py = rootRect.cy - stackH / 2;
+    const px = rootRect.x + rootRect.w + 22;
+    for (const pt of rootPets) {
+      petTethers += `<path d="M ${(rootRect.x + rootRect.w).toFixed(1)} ${rootRect.cy.toFixed(1)} H ${(px - 10).toFixed(1)} V ${(py + tileH / 2).toFixed(1)} H ${px.toFixed(1)}" stroke="${theme.accentGold}" stroke-dasharray="3 3" stroke-width="1.4"/>`;
+      cardsSvg += renderPetCompanionTile(pt, rootPerson.id, px, py, tileW, tileH, theme);
+      py += tileH + gap;
+    }
+  }
   cardsSvg += '</g>';
 
-  const rootRect = pos.get(1);
+  const linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round" stroke-opacity="${hasHighlight ? '0.45' : '0.9'}">${baseLines}${petTethers}</g>`
+    + (activeLines ? `<g fill="none" stroke="${theme.lineActive}" stroke-width="2.5" stroke-linecap="round">${activeLines}</g>` : '');
+
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = opts.colorLens && opts.colorLens !== 'branch'
+    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 30, theme, isShire)
+    : '';
+
   // Frame below root so Focus Person + Parents + Grandparents fill the top comfortably for scrolling DOWN
   const focusPoint = {
     x: rootRect.cx,
@@ -1050,7 +1222,7 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
   };
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${body}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${body}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'vertical',
@@ -1060,35 +1232,43 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
 }
 
 /**
- * VIEW 2: Radial Fan Chart (180° / 240° / 360°) — fits 4 to 9 generations cleanly!
+ * VIEW 2: Radial Fan Chart (180° / 240° / 360°) — fits 4 to 9 generations cleanly,
+ * with upright circular portraits on Center Locket + Rings 1–4, Smart Color Lenses,
+ * Outer Heritage Rim ticks, and optional Center Pet Companion Medallion!
  */
 function renderFanChart(tree, rootId, opts, theme) {
   const maxGen = Math.max(3, Math.min(8, opts.generations ?? 4));
   const arcDeg = opts.fanAngle || 240;
+  const activeLens = opts.colorLens && opts.colorLens !== 'branch' ? opts.colorLens : 'branch';
 
-  const innerR = 76;
+  const innerR = 82;
   const ringWidths = [];
   for (let g = 1; g <= maxGen; g++) {
-    if (g <= 2) ringWidths.push(88);
-    else if (g <= 4) ringWidths.push(84);
+    if (g === 1) ringWidths.push(96);
+    else if (g === 2) ringWidths.push(92);
+    else if (g === 3) ringWidths.push(88);
+    else if (g === 4) ringWidths.push(86);
     else if (g === 5) ringWidths.push(98);
     else if (g === 6) ringWidths.push(112);
     else ringWidths.push(120);
   }
   const outerR = innerR + ringWidths.reduce((a, b) => a + b, 0);
+  const rimPad = (opts.showFlags !== false || activeLens === 'heritage') ? 9 : 0;
 
   const margin = 80;
-  const width = outerR * 2 + margin * 2;
+  const width = (outerR + rimPad) * 2 + margin * 2;
   const titleSpace = 115;
   const cx = width / 2;
-  const cy = titleSpace + outerR + 14;
+  const cy = titleSpace + outerR + rimPad + 14;
   const lowerRad = Math.max(0, ((arcDeg - 180) / 2) * Math.PI / 180);
-  const bottomReach = arcDeg <= 185 ? innerR + 28 : Math.max(innerR + 28, Math.sin(lowerRad) * outerR);
-  const height = Math.round(cy + bottomReach + 72);
+  const bottomReach = arcDeg <= 185 ? innerR + 36 : Math.max(innerR + 36, Math.sin(lowerRad) * (outerR + rimPad));
+  const height = Math.round(cy + bottomReach + (activeLens !== 'branch' ? 92 : 72));
 
   const rootPerson = tree.individuals.get(rootId);
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
   const title = opts.customTitle?.trim() || `Ancestors of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `${maxGen + 1}-Generation Radial Fan · ${arcDeg}° Layout`;
+  const lensTag = activeLens === 'heritage' ? ' · Heritage Lens' : activeLens === 'gaps' ? ' · Research Gaps' : activeLens === 'stories' ? ' · Stories & Voices' : '';
+  const subtitle = `${maxGen + 1}-Generation Radial Fan · ${arcDeg}° Layout${lensTag}`;
 
   const nodes = new Map();
   nodes.set(1, rootPerson || null);
@@ -1143,39 +1323,88 @@ function renderFanChart(tree, rootId, opts, theme) {
       const midA = (a0 + a1) / 2;
 
       const quad = Math.min(3, Math.floor((i / count) * 4));
-      const baseFill = person ? theme.fanColors[quad] : theme.fanEmpty;
+      const lensInfo = person
+        ? resolvePersonLens(person, activeLens, { theme, isDark: Boolean(theme.isDark), quadrant: quad, maskLiving: opts.maskLiving })
+        : null;
+      const baseFill = person ? lensInfo.fill : theme.fanEmpty;
       const isSel = person?.id === opts.selectedId;
-      const strokeCol = isSel ? theme.selectedStroke : theme.cardStroke;
-      const strokeW = isSel ? 2.8 : 1;
-      const fillOpacity = person ? 1 : 0.42;
+      const onKinship = Boolean(person && opts.highlightPathIds && opts.highlightPathIds.has(person.id));
+      const strokeCol = isSel ? theme.selectedStroke : (onKinship ? theme.accentGold : theme.cardStroke);
+      const strokeW = isSel ? 2.8 : (onKinship ? 2.2 : 1);
+      const tmInfo = person ? opts.timeMachineSnap?.byId?.get(person.id) : null;
+      const sliceOpacity = !person
+        ? 0.42
+        : (tmInfo ? (tmInfo.status === 'alive' ? 1 : tmInfo.status === 'unborn' ? 0.28 : 0.56) : 1);
 
       const d = wedgePath(r0, r1, a0, a1);
       const clickAttr = person ? `class="fan-slice" data-person-id="${esc(person.id)}"` : '';
-      wedgesSvg += `<g ${clickAttr}><path d="${d}" fill="${baseFill}" fill-opacity="${fillOpacity}" stroke="${strokeCol}" stroke-width="${strokeW}"/>`;
+      wedgesSvg += `<g ${clickAttr} opacity="${sliceOpacity}"><path d="${d}" fill="${baseFill}" stroke="${strokeCol}" stroke-width="${strokeW}"/>`;
+
+      // Outer Heritage Origin Rim Tick on the deepest known ancestor of every branch (gives posters a continuous archival heritage ring!)
+      const isDeepestOnBranch = person && (g === maxGen || (!nodes.get(idx * 2) && !nodes.get(idx * 2 + 1)));
+      if (isDeepestOnBranch && rimPad > 0) {
+        const origin = getHeritageOrigin(person);
+        if (origin && origin.key !== 'unknown') {
+          const rimD = wedgePath(outerR + 2, outerR + 7.5, a0 + 0.15, a1 - 0.15);
+          wedgesSvg += `<path class="fan-heritage-rim" d="${rimD}" fill="${origin.accent}" fill-opacity="0.88"><title>${esc(origin.label)}</title></path>`;
+        }
+      }
 
       if (person) {
+        const masked = Boolean(opts.maskLiving && person.isLiving);
         const name = chartDisplayName(person, opts);
         const life = opts.showDates ? formatLifespan(person, opts.maskLiving) : '';
         const textFill = theme.fanTextOverride || theme.textPrimary;
         const subFill = theme.fanSubOverride || theme.textSecondary;
+        const hasPhoto = !masked && Boolean(person.photoDataUrl);
 
         const rMid = (r0 + r1) / 2;
         const arcLen = (step * Math.PI / 180) * rMid;
-        const radialMode = g >= 5 || arcLen < 70;
+        const radialMode = g >= 5 || arcLen < 68;
         const pos = polar(rMid, midA);
         if (!nodePositions[person.id]) nodePositions[person.id] = { x: pos.x, y: pos.y, w: 90, h: 40 };
 
+        if (activeLens !== 'branch' && lensInfo?.detail) {
+          wedgesSvg += `<title>${esc(name)} — ${esc(lensInfo.bucketLabel)} (${esc(lensInfo.detail)})</title>`;
+        }
+
         if (!radialMode) {
+          // Upright circular portraits on Rings 1–4! (Ring 4 shows portrait only when a real photo exists)
+          const showWedgePhoto = hasPhoto && (g <= 3 || (g === 4 && arcLen >= 80));
+          const avR = g === 1 ? 17.5 : g === 2 ? 14.5 : g === 3 ? 11.5 : 9.5;
+
           let rot = midA + 90;
           const normRot = ((rot % 360) + 360) % 360;
           if (normRot > 90 && normRot < 270) rot += 180;
 
-          const fSize = g === 1 ? 14 : g === 2 ? 12.2 : g === 3 ? 10.8 : 9.6;
-          const maxCh = Math.max(10, Math.floor(arcLen / (fSize * 0.62)));
-          wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
-            <text x="0" y="${life ? -3 : 4}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
-            ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${Math.max(8.2, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
-          </g>`;
+          if (showWedgePhoto) {
+            // Position upright portrait toward inner third & name/dates cleanly on outer two-thirds (zero overlap!)
+            const rAv = r0 + avR + (g <= 2 ? 10 : 7);
+            const rTxt = r0 + (r1 - r0) * (g <= 2 ? 0.69 : 0.72);
+            const avPos = polar(rAv, midA);
+            const txtPos = polar(rTxt, midA);
+            const cid = `fanav_${++avatarClipSeq}`;
+            wedgesSvg += `<defs><clipPath id="${cid}"><circle cx="${avPos.x.toFixed(1)}" cy="${avPos.y.toFixed(1)}" r="${avR}"/></clipPath></defs>
+              <g class="fan-portrait-medallion">
+                <image href="${esc(person.photoDataUrl)}" x="${(avPos.x - avR).toFixed(1)}" y="${(avPos.y - avR).toFixed(1)}" width="${avR * 2}" height="${avR * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+                <circle cx="${avPos.x.toFixed(1)}" cy="${avPos.y.toFixed(1)}" r="${avR}" fill="none" stroke="${theme.accentGold}" stroke-width="1.5"/>
+              </g>`;
+
+            const fSize = g === 1 ? 13 : g === 2 ? 11.5 : g === 3 ? 10.2 : 8.9;
+            const textArcLen = (step * Math.PI / 180) * rTxt;
+            const maxCh = Math.max(9, Math.floor(textArcLen / (fSize * 0.63)));
+            wedgesSvg += `<g transform="translate(${txtPos.x.toFixed(1)}, ${txtPos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
+              <text x="0" y="${life ? -2.5 : 3.5}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
+              ${life ? `<text x="0" y="9.8" text-anchor="middle" class="poster-ui" font-size="${Math.max(7.8, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
+            </g>`;
+          } else {
+            const fSize = g === 1 ? 14 : g === 2 ? 12.2 : g === 3 ? 10.8 : 9.6;
+            const maxCh = Math.max(10, Math.floor(arcLen / (fSize * 0.62)));
+            wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
+              <text x="0" y="${life ? -3 : 4}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
+              ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${Math.max(8.2, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
+            </g>`;
+          }
         } else {
           let rot = midA;
           const norm = ((rot % 360) + 360) % 360;
@@ -1194,19 +1423,64 @@ function renderFanChart(tree, rootId, opts, theme) {
     }
   }
 
-  // Center Root Medallion
+  // Center Root Locket Medallion (with upright circular portrait when available!)
+  const rootMasked = Boolean(opts.maskLiving && rootPerson?.isLiving);
+  const rootHasPhoto = !rootMasked && Boolean(rootPerson?.photoDataUrl);
   const rootName = chartDisplayName(rootPerson, opts);
   const rootLife = opts.showDates ? formatLifespan(rootPerson, opts.maskLiving) : '';
   const nameWords = rootName.split(' ');
   const line1 = nameWords.length > 2 ? nameWords.slice(0, 2).join(' ') : (nameWords[0] || rootName);
   const line2 = nameWords.length > 2 ? nameWords.slice(2).join(' ') : (nameWords[1] || '');
 
+  let centerInner = '';
+  if (rootHasPhoto) {
+    const locketR = 29;
+    const locketCy = cy - 22;
+    const cid = `fanroot_${++avatarClipSeq}`;
+    centerInner = `
+      <defs><clipPath id="${cid}"><circle cx="${cx}" cy="${locketCy}" r="${locketR}"/></clipPath></defs>
+      <g class="fan-portrait-medallion">
+        <image href="${esc(rootPerson.photoDataUrl)}" x="${cx - locketR}" y="${locketCy - locketR}" width="${locketR * 2}" height="${locketR * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+        <circle cx="${cx}" cy="${locketCy}" r="${locketR}" fill="none" stroke="${theme.accentGold}" stroke-width="2.2"/>
+      </g>
+      <text x="${cx}" y="${cy + 22}" text-anchor="middle" class="poster-title" font-size="13.2" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(rootName, 17))}</text>
+      ${rootLife ? `<text x="${cx}" y="${cy + 36}" text-anchor="middle" class="poster-ui" font-size="9.5" fill="${theme.fanRootText}" fill-opacity="0.84">${esc(rootLife)}</text>` : ''}`;
+  } else {
+    centerInner = `
+      <text x="${cx}" y="${cy - (line2 ? 7 : 0)}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line1, 16))}</text>
+      ${line2 ? `<text x="${cx}" y="${cy + 10}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line2, 16))}</text>` : ''}
+      ${rootLife ? `<text x="${cx}" y="${cy + 27}" text-anchor="middle" class="poster-ui" font-size="9.8" fill="${theme.fanRootText}" fill-opacity="0.82">${esc(rootLife)}</text>` : ''}`;
+  }
+
   wedgesSvg += `<g class="fan-slice" data-person-id="${esc(rootPerson?.id || '')}" filter="url(#cardShadow)">
-    <circle cx="${cx}" cy="${cy}" r="${innerR - 3}" fill="${theme.fanRootBg}" stroke="${theme.accentGold}" stroke-width="2.5"/>
-    <text x="${cx}" y="${cy - (line2 ? 7 : 0)}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line1, 16))}</text>
-    ${line2 ? `<text x="${cx}" y="${cy + 10}" text-anchor="middle" class="poster-title" font-size="14.5" font-weight="700" fill="${theme.fanRootText}">${esc(truncate(line2, 16))}</text>` : ''}
-    ${rootLife ? `<text x="${cx}" y="${cy + 27}" text-anchor="middle" class="poster-ui" font-size="9.8" fill="${theme.fanRootText}" fill-opacity="0.82">${esc(rootLife)}</text>` : ''}
+    <circle cx="${cx}" cy="${cy}" r="${innerR - 3}" fill="${theme.fanRootBg}" stroke="${theme.accentGold}" stroke-width="2.6"/>
+    ${centerInner}
   </g>`;
+
+  // Optional Center Pet Companion Medallion tucked gracefully on the bottom rim of the center locket
+  if (opts.showPets !== false && !rootMasked && rootPerson?.pets?.length > 0) {
+    const firstPet = rootPerson.pets[0];
+    const pr = 16;
+    const pcx = cx;
+    const pcy = cy + innerR - 2;
+    let pAv = '';
+    if (firstPet.photoDataUrl) {
+      const pid = `fanpet_${++avatarClipSeq}`;
+      pAv = `<defs><clipPath id="${pid}"><circle cx="${pcx}" cy="${pcy}" r="${pr - 1.5}"/></clipPath></defs>
+        <image href="${esc(firstPet.photoDataUrl)}" x="${pcx - pr + 1.5}" y="${pcy - pr + 1.5}" width="${(pr - 1.5) * 2}" height="${(pr - 1.5) * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pid})"/>`;
+    } else {
+      pAv = `<text x="${pcx}" y="${pcy + 5}" text-anchor="middle" font-size="13">🐾</text>`;
+    }
+    wedgesSvg += `<g class="pet-tree-node" data-pet-id="${esc(firstPet.id || firstPet.name || '')}" data-pet-owner="${esc(rootPerson.id)}" style="cursor:pointer" filter="url(#cardShadow)">
+      <title>🐾 ${esc(firstPet.name || 'Pet')}${firstPet.species ? ` (${esc(firstPet.species)})` : ''}</title>
+      <circle cx="${pcx}" cy="${pcy}" r="${pr}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.8"/>
+      ${pAv}
+    </g>`;
+  }
+
+  if (activeLens !== 'branch') {
+    wedgesSvg += renderLensLegendSvg(activeLens, cx, height - 30, theme, isShire);
+  }
 
   wedgesSvg += '</g>';
 
@@ -1244,8 +1518,25 @@ function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new S
   return { person, spouses, children, depth };
 }
 
+function collectNodeHouseholdPets(node, opts) {
+  if (!node || opts.showPets === false) return [];
+  const seen = new Set();
+  const out = [];
+  for (const owner of [node.person, ...(node.spouses || [])]) {
+    if (!owner || (opts.maskLiving && owner.isLiving) || !Array.isArray(owner.pets)) continue;
+    for (const pt of owner.pets) {
+      const key = `${(pt.id || pt.name || '').toLowerCase()}`;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ pet: pt, ownerId: owner.id });
+      if (out.length >= 2) return out;
+    }
+  }
+  return out;
+}
+
 /**
- * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses & children)
+ * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses, pets & children)
  */
 function renderDescendants(tree, rootId, opts, theme) {
   if (opts.orientation === 'vertical') {
@@ -1259,12 +1550,23 @@ function renderDescendants(tree, rootId, opts, theme) {
   const cardH = 76;
   const spouseH = 52;
   const spouseGap = 8;
+  const petH = 42;
+  const petGap = 6;
   const colGap = 64;
   const rowGap = 20;
   const style = opts.lineStyle || 'curved';
+  const extPetIds = new Set();
 
   function unitHeight(node) {
-    const selfH = cardH + (node.spouses.length > 0 ? node.spouses.length * (spouseH + spouseGap) : 0);
+    node.pets = collectNodeHouseholdPets(node, opts);
+    if (node.pets.length > 0) {
+      extPetIds.add(node.person.id);
+      for (const sp of node.spouses) extPetIds.add(sp.id);
+    }
+    const selfH = cardH
+      + (node.spouses.length > 0 ? node.spouses.length * (spouseH + spouseGap) : 0)
+      + (node.pets.length > 0 ? node.pets.length * (petH + petGap) : 0);
+    node.selfH = selfH;
     if (node.children.length === 0) {
       node.subH = selfH;
       return selfH;
@@ -1287,7 +1589,8 @@ function renderDescendants(tree, rootId, opts, theme) {
   const sidePad = 64;
   const topOffset = 128;
   const width = Math.max(820, sidePad * 2 + (maxD + 1) * cardW + maxD * colGap);
-  const height = Math.max(500, topOffset + totalH + 72);
+  const height = Math.max(500, topOffset + totalH + (opts.colorLens && opts.colorLens !== 'branch' ? 92 : 72));
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1296,20 +1599,29 @@ function renderDescendants(tree, rootId, opts, theme) {
 
   function drawNode(node, topY) {
     const x = sidePad + node.depth * (cardW + colGap);
-    const selfH = cardH + node.spouses.length * (spouseH + spouseGap);
+    const selfH = node.selfH || (cardH + node.spouses.length * (spouseH + spouseGap));
     const y = topY + (node.subH - selfH) / 2;
     const cy = y + cardH / 2;
     if (node.depth === 0) rootCy = cy;
 
-    cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, node.depth === 0, node.person.id === opts.selectedId);
+    cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, cardOpts, theme, node.depth === 0, node.person.id === opts.selectedId);
     if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
 
     let sy = y + cardH + spouseGap;
+    let tetherTopY = y + cardH;
     for (const sp of node.spouses) {
-      linesSvg += `<path d="M ${x + 20} ${y + cardH} V ${sy + spouseH / 2} H ${x + 26}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-      cardsSvg += renderPersonCard(sp, x + 22, sy, cardW - 22, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      linesSvg += `<path d="M ${x + 20} ${tetherTopY} V ${sy + spouseH / 2} H ${x + 26}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, x + 22, sy, cardW - 22, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
       if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 22 + (cardW - 22) / 2, y: sy + spouseH / 2, w: cardW - 22, h: spouseH };
+      tetherTopY = sy + spouseH;
       sy += spouseH + spouseGap;
+    }
+
+    for (const { pet, ownerId } of node.pets || []) {
+      linesSvg += `<path d="M ${x + 20} ${tetherTopY} V ${sy + petH / 2} H ${x + 26}" stroke="${theme.accentGold}" stroke-dasharray="3 3" stroke-width="1.35"/>`;
+      cardsSvg += renderPetCompanionTile(pet, ownerId, x + 22, sy, cardW - 22, petH, theme);
+      tetherTopY = sy + petH;
+      sy += petH + petGap;
     }
 
     if (node.children.length > 0) {
@@ -1328,11 +1640,16 @@ function renderDescendants(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = opts.colorLens && opts.colorLens !== 'branch'
+    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 30, theme, isShire)
+    : '';
+
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'horizontal',
@@ -1342,7 +1659,7 @@ function renderDescendants(tree, rootId, opts, theme) {
 }
 
 /**
- * VIEW 3B: Vertical Top-to-Bottom Descendant Tree (scrolls naturally downward through children & grandchildren).
+ * VIEW 3B: Vertical Top-to-Bottom Descendant Tree (scrolls naturally downward through children, pets & grandchildren).
  */
 function renderDescendantsVertical(tree, rootId, opts, theme) {
   const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
@@ -1353,15 +1670,25 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
   const cardH = 76;
   const spouseH = 50;
   const spouseGap = 6;
+  const petH = 42;
+  const petGap = 6;
   const colGap = 22;
   const rowGap = 56;
   const style = opts.lineStyle || 'curved';
+  const extPetIds = new Set();
 
-  // Compute each depth row's maximum couple stack height so rows stay aligned cleanly with zero vertical collision
+  // Compute each depth row's maximum couple+pet stack height so rows stay aligned cleanly with zero vertical collision
   const depthBlockH = new Map();
   function measure(node) {
     if (!node) return 0;
-    const selfH = cardH + node.spouses.length * (spouseH + spouseGap);
+    node.pets = collectNodeHouseholdPets(node, opts);
+    if (node.pets.length > 0) {
+      extPetIds.add(node.person.id);
+      for (const sp of node.spouses) extPetIds.add(sp.id);
+    }
+    const selfH = cardH
+      + node.spouses.length * (spouseH + spouseGap)
+      + node.pets.length * (petH + petGap);
     node.selfH = selfH;
     depthBlockH.set(node.depth, Math.max(depthBlockH.get(node.depth) || cardH, selfH));
     if (node.children.length === 0) {
@@ -1386,7 +1713,8 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
   }
 
   const width = Math.max(820, sidePad * 2 + totalW);
-  const height = Math.max(500, curRowY - rowGap + 76);
+  const height = Math.max(500, curRowY - rowGap + (opts.colorLens && opts.colorLens !== 'branch' ? 96 : 76));
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1399,17 +1727,24 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
     const x = cx - cardW / 2;
     if (node.depth === 0) rootCx = cx;
 
-    cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, node.depth === 0, node.person.id === opts.selectedId);
+    cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, cardOpts, theme, node.depth === 0, node.person.id === opts.selectedId);
     if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
 
     let sy = y + cardH + spouseGap;
     let bottomAnchorY = y + cardH;
     for (const sp of node.spouses) {
-      linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-      cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      linesSvg += `<path d="M ${x + 18} ${bottomAnchorY} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
+      cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
       if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
       bottomAnchorY = sy + spouseH;
       sy += spouseH + spouseGap;
+    }
+
+    for (const { pet, ownerId } of node.pets || []) {
+      linesSvg += `<path d="M ${x + 18} ${bottomAnchorY} V ${sy + petH / 2} H ${x + 24}" stroke="${theme.accentGold}" stroke-dasharray="3 3" stroke-width="1.35"/>`;
+      cardsSvg += renderPetCompanionTile(pet, ownerId, x + 20, sy, cardW - 20, petH, theme);
+      bottomAnchorY = sy + petH;
+      sy += petH + petGap;
     }
 
     if (node.children.length > 0) {
@@ -1429,11 +1764,16 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = opts.colorLens && opts.colorLens !== 'branch'
+    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 30, theme, isShire)
+    : '';
+
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'vertical',
@@ -2524,15 +2864,33 @@ export function renderChart(tree, rootId, options) {
   const theme = opts.customTheme
     ? buildCustomTheme(opts.customTheme)
     : (THEMES[opts.theme] || THEMES.parchment);
+  const extraHelpers = {
+    esc,
+    truncate,
+    chartDisplayName,
+    svgHeader,
+    renderPersonCard,
+    renderPetCompanionTile,
+    renderLensLegendSvg,
+    connectorPath,
+    connectorPathVertical,
+    getNextClipId: () => ++avatarClipSeq,
+  };
   switch (opts.view) {
     case 'fan':
       return renderFanChart(tree, rootId, opts, theme);
     case 'descendants':
       return renderDescendants(tree, rootId, opts, theme);
     case 'hourglass':
-      return renderHourglass(tree, rootId, opts, theme);
+      return renderHourglass(tree, rootId, { ...opts, showSiblingPills: true }, theme);
     case 'map':
       return renderMigrationAtlas(tree, rootId, opts, theme);
+    case 'timeline':
+      return renderTimelineChart(tree, rootId, opts, theme, extraHelpers);
+    case 'bowtie':
+      return renderBowtieChart(tree, rootId, opts, theme, extraHelpers);
+    case 'constellation':
+      return renderExtendedFamilyChart(tree, rootId, opts, theme, extraHelpers);
     case 'pedigree':
     default:
       return renderPedigree(tree, rootId, opts, theme);

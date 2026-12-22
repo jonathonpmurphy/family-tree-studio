@@ -22,6 +22,7 @@ export const DEFAULT_USER_PREFS = {
   faviconMode: 'auto',
   customFaviconDataUrl: '',
   lineStyle: 'curved',
+  colorLens: 'branch',
   orientationMode: 'auto',
   autoRotateDeep: true,
   showFlags: true,
@@ -47,6 +48,7 @@ export function loadUserPreferences() {
     return {
       ...DEFAULT_USER_PREFS,
       ...parsed,
+      colorLens: ['branch', 'heritage', 'gaps', 'stories'].includes(parsed.colorLens) ? parsed.colorLens : 'branch',
       orientationMode: ['auto', 'vertical', 'horizontal'].includes(parsed.orientationMode) ? parsed.orientationMode : 'auto',
       autoRotateDeep: parsed.autoRotateDeep !== false,
       hiddenVaultIds: Array.isArray(parsed.hiddenVaultIds) ? parsed.hiddenVaultIds : [],
@@ -68,6 +70,7 @@ export function saveUserPreferences(prefs) {
     faviconMode: prefs.faviconMode || DEFAULT_USER_PREFS.faviconMode,
     customFaviconDataUrl: typeof prefs.customFaviconDataUrl === 'string' && prefs.customFaviconDataUrl.length < 48000 ? prefs.customFaviconDataUrl : '',
     lineStyle: prefs.lineStyle || DEFAULT_USER_PREFS.lineStyle,
+    colorLens: ['branch', 'heritage', 'gaps', 'stories'].includes(prefs.colorLens) ? prefs.colorLens : 'branch',
     orientationMode: ['auto', 'vertical', 'horizontal'].includes(prefs.orientationMode) ? prefs.orientationMode : 'auto',
     autoRotateDeep: prefs.autoRotateDeep !== false,
     showFlags: prefs.showFlags !== false,
@@ -138,7 +141,7 @@ export function parseStudioShareUrl(urlOrSearch) {
   const vaults = vaultsRaw.split(',').map(s => s.trim()).filter(Boolean);
   const remoteUrl = p.get('vurl')?.trim() || null;
   const rootId = p.get('root')?.trim() || null;
-  const view = ['pedigree', 'fan', 'hourglass', 'descendants', 'map'].includes(p.get('view')) ? p.get('view') : null;
+  const view = ['pedigree', 'fan', 'hourglass', 'descendants', 'map', 'timeline', 'bowtie', 'constellation', 'photos'].includes(p.get('view')) ? p.get('view') : null;
   const genNum = p.has('gen') ? parseInt(p.get('gen'), 10) : null;
   const generations = Number.isFinite(genNum) && genNum >= 1 && genNum <= 8 ? genNum : null;
   const theme = p.get('theme')?.trim() || null;

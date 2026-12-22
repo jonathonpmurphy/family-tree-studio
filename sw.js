@@ -4,7 +4,7 @@
  * NEVER caches /api/ routes or private vault payloads (strict zero-leakage boundary!).
  */
 
-const CACHE_NAME = 'fts-shell-v3-17';
+const CACHE_NAME = 'fts-shell-v3-21';
 const SHELL_ASSETS = [
   './',
   './index.html',
