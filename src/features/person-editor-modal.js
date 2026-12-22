@@ -9,6 +9,7 @@ import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../core/gedcom
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
 import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canContributeToVault, canAdministerVault } from './settings-modal.js';
+import { getNameRecordLabel } from '../core/share-link.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -41,6 +42,7 @@ export function openPersonEditorModal({
   tree,
   anchorPerson = null,
   defaultRelation = 'child',
+  nameLabelMode = '',
   registry,
   bridge,
   openModal,
@@ -50,6 +52,11 @@ export function openPersonEditorModal({
 }) {
   const isEdit = mode === 'edit' && Boolean(anchorPerson);
   const activeVault = registry?.getActive?.();
+  const resolvedNameMode = nameLabelMode
+    || (typeof document !== 'undefined' ? document.documentElement?.dataset?.nameLabelMode : '')
+    || activeVault?.manifest?.defaultNameLabelMode
+    || 'birth';
+  const nameLbl = getNameRecordLabel(resolvedNameMode);
   const vaultRole = resolveVaultRole(activeVault, bridge);
   const canShareLive = Boolean(
     activeVault?.kind === 'private' &&
@@ -114,15 +121,15 @@ export function openPersonEditorModal({
           <input id="pe-given" class="studio-input" type="text" value="${esc(isEdit ? anchorPerson.given : '')}" placeholder="e.g. Eleanor Marie" />
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:600">
-          Last / Maiden Name
+          ${esc(nameLbl.surnameField)}
           <input id="pe-surname" class="studio-input" type="text" value="${esc(isEdit ? anchorPerson.surname : (defaultRelation === 'child' || defaultRelation === 'sibling' ? (anchorPerson?.surname || '') : ''))}" placeholder="e.g. Sullivan" />
         </label>
       </div>
 
       <div class="kinship-grid">
         <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:600">
-          Preferred Name ("Goes By")
-          <input id="pe-pref" class="studio-input" type="text" value="${esc(isEdit ? anchorPerson.preferredName : '')}" placeholder="e.g. Ellie (optional)" />
+          Preferred / Current Name ("Goes By")
+          <input id="pe-pref" class="studio-input" type="text" value="${esc(isEdit ? anchorPerson.preferredName : '')}" placeholder="e.g. Ellie, or married / changed name" />
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:600">
           Nicknames / AKA (comma-separated)

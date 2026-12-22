@@ -8,6 +8,7 @@
  */
 
 import { displayName, formatLifespan } from '../core/gedcom-parser.js';
+import { getNameRecordLabel } from '../core/share-link.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -197,8 +198,12 @@ export function enhancePersonSelect(selectEl, people = [], opts = {}) {
     if (currentItems.length === 0) {
       menu.innerHTML = `<div class="person-combo-empty">No relatives match “${esc(query)}”</div>`;
     } else {
+      const activeMode = opts.nameLabelMode
+        || (typeof document !== 'undefined' ? document.documentElement?.dataset?.nameLabelMode : '')
+        || 'birth';
+      const baseLbl = getNameRecordLabel(activeMode).short;
       menu.innerHTML = currentItems.map((c, idx) => {
-        const subBits = [c.legal ? `Legal: ${c.legal}` : '', c.life, c.place].filter(Boolean).join(' · ');
+        const subBits = [c.legal ? `${baseLbl}: ${c.legal}` : '', c.life, c.place].filter(Boolean).join(' · ');
         const isCur = c.value === selectEl.value;
         return `<button type="button" id="${listId}-opt-${idx}" class="person-combo-opt ${idx === activeIdx ? 'is-active' : ''} ${isCur ? 'is-selected' : ''}" role="option" aria-selected="${isCur ? 'true' : 'false'}" data-opt-idx="${idx}">
           <strong>${esc(c.label)}</strong>

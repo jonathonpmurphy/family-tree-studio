@@ -14,6 +14,7 @@ import {
 } from '../core/subtree-extractor.js';
 import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canAdministerVault } from './settings-modal.js';
+import { getNameRecordLabel } from '../core/share-link.js';
 import { resolvePortraitPermission } from '../core/portrait-policy.js';
 import { buildImdbSearchUrl } from '../integrations/family-utilities.js';
 import {
@@ -1660,11 +1661,15 @@ export function renderAddContributionModal({
         const isNameMode = curTag.startsWith('NAME|');
         const curPref = person.preferredName || '';
         const curNicks = (person.nicknames || []).join(', ');
+        const activeNameMode = (typeof document !== 'undefined' ? document.documentElement?.dataset?.nameLabelMode : '')
+          || activeVault?.manifest?.defaultNameLabelMode
+          || 'birth';
+        const baseNameLbl = getNameRecordLabel(activeNameMode).short;
         pane.innerHTML = `
           <div class="panel-section">
             <div class="kinship-grid">
               <select id="cf-tag" class="studio-input">
-                <option value="NAME|Preferred Name / Nickname" ${curTag === 'NAME|Preferred Name / Nickname' ? 'selected' : ''}>🏷️ Preferred Name / Nickname</option>
+                <option value="NAME|Preferred Name / Nickname" ${curTag === 'NAME|Preferred Name / Nickname' ? 'selected' : ''}>🏷️ Preferred / Current Name &amp; Nickname</option>
                 <option value="RESI|Residence" ${curTag === 'RESI|Residence' ? 'selected' : ''}>🏡 Residence / Address</option>
                 <option value="OCCU|Occupation" ${curTag === 'OCCU|Occupation' ? 'selected' : ''}>💼 Occupation / Career</option>
                 <option value="_MILT|Military Service" ${curTag === '_MILT|Military Service' ? 'selected' : ''}>🎖️ Military Service</option>
@@ -1674,11 +1679,11 @@ export function renderAddContributionModal({
                 <option value="EVEN|Milestone" ${curTag === 'EVEN|Milestone' ? 'selected' : ''}>✨ Custom Milestone</option>
               </select>
               ${isNameMode
-                ? `<div style="display:flex;align-items:center;font-size:12px;color:var(--ink-muted);padding:0 4px">Legal: <strong style="margin-left:4px;color:var(--ink-secondary)">${esc(person.name)}</strong></div>`
+                ? `<div style="display:flex;align-items:center;font-size:12px;color:var(--ink-muted);padding:0 4px">${esc(baseNameLbl)}: <strong style="margin-left:4px;color:var(--ink-secondary)">${esc(person.name)}</strong></div>`
                 : `<input id="cf-date" class="studio-input" type="text" placeholder="Year / Date (optional)" />`}
             </div>
             ${isNameMode ? `
-              <input id="cf-pref-name" class="studio-input" type="text" value="${esc(curPref)}" placeholder="Preferred First Name / Goes By (e.g. Pippin, Sam, Aunt Bea)" />
+              <input id="cf-pref-name" class="studio-input" type="text" value="${esc(curPref)}" placeholder="Preferred / Current Name (e.g. Pippin, married name, or chosen name)" />
               <input id="cf-nicknames" class="studio-input" type="text" value="${esc(curNicks)}" placeholder="Nickname(s) / AKA, comma-separated (e.g. Broadbelt, Big Grandma)" />
               <div class="name-preview-box">
                 <small>Live Preview on Family Tree</small>

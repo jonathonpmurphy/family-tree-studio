@@ -42,7 +42,7 @@ export const TOUR_CATALOG = {
       target: '#search-island',
       mobileTarget: '#mobile-search-btn',
       title: 'Search by Name, Nickname, Year or Town',
-      body: 'Search by legal name, nickname (like "Pippin" or "Broadbelt"), birth year, or town — or press / on desktop — to fly straight to any relative.',
+      body: 'Search by birth/recorded name, preferred name or nickname (like "Pippin" or "Broadbelt"), birth year, or town — or press / on desktop — to fly straight to any relative.',
       placement: 'bottom',
     },
     {

@@ -39,6 +39,8 @@ import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-regist
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
 import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks, getWorkLinks, isMediaCreditKind } from '../integrations/family-utilities.js';
 import {
+  NAME_LABEL_MODES,
+  getNameRecordLabel,
   loadUserPreferences,
   saveUserPreferences,
   parseStudioShareUrl,
@@ -161,6 +163,7 @@ const state = {
   showSources: false,
   showPets: true,
   showNicknames: true,
+  nameLabelMode: 'birth',
   posterFrame: false,
   maskLiving: false,
   customTitle: '',
@@ -2122,7 +2125,9 @@ function openInspector(personId) {
   state.selectedId = personId;
   renderDiagram(true);
 
-  const story = generateLifeStory(person, state.tree, state.maskLiving, { usePreferredNames: state.showNicknames });
+  const activeNameMode = state.nameLabelMode || registry.getActive()?.manifest?.defaultNameLabelMode || 'birth';
+  const activeNameLbl = getNameRecordLabel(activeNameMode);
+  const story = generateLifeStory(person, state.tree, state.maskLiving, { usePreferredNames: state.showNicknames, nameLabelMode: activeNameMode });
   const masked = state.maskLiving && person.isLiving;
   const portraitPerm = getPortraitPermissionFor(person.id);
   const canEditPortrait = portraitPerm.mode === 'direct' || portraitPerm.mode === 'suggest';
@@ -2191,7 +2196,7 @@ function openInspector(personId) {
   els.inspFlagWrap.innerHTML = flagHtml;
   els.inspName.textContent = story.name;
 
-  // Preferred Name / Legal Name subtitle & AKA pills + 1-tap Nickname, Role-Aware Portrait Action & "That's Me" identity link
+  // Preferred / Current Name & configurable Birth/Legal/Recorded Name subtitle + AKA pills
   if (els.inspAkaLine) {
     if (masked) {
       els.inspAkaLine.innerHTML = '';
@@ -2199,7 +2204,7 @@ function openInspector(personId) {
     } else {
       const akaBits = [];
       if (person.name && person.name !== story.name) {
-        akaBits.push(`<span class="insp-legal-label">Legal: ${escHtml(person.name)}</span>`);
+        akaBits.push(`<span class="insp-legal-label">${escHtml(activeNameLbl.short)}: ${escHtml(person.name)}</span>`);
       }
       const extraNicks = (person.nicknames || []).filter(nk =>
         !story.name.toLowerCase().includes(nk.toLowerCase()) || !state.showNicknames
@@ -3218,6 +3223,7 @@ function persistCurrentPrefs() {
     showHeaders: state.showHeaders,
     showPets: state.showPets,
     showNicknames: state.showNicknames,
+    nameLabelMode: state.nameLabelMode || 'birth',
     showSources: state.showSources,
     maskLiving: state.maskLiving,
     hiddenVaultIds: state.hiddenVaultIds || [],
@@ -3498,6 +3504,16 @@ function openSettingsHub(initialTab = 'branding') {
       persistCurrentPrefs();
       const refit = key === 'showHeaders';
       renderDiagram(!refit, refit);
+      if (state.selectedId && !els.inspector.classList.contains('hidden')) {
+        openInspector(state.selectedId);
+      }
+    },
+    onChangeNameLabelMode: (nextMode) => {
+      state.nameLabelMode = NAME_LABEL_MODES[nextMode] ? nextMode : 'birth';
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.nameLabelMode = state.nameLabelMode;
+      }
+      persistCurrentPrefs();
       if (state.selectedId && !els.inspector.classList.contains('hidden')) {
         openInspector(state.selectedId);
       }
@@ -4780,6 +4796,10 @@ function applyResolvedPrefsToState(prefs) {
   state.showHeaders = prefs.showHeaders !== false;
   state.showPets = prefs.showPets !== false;
   state.showNicknames = prefs.showNicknames !== false;
+  state.nameLabelMode = NAME_LABEL_MODES[prefs.nameLabelMode] ? prefs.nameLabelMode : 'birth';
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.nameLabelMode = state.nameLabelMode;
+  }
   state.showSources = Boolean(prefs.showSources);
   state.maskLiving = Boolean(prefs.maskLiving);
   state.hiddenVaultIds = Array.isArray(prefs.hiddenVaultIds) ? prefs.hiddenVaultIds : [];

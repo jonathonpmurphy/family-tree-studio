@@ -12,6 +12,7 @@
  */
 
 import { getParentPair, getSpousesAndChildren, getSiblings, displayName, formatLifespan } from './gedcom-parser.js';
+import { getNameRecordLabel } from './share-link.js';
 
 export function computeAgeAtDate(birthDate, targetDate) {
   if (!birthDate?.year || !targetDate?.year) return null;
@@ -398,10 +399,11 @@ export function generateLifeStory(person, tree, maskLiving = false, opts = {}) {
   const loreStories = (person.stories || []).filter(st => st.category === 'family_lore');
 
   const legalName = person.name || name;
+  const nameLbl = getNameRecordLabel(opts?.nameLabelMode);
   const akaList = (person.nicknames || []).filter(nk => !name.toLowerCase().includes(nk.toLowerCase()));
   const draftLines = [
     `LIFE STORY: ${name.toUpperCase()}`,
-    legalName !== name ? `Legal Name: ${legalName}` : '',
+    legalName !== name ? `${nameLbl.title}: ${legalName}` : '',
     akaList.length > 0 ? `Also Known As: ${akaList.join(', ')}` : '',
     formatLifespan(person, maskLiving) ? `(${formatLifespan(person, maskLiving)})` : '',
     '',

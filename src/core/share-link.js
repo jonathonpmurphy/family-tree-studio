@@ -16,6 +16,34 @@
 
 const USER_PREFS_KEY = 'fts_user_prefs_v1';
 
+export const NAME_LABEL_MODES = {
+  birth: {
+    id: 'birth',
+    short: 'Birth name',
+    title: 'Birth Name',
+    surnameField: 'Birth / Maiden Surname',
+    optionLabel: 'Birth name (Genealogy / Ancestry standard)',
+  },
+  legal: {
+    id: 'legal',
+    short: 'Legal name',
+    title: 'Legal Name',
+    surnameField: 'Legal Surname',
+    optionLabel: 'Legal name (Current legal / married name)',
+  },
+  recorded: {
+    id: 'recorded',
+    short: 'Recorded name',
+    title: 'Recorded Name',
+    surnameField: 'Surname',
+    optionLabel: 'Recorded name (Neutral archival label)',
+  },
+};
+
+export function getNameRecordLabel(mode = 'birth') {
+  return NAME_LABEL_MODES[mode] || NAME_LABEL_MODES.birth;
+}
+
 export const DEFAULT_USER_PREFS = {
   theme: 'parchment',
   crestPack: 'shire',
@@ -25,6 +53,7 @@ export const DEFAULT_USER_PREFS = {
   colorLens: 'branch',
   orientationMode: 'auto',
   autoRotateDeep: true,
+  nameLabelMode: 'birth',
   showFlags: true,
   showDates: true,
   showPlaces: true,
@@ -51,6 +80,7 @@ export function loadUserPreferences() {
       colorLens: ['branch', 'heritage', 'gaps', 'stories'].includes(parsed.colorLens) ? parsed.colorLens : 'branch',
       orientationMode: ['auto', 'vertical', 'horizontal'].includes(parsed.orientationMode) ? parsed.orientationMode : 'auto',
       autoRotateDeep: parsed.autoRotateDeep !== false,
+      nameLabelMode: NAME_LABEL_MODES[parsed.nameLabelMode] ? parsed.nameLabelMode : 'birth',
       hiddenVaultIds: Array.isArray(parsed.hiddenVaultIds) ? parsed.hiddenVaultIds : [],
       bridges: Array.isArray(parsed.bridges) ? parsed.bridges : [],
       selfPersonByVault: (parsed.selfPersonByVault && typeof parsed.selfPersonByVault === 'object') ? parsed.selfPersonByVault : {},

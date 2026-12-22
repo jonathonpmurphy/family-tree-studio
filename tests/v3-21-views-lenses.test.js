@@ -303,3 +303,28 @@ test('Birthplaces map mode uses chronologically earliest residence (earliest-rec
   assert.match(pt.placeText, /Indiana/i, 'Birthplaces fallback must pick 1930 Indiana residence, not 1995 Arizona retirement home');
 });
 
+test('Configurable Base Name Record Label (birth / legal / recorded) updates labels & Life Story drafts consistently', async () => {
+  const { getNameRecordLabel, NAME_LABEL_MODES } = await import('../src/core/share-link.js');
+  const { parseGedcom } = await import('../src/core/gedcom-parser.js');
+  const { generateLifeStory } = await import('../src/core/analytics.js');
+
+  assert.equal(DEFAULT_USER_PREFS.nameLabelMode, 'birth');
+  assert.deepEqual(Object.keys(NAME_LABEL_MODES), ['birth', 'legal', 'recorded']);
+  assert.equal(getNameRecordLabel('birth').short, 'Birth name');
+  assert.equal(getNameRecordLabel('legal').short, 'Legal name');
+  assert.equal(getNameRecordLabel('recorded').short, 'Recorded name');
+  assert.equal(getNameRecordLabel('unknown').short, 'Birth name');
+
+  const tree = parseGedcom(`0 HEAD\n0 @I1@ INDI\n1 NAME Eleanor /Sample/\n1 SEX F\n0 TRLR`, 'sample.ged');
+  tree.individuals.get('@I1@').preferredName = 'Ellie';
+
+  const birthDraft = generateLifeStory(tree.individuals.get('@I1@'), tree, false, { usePreferredNames: true, nameLabelMode: 'birth' });
+  const legalDraft = generateLifeStory(tree.individuals.get('@I1@'), tree, false, { usePreferredNames: true, nameLabelMode: 'legal' });
+  const recDraft = generateLifeStory(tree.individuals.get('@I1@'), tree, false, { usePreferredNames: true, nameLabelMode: 'recorded' });
+
+  assert.match(birthDraft.plainText, /Birth Name: Eleanor Sample/);
+  assert.match(legalDraft.plainText, /Legal Name: Eleanor Sample/);
+  assert.match(recDraft.plainText, /Recorded Name: Eleanor Sample/);
+});
+
+

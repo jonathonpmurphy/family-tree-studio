@@ -12,6 +12,7 @@
  */
 
 import { THEMES, CREST_PACKS, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
+import { NAME_LABEL_MODES, getNameRecordLabel } from '../core/share-link.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -82,6 +83,7 @@ export function renderSettingsModal({
   onTriggerCustomFaviconFile,
   onResetFavicon,
   onToggleOption,
+  onChangeNameLabelMode,
   onChangeCustomTitle,
   onOpenAccountHub,
   onOpenVaultManager,
@@ -179,12 +181,21 @@ export function renderSettingsModal({
           <input id="set-opt-${id}" data-opt="${id}" class="switch-input" type="checkbox" ${checked ? 'checked' : ''} />
           <span class="switch-track" aria-hidden="true"></span>
         </label>`;
+      const activeNameLbl = getNameRecordLabel(state.nameLabelMode || activeVault?.manifest?.defaultNameLabelMode || 'birth');
+      const nameModeOpts = Object.values(NAME_LABEL_MODES).map(m =>
+        `<option value="${m.id}" ${activeNameLbl.id === m.id ? 'selected' : ''}>${esc(m.optionLabel)}</option>`
+      ).join('');
 
       pane = `
         <div class="util-card">
           <h3>👁️ Card Details &amp; Naming</h3>
+          <div style="margin-bottom:10px">
+            <label class="section-label" for="set-name-label-mode">Base Name Record Label</label>
+            <select id="set-name-label-mode" class="studio-input" style="margin-top:4px">${nameModeOpts}</select>
+            <small style="display:block;margin-top:4px;font-size:11px;color:var(--ink-muted)">Controls how the base GEDCOM name is labeled across profiles, search &amp; editors (helpful when relatives legally changed their name after birth or marriage).</small>
+          </div>
           <div class="switch-list">
-            ${toggleRow('showNicknames', 'Preferred names &amp; nicknames (AKA)', state.showNicknames, 'Show family nicknames on cards while preserving legal names in profiles')}
+            ${toggleRow('showNicknames', 'Preferred / current names &amp; nicknames (AKA)', state.showNicknames, `Show preferred or married names on cards while preserving each person’s ${activeNameLbl.short.toLowerCase()} in profiles`)}
             ${toggleRow('showFlags', 'Country-of-origin flag emblems', state.showFlags)}
             ${toggleRow('showDates', 'Birth, marriage &amp; death years', state.showDates)}
             ${toggleRow('showPlaces', 'Birthplaces on cards', state.showPlaces)}
@@ -292,6 +303,12 @@ export function renderSettingsModal({
     });
 
     // Display & Privacy listeners
+    root.querySelector('#set-name-label-mode')?.addEventListener('change', (e) => {
+      const next = e.target.value;
+      onChangeNameLabelMode?.(next);
+      showToast(`Base name records labeled as “${getNameRecordLabel(next).short}”`);
+      draw();
+    });
     root.querySelectorAll('[data-opt]').forEach(inp => {
       inp.addEventListener('change', () => {
         onToggleOption?.(inp.dataset.opt, inp.checked);
