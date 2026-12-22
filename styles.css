@@ -996,6 +996,28 @@ body[data-theme="emerald"] .view-tab.active {
   color: var(--forest);
 }
 
+/* ---------- Floating Bottom-Left Live Generation Pill (Tablet & Mobile) ---------- */
+.hud-gen-mobile {
+  display: none;
+  position: fixed;
+  left: 16px;
+  bottom: 18px;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid var(--glass-border);
+  border-radius: 999px;
+  box-shadow: var(--shadow-island);
+  z-index: 38;
+}
+
+.hud-gen-mobile.hidden {
+  display: none !important;
+}
+
 /* ---------- Floating Bottom-Right Camera Controls ---------- */
 .hud-zoom {
   position: fixed;
@@ -2030,6 +2052,9 @@ body[data-theme="emerald"] .view-tab.active {
   .hide-md {
     display: none !important;
   }
+  .hud-gen-mobile {
+    display: inline-flex;
+  }
   .brand-sub {
     max-width: 130px;
   }
@@ -2201,6 +2226,25 @@ body[data-theme="emerald"] .view-tab.active {
     height: 34px;
     padding: 0 10px;
     font-size: 12px;
+  }
+
+  .hud-gen-mobile {
+    left: 10px;
+    bottom: 64px;
+    padding: 3px;
+    gap: 1px;
+  }
+
+  .hud-gen-mobile .step-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+
+  .hud-gen-mobile .step-val {
+    font-size: 11px;
+    min-width: 38px;
+    padding: 0 2px;
   }
 
   .hud-zoom {
@@ -5583,7 +5627,7 @@ body[data-theme="midnight"] .live-map-badge {
 }
 
 @media print {
-  .hud-top, .hud-sub-strip, .hud-dock, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast, .live-map-layer {
+  .hud-top, .hud-sub-strip, .hud-dock, .hud-gen-mobile, .hud-zoom, .time-machine-bar, .style-panel, .inspector, .sheet-backdrop, .modal-backdrop, .media-lightbox, .vault-gate-overlay, .tour-layer, .toast, .live-map-layer {
     display: none !important;
   }
   .studio-shell, .canvas-stage, .svg-viewport, .svg-transform-layer {

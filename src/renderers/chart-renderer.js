@@ -903,7 +903,7 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
 
   const rootPerson = tree.individuals.get(rootId);
   const title = opts.customTitle?.trim() || `Ancestors of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `${maxGen + 1}-Generation Vertical Pedigree · ${tree.meta.treeName}`;
+  const subtitle = `${maxGen + 1}-Generation Pedigree · ${tree.meta.treeName}`;
 
   // Build binary Ahnentafel map (1 = root, 2k = father, 2k+1 = mother)
   const nodes = new Map();
@@ -1430,7 +1430,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
   cardsSvg += '</g>';
 
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Up to ${maxDepth + 1} Generations Forward (Vertical) · ${tree.meta.treeName}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}</svg>`,
@@ -1785,7 +1785,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   cardsSvg += '</g>';
 
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Vertical Ancestors & Descendants · ${tree.meta.treeName}`;
+  const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}</svg>`,

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.17" />
+  <link rel="stylesheet" href="./styles.css?v=3.19" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -404,15 +404,22 @@
       </button>
     </nav>
 
+    <!-- Floating Bottom-Left Live Generation Stepper (Visible on Tablet & Mobile where Dock Stepper collapses) -->
+    <div id="hud-gen-mobile" class="hud-gen-mobile" aria-label="Adjust generations shown">
+      <button id="mobile-gen-minus" class="step-btn" type="button" title="Fewer generations" aria-label="Fewer generations">−</button>
+      <span id="mobile-gen-label" class="step-val">4 gen</span>
+      <button id="mobile-gen-plus" class="step-btn" type="button" title="More generations" aria-label="More generations">+</button>
+    </div>
+
     <!-- Floating Bottom-Right Camera & Orientation Controls -->
     <div class="hud-zoom" aria-label="Canvas zoom, rotation, and framing">
       <button id="zoom-out-btn" class="zoom-btn" type="button" title="Zoom out (-)" aria-label="Zoom out">−</button>
       <span id="zoom-pct-label" class="zoom-pct">100%</span>
       <button id="zoom-in-btn" class="zoom-btn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
       <span id="rotate-sep" class="zoom-sep" aria-hidden="true"></span>
-      <button id="rotate-tree-btn" class="zoom-btn zoom-rotate-btn" type="button" data-orientation="vertical" title="Rotate tree 90° (O) — Auto-rotates past 4 generations" aria-label="Rotate tree to Horizontal (currently Vertical · Auto)">
+      <button id="rotate-tree-btn" class="zoom-btn zoom-rotate-btn" type="button" data-orientation="vertical" title="Rotate tree 90° (O) — Auto-rotates to Vertical Scroll ↕ past 4 generations" aria-label="Rotate tree to Vertical (currently Horizontal · Auto)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        <span id="rotate-axis-badge" class="rotate-axis-badge" aria-hidden="true">↕</span>
+        <span id="rotate-axis-badge" class="rotate-axis-badge" aria-hidden="true">↔</span>
       </button>
       <span class="zoom-sep" aria-hidden="true"></span>
       <button id="zoom-focus-btn" class="zoom-btn zoom-text-btn" type="button" title="Center comfortably on focus person (R)">Center</button>
@@ -549,12 +556,12 @@
         <section id="orientation-group" class="panel-section">
           <div class="section-label">Tree Orientation &amp; Vertical Scroll</div>
           <div class="seg-control" id="orientation-mode-group" role="radiogroup" aria-label="Tree layout orientation">
-            <button class="seg-btn active" data-orient-mode="auto" type="button">Auto</button>
-            <button class="seg-btn" data-orient-mode="vertical" type="button">Vertical ↕</button>
-            <button class="seg-btn" data-orient-mode="horizontal" type="button">Horizontal ↔</button>
+            <button class="seg-btn active" data-orient-mode="auto" type="button" title="Horizontal ↔ for 1–4 gen, auto-rotates to Vertical ↕ past 4 gen">Auto</button>
+            <button class="seg-btn" data-orient-mode="vertical" type="button" title="Wide pyramid (focus on top — default for 1–4 gen)">Horizontal ↔</button>
+            <button class="seg-btn" data-orient-mode="horizontal" type="button" title="Vertical scroll (branches stacked up/down — auto past 4 gen)">Vertical ↕</button>
           </div>
           <label class="switch-row" style="margin-top:8px">
-            <span>Auto-rotate past 4 generations</span>
+            <span>Auto-rotate to Vertical ↕ past 4 gen</span>
             <input id="opt-auto-rotate" class="switch-input" type="checkbox" checked />
             <span class="switch-track" aria-hidden="true"></span>
           </label>
@@ -774,6 +781,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.18"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.19"></script>
 </body>
 </html>

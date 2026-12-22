@@ -100,6 +100,7 @@ import { renderSettingsModal, resolveVaultRole } from './settings-modal.js';
 import {
   resolveChartOrientation,
   toggleOrientationMode,
+  orientationDisplayLabel,
   AUTO_ROTATE_MAX_VERTICAL_GENS,
 } from '../core/chart-orientation.js';
 
@@ -266,6 +267,10 @@ const els = {
   dockGenMinus: document.getElementById('dock-gen-minus'),
   dockGenPlus: document.getElementById('dock-gen-plus'),
   dockGenLabel: document.getElementById('dock-gen-label'),
+  hudGenMobile: document.getElementById('hud-gen-mobile'),
+  mobileGenMinus: document.getElementById('mobile-gen-minus'),
+  mobileGenPlus: document.getElementById('mobile-gen-plus'),
+  mobileGenLabel: document.getElementById('mobile-gen-label'),
   quickPetsToggleBtn: document.getElementById('quick-pets-toggle-btn'),
   toggleStyleBtn: document.getElementById('toggle-style-btn'),
   closeStyleBtn: document.getElementById('close-style-btn'),
@@ -1582,6 +1587,7 @@ function teardownLiveMap() {
   document.body.classList.remove('live-map-active');
   els.viewport?.classList.remove('hidden');
   els.hudZoom?.classList.remove('hidden');
+  els.hudGenMobile?.classList.toggle('hidden', state.view === 'map');
 }
 
 function syncLiveMigrationMap(rendered) {
@@ -1645,6 +1651,7 @@ function syncLiveMigrationMap(rendered) {
     document.body.classList.add('live-map-active');
     els.viewport?.classList.add('hidden');
     els.hudZoom?.classList.add('hidden');
+    els.hudGenMobile?.classList.add('hidden');
 
     const handle = mountMigrationMapLibre(els.liveMapLayer, atlasSnapshot, {
       tree: state.tree,
@@ -1752,10 +1759,14 @@ function updateGenerationControls() {
       : `${val + 1} gen`;
   els.genValueLabel.textContent = label;
   els.dockGenLabel.textContent = label;
+  if (els.mobileGenLabel) els.mobileGenLabel.textContent = label;
   els.genMinTick.textContent = state.view === 'hourglass' ? `±${b.min} gen` : `${b.min + 1} gen`;
   els.genMaxTick.textContent = state.view === 'hourglass' ? `±${b.max} gen` : `${b.max + 1} gen`;
   els.dockGenMinus.disabled = val <= b.min;
   els.dockGenPlus.disabled = val >= b.max;
+  if (els.mobileGenMinus) els.mobileGenMinus.disabled = val <= b.min;
+  if (els.mobileGenPlus) els.mobileGenPlus.disabled = val >= b.max;
+  els.hudGenMobile?.classList.toggle('hidden', state.view === 'map');
 
   els.fanAngleGroup.classList.toggle('hidden', state.view !== 'fan');
   els.connectorStyleGroup.classList.toggle('hidden', state.view === 'fan' || state.view === 'map');
@@ -3551,9 +3562,9 @@ function bindEvents() {
     renderAndFocus(true);
     if (prevOrient.supported && nextOrient.supported && prevOrient.orientation !== nextOrient.orientation && nextOrient.isAuto) {
       if (nextOrient.orientation === 'horizontal') {
-        showToast(`Auto-rotated to Horizontal (${nextOrient.depth} gen) so branches scroll vertically`);
+        showToast(`Auto-rotated to Vertical ↕ (${nextOrient.depth} gen) for natural up/down scrolling`);
       } else {
-        showToast(`Auto-rotated back to Vertical (${nextOrient.depth} gen)`);
+        showToast(`Auto-rotated back to Horizontal ↔ (${nextOrient.depth} gen)`);
       }
     }
   };
@@ -3569,17 +3580,23 @@ function bindEvents() {
     state.orientationMode = res.orientationMode;
     persistCurrentPrefs();
     renderAndFocus(true);
-    const label = res.orientation === 'vertical' ? 'Vertical ↕' : 'Horizontal ↔';
+    const label = orientationDisplayLabel(res.orientation);
     showToast(res.returnedToAuto
       ? `Rotated to ${label} (Auto >${AUTO_ROTATE_MAX_VERTICAL_GENS} gen active)`
       : `Rotated to ${label}`);
   };
 
-  // Quick generation stepper
+  // Quick generation steppers (desktop dock + mobile floating pill — synced with Settings slider)
   els.dockGenMinus.addEventListener('click', () => {
     applyGenerationChange(currentGen() - 1);
   });
   els.dockGenPlus.addEventListener('click', () => {
+    applyGenerationChange(currentGen() + 1);
+  });
+  els.mobileGenMinus?.addEventListener('click', () => {
+    applyGenerationChange(currentGen() - 1);
+  });
+  els.mobileGenPlus?.addEventListener('click', () => {
     applyGenerationChange(currentGen() + 1);
   });
   els.rotateTreeBtn?.addEventListener('click', rotateTreeOrientation);
@@ -3632,7 +3649,7 @@ function bindEvents() {
     persistCurrentPrefs();
     renderAndFocus(true);
     showToast(state.autoRotateDeep
-      ? `Auto-rotate enabled (Horizontal past ${AUTO_ROTATE_MAX_VERTICAL_GENS} gen, Vertical at ≤${AUTO_ROTATE_MAX_VERTICAL_GENS} gen)`
+      ? `Auto-rotate enabled (Horizontal ↔ at 1–${AUTO_ROTATE_MAX_VERTICAL_GENS} gen, Vertical ↕ past ${AUTO_ROTATE_MAX_VERTICAL_GENS} gen)`
       : 'Auto-rotate paused — use ↻ Rotate anytime');
   });
 

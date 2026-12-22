@@ -45,6 +45,16 @@ export function computeAutoOrientation(view, generations, threshold = AUTO_ROTAT
 }
 
 /**
+ * Maps internal layout axis ('vertical' = top-down wide pyramid, 'horizontal' = left-to-right vertical-scroll)
+ * to clear human-facing scroll/layout terminology:
+ * - 'vertical' (1–4 gen default, wide horizontal pyramid) => 'Horizontal ↔'
+ * - 'horizontal' (>4 gen auto-rotate, branches stacked vertically) => 'Vertical ↕'
+ */
+export function orientationDisplayLabel(orientation) {
+  return orientation === 'horizontal' ? 'Vertical ↕' : 'Horizontal ↔';
+}
+
+/**
  * Resolves the active chart orientation and metadata for UI labels & transitions.
  *
  * @param {object} opts
@@ -71,6 +81,7 @@ export function resolveChartOrientation({
       isAuto: false,
       autoTriggered: false,
       depth,
+      displayLabel: 'Vertical',
       badgeLabel: '',
       ariaLabel: 'Rotation is available on Pedigree, Hourglass, and Descendants views',
     };
@@ -92,8 +103,11 @@ export function resolveChartOrientation({
   }
 
   const nextOrientation = orientation === 'vertical' ? 'horizontal' : 'vertical';
-  const dirLabel = orientation === 'vertical' ? 'Vertical' : 'Horizontal';
-  const nextLabel = nextOrientation === 'vertical' ? 'Vertical' : 'Horizontal';
+  // User-facing labels follow scroll/visual orientation:
+  // Top-down pyramid ('vertical' internally) spreads wide horizontally (↔);
+  // Left-to-right tree ('horizontal' internally) stacks leaves vertically for natural up/down scroll (↕).
+  const dirLabel = orientation === 'horizontal' ? 'Vertical' : 'Horizontal';
+  const nextLabel = nextOrientation === 'horizontal' ? 'Vertical' : 'Horizontal';
   const suffix = isAuto
     ? (autoTriggered ? ` · Auto >${AUTO_ROTATE_MAX_VERTICAL_GENS} gen` : ' · Auto')
     : ' · Manual';
@@ -106,7 +120,8 @@ export function resolveChartOrientation({
     isAuto,
     autoTriggered,
     depth,
-    badgeLabel: orientation === 'vertical' ? '↕' : '↔',
+    displayLabel: dirLabel,
+    badgeLabel: orientation === 'horizontal' ? '↕' : '↔',
     ariaLabel: `Rotate tree to ${nextLabel} (currently ${dirLabel}${suffix})`,
   };
 }
@@ -134,6 +149,7 @@ export function toggleOrientationMode({
   return {
     orientationMode: nextMode,
     orientation: target,
+    displayLabel: target === 'horizontal' ? 'Vertical' : 'Horizontal',
     returnedToAuto: nextMode === 'auto',
     changed: true,
   };

@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   resolveChartOrientation,
   toggleOrientationMode,
+  orientationDisplayLabel,
   effectiveGenerationDepth,
   AUTO_ROTATE_MAX_VERTICAL_GENS,
 } from '../src/core/chart-orientation.js';
@@ -55,21 +56,21 @@ function assertNoOverlappingNodes(nodePositions, label) {
   }
 }
 
-test('Auto-rotate flips Vertical -> Horizontal past 4 generations and cleanly returns to Vertical at 4 or lower', () => {
+test('Auto-rotate uses Horizontal ↔ (wide pyramid) for 1-4 gen, Vertical ↕ (vertical scroll) past 4 gen, and cleanly returns at 4 or lower', () => {
   assert.equal(AUTO_ROTATE_MAX_VERTICAL_GENS, 4);
 
   // Pedigree & Descendants: gen slider val 2 => 3 gen, 3 => 4 gen, 4 => 5 gen, 5 => 6 gen
   const walkPedigree = [
-    { val: 2, expectedDepth: 3, expectedOrient: 'vertical', autoTrig: false },
-    { val: 3, expectedDepth: 4, expectedOrient: 'vertical', autoTrig: false },
-    { val: 4, expectedDepth: 5, expectedOrient: 'horizontal', autoTrig: true },
-    { val: 5, expectedDepth: 6, expectedOrient: 'horizontal', autoTrig: true },
-    { val: 6, expectedDepth: 7, expectedOrient: 'horizontal', autoTrig: true },
+    { val: 2, expectedDepth: 3, expectedOrient: 'vertical', expectedDisplay: 'Horizontal', expectedBadge: '↔', autoTrig: false },
+    { val: 3, expectedDepth: 4, expectedOrient: 'vertical', expectedDisplay: 'Horizontal', expectedBadge: '↔', autoTrig: false },
+    { val: 4, expectedDepth: 5, expectedOrient: 'horizontal', expectedDisplay: 'Vertical', expectedBadge: '↕', autoTrig: true },
+    { val: 5, expectedDepth: 6, expectedOrient: 'horizontal', expectedDisplay: 'Vertical', expectedBadge: '↕', autoTrig: true },
+    { val: 6, expectedDepth: 7, expectedOrient: 'horizontal', expectedDisplay: 'Vertical', expectedBadge: '↕', autoTrig: true },
     // Step back DOWN across the 4-gen boundary:
-    { val: 5, expectedDepth: 6, expectedOrient: 'horizontal', autoTrig: true },
-    { val: 4, expectedDepth: 5, expectedOrient: 'horizontal', autoTrig: true },
-    { val: 3, expectedDepth: 4, expectedOrient: 'vertical', autoTrig: false },
-    { val: 2, expectedDepth: 3, expectedOrient: 'vertical', autoTrig: false },
+    { val: 5, expectedDepth: 6, expectedOrient: 'horizontal', expectedDisplay: 'Vertical', expectedBadge: '↕', autoTrig: true },
+    { val: 4, expectedDepth: 5, expectedOrient: 'horizontal', expectedDisplay: 'Vertical', expectedBadge: '↕', autoTrig: true },
+    { val: 3, expectedDepth: 4, expectedOrient: 'vertical', expectedDisplay: 'Horizontal', expectedBadge: '↔', autoTrig: false },
+    { val: 2, expectedDepth: 3, expectedOrient: 'vertical', expectedDisplay: 'Horizontal', expectedBadge: '↔', autoTrig: false },
   ];
 
   for (const step of walkPedigree) {
@@ -80,48 +81,67 @@ test('Auto-rotate flips Vertical -> Horizontal past 4 generations and cleanly re
       orientationMode: 'auto',
       autoRotateDeep: true,
     });
-    assert.equal(res.orientation, step.expectedOrient, `Pedigree ${step.expectedDepth} gen should be ${step.expectedOrient}`);
+    assert.equal(res.orientation, step.expectedOrient, `Pedigree ${step.expectedDepth} gen should use internal axis ${step.expectedOrient}`);
+    assert.equal(res.displayLabel, step.expectedDisplay, `Pedigree ${step.expectedDepth} gen display label should be ${step.expectedDisplay}`);
+    assert.equal(res.badgeLabel, step.expectedBadge, `Pedigree ${step.expectedDepth} gen badge should be ${step.expectedBadge}`);
     assert.equal(res.autoTriggered, step.autoTrig);
     assert.equal(res.isAuto, true);
   }
+  assert.equal(orientationDisplayLabel('vertical'), 'Horizontal ↔');
+  assert.equal(orientationDisplayLabel('horizontal'), 'Vertical ↕');
 
   // Descendants follows the exact same 4 -> 5 -> 4 round-trip!
-  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 3 }).orientation, 'vertical');
-  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 4 }).orientation, 'horizontal');
-  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 3 }).orientation, 'vertical');
+  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 3 }).displayLabel, 'Horizontal');
+  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 4 }).displayLabel, 'Vertical');
+  assert.equal(resolveChartOrientation({ view: 'descendants', generations: 3 }).displayLabel, 'Horizontal');
 
-  // Hourglass: ±2 gen (4-gen span) -> vertical; ±3 gen (6-gen span) -> horizontal; back to ±2 -> vertical!
-  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 2 }).orientation, 'vertical');
-  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 3 }).orientation, 'horizontal');
-  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 2 }).orientation, 'vertical');
+  // Hourglass: ±2 gen (4-gen span) -> Horizontal; ±3 gen (6-gen span) -> Vertical; back to ±2 -> Horizontal!
+  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 2 }).displayLabel, 'Horizontal');
+  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 3 }).displayLabel, 'Vertical');
+  assert.equal(resolveChartOrientation({ view: 'hourglass', generations: 2 }).displayLabel, 'Horizontal');
 
   // Fan and Map report supported: false so the Rotate widget cleanly hides on non-linear views
   assert.equal(resolveChartOrientation({ view: 'fan', generations: 4 }).supported, false);
   assert.equal(resolveChartOrientation({ view: 'map', generations: 4 }).supported, false);
 });
 
-test('Manual Rotate widget flips 90° immediately and returns cleanly to Auto when rotated back to default axis', () => {
-  // At 4 gen (vertical via auto), clicking Rotate flips to manual horizontal
+test('Manual Rotate widget flips 90° immediately (including rotating back at 5+ gen) and returns cleanly to Auto', () => {
+  // At 4 gen (Horizontal via auto), clicking Rotate flips to manual Vertical
   const flip1 = toggleOrientationMode({ view: 'pedigree', generations: 3, orientationMode: 'auto', autoRotateDeep: true });
   assert.equal(flip1.orientation, 'horizontal');
+  assert.equal(flip1.displayLabel, 'Vertical');
   assert.equal(flip1.orientationMode, 'horizontal');
   assert.equal(flip1.returnedToAuto, false);
 
-  // Clicking Rotate again flips back to vertical and automatically restores Auto mode!
+  // Clicking Rotate again flips back to Horizontal and automatically restores Auto mode!
   const flip2 = toggleOrientationMode({ view: 'pedigree', generations: 3, orientationMode: flip1.orientationMode, autoRotateDeep: true });
   assert.equal(flip2.orientation, 'vertical');
+  assert.equal(flip2.displayLabel, 'Horizontal');
   assert.equal(flip2.orientationMode, 'auto');
   assert.equal(flip2.returnedToAuto, true);
 
-  // And now stepping up to 5 gen auto-rotates to horizontal, and back down to 4 returns to vertical!
-  assert.equal(resolveChartOrientation({ view: 'pedigree', generations: 4, orientationMode: flip2.orientationMode }).orientation, 'horizontal');
-  assert.equal(resolveChartOrientation({ view: 'pedigree', generations: 3, orientationMode: flip2.orientationMode }).orientation, 'vertical');
+  // At 5 gen (Vertical via auto), user can manually rotate back to Horizontal ↔
+  const flipDeep = toggleOrientationMode({ view: 'pedigree', generations: 4, orientationMode: 'auto', autoRotateDeep: true });
+  assert.equal(flipDeep.orientation, 'vertical');
+  assert.equal(flipDeep.displayLabel, 'Horizontal');
+  assert.equal(flipDeep.orientationMode, 'vertical');
+  assert.equal(flipDeep.returnedToAuto, false);
 
-  // When autoRotateDeep is explicitly disabled, 5 gen stays vertical unless manually rotated
+  // And now stepping up to 5 gen from Auto rotates to Vertical ↕, and back down to 4 returns to Horizontal ↔!
+  assert.equal(resolveChartOrientation({ view: 'pedigree', generations: 4, orientationMode: flip2.orientationMode }).displayLabel, 'Vertical');
+  assert.equal(resolveChartOrientation({ view: 'pedigree', generations: 3, orientationMode: flip2.orientationMode }).displayLabel, 'Horizontal');
+
+  // When autoRotateDeep is explicitly disabled, 5 gen stays Horizontal unless manually rotated
   assert.equal(
-    resolveChartOrientation({ view: 'pedigree', generations: 4, orientationMode: 'auto', autoRotateDeep: false }).orientation,
-    'vertical'
+    resolveChartOrientation({ view: 'pedigree', generations: 4, orientationMode: 'auto', autoRotateDeep: false }).displayLabel,
+    'Horizontal'
   );
+
+  // Live generation +/- controls exist in desktop dock, mobile floating pill, AND Settings slider
+  const html = fs.readFileSync(path.resolve(new URL('../index.html', import.meta.url).pathname), 'utf8');
+  assert.ok(html.includes('id="dock-gen-minus"') && html.includes('id="dock-gen-plus"'), 'Desktop live generation stepper present');
+  assert.ok(html.includes('id="mobile-gen-minus"') && html.includes('id="mobile-gen-plus"'), 'Mobile live generation stepper present');
+  assert.ok(html.includes('id="gen-slider"'), 'Settings generation slider present');
 });
 
 test('Vertical Pedigree, Vertical Descendants, and Vertical Hourglass render top-to-bottom SVG charts with zero overlapping cards', async () => {
