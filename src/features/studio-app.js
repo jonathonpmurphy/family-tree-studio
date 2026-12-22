@@ -2076,11 +2076,16 @@ function zoomAt(factor, clientX, clientY, animate = false) {
 }
 
 /* ---------- Floating Panels & Mobile Sheet Backdrop ---------- */
+let sheetBackdropOpenedAt = 0;
 function syncBackdrop() {
   const styleOpen = !els.stylePanel.classList.contains('hidden');
   const inspOpen = !els.inspector.classList.contains('hidden');
   const needBackdrop = isMobileViewport() && (styleOpen || inspOpen);
+  const wasHidden = els.sheetBackdrop.classList.contains('hidden');
   els.sheetBackdrop.classList.toggle('hidden', !needBackdrop);
+  if (needBackdrop && wasHidden) {
+    sheetBackdropOpenedAt = Date.now();
+  }
 }
 
 function setStylePanelOpen(open) {
@@ -3836,7 +3841,9 @@ function bindEvents() {
     setStylePanelOpen(els.stylePanel.classList.contains('hidden'));
   });
   els.closeStyleBtn.addEventListener('click', () => setStylePanelOpen(false));
-  els.sheetBackdrop.addEventListener('click', () => {
+  els.sheetBackdrop.addEventListener('click', e => {
+    if (e.target !== els.sheetBackdrop) return;
+    if (Date.now() - sheetBackdropOpenedAt < 400) return;
     setStylePanelOpen(false);
     closeInspector(true);
   });
@@ -4617,7 +4624,7 @@ function bindEvents() {
   // Multi-Touch Pinch-to-Zoom + 1-Finger Pan + Tap/Double-Click
   const activePointers = new Map();
   let gestureDragged = false;
-  let panStart = { x: 0, y: 0, tx: 0, ty: 0 };
+  let panStart = { x: 0, y: 0, tx: 0, ty: 0, pointerType: 'mouse', downTarget: null, captured: false };
   let pinchStart = null;
 
   function pinchMetrics() {
@@ -4631,17 +4638,42 @@ function bindEvents() {
     };
   }
 
+  function resolveInteractiveTarget(downTarget, clientX, clientY) {
+    const pick = (el) => {
+      if (!el || typeof el.closest !== 'function') return null;
+      const sibEl = el.closest('[data-sibling-of]');
+      if (sibEl) return { kind: 'sibling', el: sibEl };
+      const petEl = el.closest('[data-pet-id]');
+      if (petEl) return { kind: 'pet', el: petEl };
+      const nodeEl = el.closest('[data-person-id]');
+      if (nodeEl) return { kind: 'person', el: nodeEl };
+      return null;
+    };
+    return pick(downTarget) || pick(document.elementFromPoint(clientX, clientY));
+  }
+
   els.viewport.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    els.viewport.setPointerCapture(e.pointerId);
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activePointers.size === 1) {
       gestureDragged = false;
       pinchStart = null;
-      panStart = { x: e.clientX, y: e.clientY, tx: state.tx, ty: state.ty };
+      panStart = {
+        x: e.clientX,
+        y: e.clientY,
+        tx: state.tx,
+        ty: state.ty,
+        pointerType: e.pointerType || 'mouse',
+        downTarget: e.target || null,
+        captured: false,
+      };
     } else if (activePointers.size === 2) {
       gestureDragged = true;
+      for (const pid of activePointers.keys()) {
+        try { els.viewport.setPointerCapture(pid); } catch {}
+      }
+      panStart.captured = true;
       const m = pinchMetrics();
       const rect = els.viewport.getBoundingClientRect();
       pinchStart = {
@@ -4673,9 +4705,17 @@ function bindEvents() {
     } else if (activePointers.size === 1) {
       const dx = e.clientX - panStart.x;
       const dy = e.clientY - panStart.y;
-      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-        gestureDragged = true;
-        els.viewport.classList.add('panning');
+      // Ergonomic touch slop (14px for touch/pen vs 6px for mouse) so natural thumb taps never register as drags!
+      const dragSlop = (panStart.pointerType === 'touch' || panStart.pointerType === 'pen') ? 14 : 6;
+      if (gestureDragged || Math.hypot(dx, dy) > dragSlop) {
+        if (!gestureDragged) {
+          gestureDragged = true;
+          if (!panStart.captured) {
+            try { els.viewport.setPointerCapture(e.pointerId); } catch {}
+            panStart.captured = true;
+          }
+          els.viewport.classList.add('panning');
+        }
         state.tx = panStart.tx + dx;
         state.ty = panStart.ty + dy;
         applyTransform(false);
@@ -4683,54 +4723,54 @@ function bindEvents() {
     }
   });
 
-  const endPointer = e => {
+  const endPointer = (e, isCancel = false) => {
     if (!activePointers.has(e.pointerId)) return;
     const wasSingle = activePointers.size === 1;
+    const downTarget = panStart.downTarget;
     activePointers.delete(e.pointerId);
     try { els.viewport.releasePointerCapture(e.pointerId); } catch {}
     els.viewport.classList.remove('panning');
 
     if (activePointers.size === 1) {
       const [rem] = activePointers.values();
-      panStart = { x: rem.x, y: rem.y, tx: state.tx, ty: state.ty };
+      panStart = { x: rem.x, y: rem.y, tx: state.tx, ty: state.ty, pointerType: panStart.pointerType, downTarget: null, captured: false };
       pinchStart = null;
       return;
     }
 
-    if (wasSingle && !gestureDragged) {
-      const target = document.elementFromPoint(e.clientX, e.clientY);
-      const sibEl = target?.closest?.('[data-sibling-of]');
-      if (sibEl?.dataset.siblingOf && state.tree?.individuals.has(sibEl.dataset.siblingOf)) {
-        const pid = sibEl.dataset.siblingOf;
-        if (state.rootId && state.rootId !== pid) state.history.push(state.rootId);
-        state.rootId = pid;
-        state.selectedId = pid;
-        setActiveView('constellation');
-        const p = state.tree.individuals.get(pid);
-        showToast(`Showing siblings & extended family of ${fmtPersonName(p, state.maskLiving)}`);
-        return;
+    if (!isCancel && wasSingle && !gestureDragged) {
+      const hit = resolveInteractiveTarget(downTarget, e.clientX, e.clientY);
+      if (hit?.kind === 'sibling') {
+        const pid = hit.el.dataset.siblingOf;
+        if (pid && state.tree?.individuals.has(pid)) {
+          if (state.rootId && state.rootId !== pid) state.history.push(state.rootId);
+          state.rootId = pid;
+          state.selectedId = pid;
+          setActiveView('constellation');
+          const p = state.tree.individuals.get(pid);
+          showToast(`Showing siblings & extended family of ${fmtPersonName(p, state.maskLiving)}`);
+          return;
+        }
       }
-      const petEl = target?.closest?.('[data-pet-id]');
-      if (petEl?.dataset.petOwner) {
-        const ownerId = petEl.dataset.petOwner;
-        const petId = petEl.dataset.petId || '';
+      if (hit?.kind === 'pet' && hit.el.dataset.petOwner) {
+        const ownerId = hit.el.dataset.petOwner;
+        const petId = hit.el.dataset.petId || '';
         openInspector(ownerId);
         const owner = state.tree?.individuals.get(ownerId);
         const hasPetPhoto = owner?.pets?.some(pt => Boolean(pt.photoUrl || pt.photoDataUrl));
         if (hasPetPhoto) openPetLightbox(ownerId, petId);
         return;
       }
-      const nodeEl = target?.closest?.('[data-person-id]');
-      if (nodeEl?.dataset.personId) {
-        openInspector(nodeEl.dataset.personId);
+      if (hit?.kind === 'person' && hit.el.dataset.personId) {
+        openInspector(hit.el.dataset.personId);
       } else if (!isMobileViewport() && !els.inspector.classList.contains('hidden')) {
         closeInspector(true);
       }
     }
   };
 
-  els.viewport.addEventListener('pointerup', endPointer);
-  els.viewport.addEventListener('pointercancel', endPointer);
+  els.viewport.addEventListener('pointerup', e => endPointer(e, false));
+  els.viewport.addEventListener('pointercancel', e => endPointer(e, true));
 
   els.viewport.addEventListener('dblclick', e => {
     const nodeEl = e.target.closest?.('[data-person-id]');

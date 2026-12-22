@@ -250,7 +250,6 @@ html, body {
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
-  touch-action: none;
 }
 
 .svg-viewport {
@@ -259,6 +258,7 @@ html, body {
   cursor: grab;
   overflow: hidden;
   position: relative;
+  touch-action: none;
 }
 
 .svg-viewport.panning {
@@ -5768,6 +5768,8 @@ body[data-theme="midnight"] .live-map-badge {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
   padding: 112px 24px 104px;
   background: var(--canvas-bg, #F4EFE6);
   z-index: 14;
