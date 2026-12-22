@@ -148,7 +148,16 @@ export function buildFeedbackContext({
     const modeLabel = state.mapFilters.locationMode === 'current' ? 'Where Now' : 'Birthplaces';
     parts[0] += ` (${modeLabel} · ${state.mapFilters.groupBy || 'cities'})`;
   } else if (gens) {
-    parts[0] += ` (${gens} gen)`;
+    const genDisplay = viewName === 'hourglass'
+      ? `±${gens} gen`
+      : viewName === 'timeline'
+        ? `${gens} deg`
+        : viewName === 'bowtie'
+          ? `${gens} gen`
+          : (viewName === 'constellation' || viewName === 'photos')
+            ? ''
+            : `${gens + 1} gen`;
+    if (genDisplay) parts[0] += ` (${genDisplay})`;
   }
   if (selectedName) parts.push(`Selected: ${selectedName}`);
   else if (rootName) parts.push(`Focus: ${rootName}`);

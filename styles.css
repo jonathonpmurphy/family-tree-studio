@@ -2313,6 +2313,15 @@ body[data-theme="emerald"] .view-tab.active {
   .hide-xs {
     display: none !important;
   }
+  .hud-top {
+    left: 6px;
+    right: 6px;
+    gap: 4px;
+  }
+  .brand-island {
+    padding: 3px 5px 3px 4px;
+    gap: 4px;
+  }
   .btn-label-open {
     display: none;
   }
@@ -2320,14 +2329,15 @@ body[data-theme="emerald"] .view-tab.active {
     display: none;
   }
   .btn-pill {
-    padding: 0 6px;
+    height: 27px;
+    padding: 0 5px;
   }
   .icon-action {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
   .brand-title {
-    font-size: 14px;
+    font-size: 13px;
   }
   .view-tab {
     padding: 0 9px;

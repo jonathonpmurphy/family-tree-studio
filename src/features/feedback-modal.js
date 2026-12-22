@@ -387,7 +387,7 @@ export async function openFeedbackModal({
           <!-- 2. Summary & Message -->
           <div class="fb-field-group">
             <label class="fb-label" for="fb-summary-input">Short headline <span class="fb-opt">(optional)</span></label>
-            <input id="fb-summary-input" class="studio-input" type="text" maxlength="160" value="${esc(summary)}" placeholder="e.g. Map shows Indiana on Arizona pin, or text overlaps on phone" />
+            <input id="fb-summary-input" class="studio-input" type="text" maxlength="160" value="${esc(summary)}" placeholder="e.g. Pin shows wrong place, or text overlaps on phone" />
           </div>
 
           <div class="fb-field-group">
