@@ -509,8 +509,11 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       dragPan: true,
       touchZoomRotate: true,
       doubleClickZoom: true,
-      attributionControl: true,
+      attributionControl: false,
     });
+    if (typeof gl.AttributionControl === 'function') {
+      map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-right');
+    }
   } catch {
     containerEl.innerHTML = '';
     return null;
