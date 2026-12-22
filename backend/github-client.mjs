@@ -536,6 +536,18 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
       });
     },
 
+    async createIssue(repo, { title, body, labels = [] }) {
+      return ghJson(`/repos/${repo}/issues`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: String(title || 'Family Tree Studio Feedback').slice(0, 220),
+          body: String(body || ''),
+          ...(Array.isArray(labels) && labels.length > 0 ? { labels } : {}),
+        }),
+      });
+    },
+
     async getCapabilities() {
       if (!token) return { hasToken: false, ownerLogin: '', canCreateRepo: false };
       try {

@@ -106,6 +106,10 @@ import {
   orientationDisplayLabel,
   AUTO_ROTATE_MAX_VERTICAL_GENS,
 } from '../core/chart-orientation.js';
+import { installFeedbackErrorCapture } from '../core/feedback-capture.js';
+import { openFeedbackModal } from './feedback-modal.js';
+
+installFeedbackErrorCapture();
 
 const IS_MOBILE_INIT = typeof window !== 'undefined' && window.innerWidth <= 768;
 const CUSTOM_THEMES_KEY = 'fts_custom_themes_v1';
@@ -245,6 +249,9 @@ const els = {
   openOfflineZipBtn: document.getElementById('open-offline-zip-btn'),
   openIntegrationsBtn: document.getElementById('open-integrations-btn'),
   openAccountBtn: document.getElementById('open-account-btn'),
+  openFeedbackBtn: document.getElementById('open-feedback-btn'),
+  openFeedbackMenuBtn: document.getElementById('open-feedback-menu-btn'),
+  modalFeedbackBtn: document.getElementById('modal-feedback-btn'),
   openSettingsBtn: document.getElementById('open-settings-btn'),
   accountBtnLabel: document.getElementById('account-btn-label'),
   openQrShareBtn: document.getElementById('open-qr-share-btn'),
@@ -3084,6 +3091,50 @@ async function unlockPendingPrivateVaults(existingMe = null) {
   }
 }
 
+function openFeedbackDialog() {
+  closeDropdowns();
+  const inspectorOpen = Boolean(els.inspector && !els.inspector.classList.contains('hidden'));
+  const modalOpen = Boolean(els.modalBackdrop && !els.modalBackdrop.classList.contains('hidden'));
+  const activeModalTitle = modalOpen ? (els.modalTitle?.textContent || '').trim() : '';
+  openFeedbackModal({
+    state,
+    registry,
+    bridgeClient,
+    activeLiveMap,
+    inspectorOpen,
+    activeModalTitle,
+    lightboxOpen: Boolean(activeLightbox),
+    showToast,
+  });
+}
+
+function jumpToFeedbackContext(ctx = {}) {
+  if (!ctx || typeof ctx !== 'object') return;
+  if (ctx.view?.name && VIEW_BOUNDS[ctx.view.name]) {
+    if (ctx.view.generations) state.viewGens[ctx.view.name] = ctx.view.generations;
+    if (ctx.view.name === 'map' && ctx.map) {
+      state.mapFilters = {
+        ...state.mapFilters,
+        locationMode: ctx.map.locationMode || state.mapFilters.locationMode,
+        scope: ctx.map.scope || state.mapFilters.scope,
+        scopePersonId: ctx.map.scopePersonId ?? state.mapFilters.scopePersonId,
+        groupBy: ctx.map.groupBy || state.mapFilters.groupBy,
+        era: ctx.map.era || state.mapFilters.era,
+        showFlows: ctx.map.showFlows !== false,
+      };
+    }
+    if (ctx.focus?.rootId && state.tree?.individuals?.has(ctx.focus.rootId)) {
+      state.rootId = ctx.focus.rootId;
+    }
+    setActiveView(ctx.view.name);
+  }
+  const targetPid = ctx.focus?.selectedId || ctx.focus?.rootId;
+  if (targetPid && state.tree?.individuals?.has(targetPid) && ctx.focus?.inspectorOpen) {
+    openInspector(targetPid);
+  }
+  showToast(`📍 Jumped to: ${ctx.humanSummary || ctx.view?.name || 'captured view'}`);
+}
+
 function openIntegrationsHub(initialTab = 'account') {
   renderIntegrationsModal({
     tree: state.tree,
@@ -3126,6 +3177,7 @@ function openIntegrationsHub(initialTab = 'account') {
     onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
     onHandlePickedFile: (file) => handleFileObject(file),
     onOpenDrafts: () => renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }),
+    onJumpToFeedbackContext: jumpToFeedbackContext,
   });
 }
 
@@ -4135,6 +4187,9 @@ function bindEvents() {
   });
   els.openIntegrationsBtn?.addEventListener('click', () => openIntegrationsHub('account'));
   els.openAccountBtn?.addEventListener('click', () => openIntegrationsHub('account'));
+  els.openFeedbackBtn?.addEventListener('click', () => openFeedbackDialog());
+  els.openFeedbackMenuBtn?.addEventListener('click', () => openFeedbackDialog());
+  els.modalFeedbackBtn?.addEventListener('click', () => openFeedbackDialog());
   els.openSettingsBtn?.addEventListener('click', () => openSettingsHub('branding'));
   els.vaultLayersPill?.addEventListener('click', e => {
     const chip = e.target.closest('[data-layer-vault]');
@@ -4718,6 +4773,12 @@ function bindEvents() {
     }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
     if (getGuidedTour().isActive()) return;
+    if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      openFeedbackDialog();
+      return;
+    }
+    if (document.getElementById('feedback-modal-overlay')) return;
     if (activeLightbox) {
       if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightboxSlide(-1); return; }
       if (e.key === 'ArrowRight') { e.preventDefault(); stepLightboxSlide(1); return; }

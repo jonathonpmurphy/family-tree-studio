@@ -75,11 +75,11 @@ export const TOUR_CATALOG = {
     },
     {
       id: 'apps-and-export',
-      badge: 'Sync, Posters & Offline ZIP',
+      badge: 'Sync, Feedback & Export',
       target: '#open-account-btn',
       fallbackTarget: '#export-btn',
-      title: 'Sign In, Google Photos & 24×36 Posters',
-      body: 'Sign in with Google to unlock private archives, Google Photos Picker & the Admin Review Queue, or use Export right beside it for 24×36 Archival Wall Posters, 5×7 Gift Cards & Complete Offline .ZIP backups.',
+      title: 'Sign In, Posters & 1-Tap Feedback',
+      body: 'Sign in with Google for private archives, Admin PR Review & the Feedback Inbox — or tap the 💬 Feedback icon in the top bar anytime (Shift+F) to auto-capture a screenshot, circle an issue, and log your exact screen context.',
       placement: 'bottom',
     },
   ],
@@ -89,7 +89,7 @@ export const TOUR_CATALOG = {
       badge: 'Signed In · Synced',
       target: '#open-account-btn',
       title: 'Welcome! Your Preferences Now Sync',
-      body: 'Your themes, layout rotation, and hidden tree layers sync automatically across devices. Click here anytime for Google Photos Picker, Docs/Sheets exports, or the zero-conflict Admin PR Review Queue.',
+      body: 'Your themes, layout rotation, and hidden tree layers sync automatically across devices. Click here anytime for Google Photos Picker, Docs/Sheets exports, Admin PR Review, or the Feedback Inbox.',
       placement: 'bottom',
     },
     {

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.23" />
+  <link rel="stylesheet" href="./styles.css?v=3.24" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -245,6 +245,13 @@
                 <span>Animated cursor tour of all studio controls (?)</span>
               </span>
             </button>
+            <button id="open-feedback-menu-btn" class="popover-item" type="button" role="menuitem">
+              <span class="popover-icon">💬</span>
+              <span class="popover-copy">
+                <strong>Send Feedback &amp; Screenshot</strong>
+                <span>Auto-captures your screen, circle issues &amp; page context</span>
+              </span>
+            </button>
             <a id="open-guide-link" class="popover-item" href="./guide.html" target="_blank" rel="noopener" role="menuitem" style="text-decoration:none">
               <span class="popover-icon">📖</span>
               <span class="popover-copy">
@@ -256,7 +263,7 @@
         </div>
 
         <!-- Account & Google Apps Hub Button -->
-        <button id="open-account-btn" class="btn-pill btn-pill-ghost" type="button" title="Sign in with Google, connect Google Docs/Sheets/Calendar/Drive, or review family PRs">
+        <button id="open-account-btn" class="btn-pill btn-pill-ghost" type="button" title="Sign in with Google, connect Google Docs/Sheets/Calendar/Drive, or review family PRs & feedback">
           <svg id="account-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           <span id="account-btn-label" class="hide-sm">Apps</span>
         </button>
@@ -313,6 +320,11 @@
             </button>
           </div>
         </div>
+
+        <!-- 1-Tap In-App Feedback & Auto-Screenshot Button -->
+        <button id="open-feedback-btn" class="icon-action" type="button" title="Send Feedback or Report Issue (Shift+F) — Auto-captures screen & page context" aria-label="Send Feedback">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        </button>
 
         <!-- Dedicated Categorized & Role-Aware Settings Hub (Gear Icon) -->
         <button id="open-settings-btn" class="icon-action" type="button" title="Settings — Crest, Favicon, Theme, Privacy & Admin Controls" aria-label="Studio Settings">
@@ -732,7 +744,12 @@
           <h2 id="modal-title" class="modal-title">Modal</h2>
           <p id="modal-subtitle" class="modal-subtitle"></p>
         </div>
-        <button id="close-modal-btn" class="icon-close" type="button" aria-label="Close dialog">✕</button>
+        <div class="modal-header-actions">
+          <button id="modal-feedback-btn" class="icon-close modal-feedback-btn" type="button" title="Report feedback about this screen (auto-captures screenshot)" aria-label="Report feedback about this dialog">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          </button>
+          <button id="close-modal-btn" class="icon-close" type="button" aria-label="Close dialog">✕</button>
+        </div>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
@@ -827,6 +844,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.23"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.24"></script>
 </body>
 </html>

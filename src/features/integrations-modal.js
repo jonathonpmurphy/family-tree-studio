@@ -25,6 +25,7 @@ import {
   buildKeepsakeDocContent,
   buildHouseholdSheetRows,
 } from '../integrations/google-workspace.js';
+import { formatFeedbackMarkdown } from '../core/feedback-capture.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -104,6 +105,7 @@ export function renderIntegrationsModal({
   onOpenGeneratedTrip,
   onHandlePickedFile,
   onOpenDrafts,
+  onJumpToFeedbackContext,
 }) {
   let activeTab = initialTab;
   let authError = '';
@@ -113,11 +115,16 @@ export function renderIntegrationsModal({
   let openPrs = null; // null = not fetched yet, [] = empty, [...] = list
   let prError = '';
   let loadingPrs = false;
+  let feedbackItems = null; // null = not fetched yet, [] = empty, [...] = list
+  let feedbackError = '';
+  let loadingFeedback = false;
+  let feedbackFilter = 'open'; // 'open' | 'all'
+  const feedbackBlobUrls = new Map(); // path -> objectURL
   let memberVaults = bridgeClient?.profile?.vaults || [];
 
   openModal(
-    'Account, Google Apps & PR Review',
-    'Sign in for synced preferences & private vaults, approve family PRs, or connect Google Docs, Sheets, Calendar & Drive.',
+    'Account, Google Apps & Review Hub',
+    'Sign in for synced preferences & private vaults, review family PRs & feedback screenshots, or connect Google Apps.',
     '<div id="integrations-modal-root"></div>'
   );
 
@@ -138,6 +145,50 @@ export function renderIntegrationsModal({
     } finally {
       loadingPrs = false;
       draw();
+    }
+  }
+
+  async function refreshFeedbackInbox() {
+    const active = registry.getActive();
+    if (!bridgeClient?.isConfigured() || !bridgeClient.idToken || !active) return;
+    loadingFeedback = true;
+    feedbackError = '';
+    draw();
+    try {
+      const data = await bridgeClient.listFeedback(active.id);
+      feedbackItems = Array.isArray(data?.items) ? data.items : [];
+    } catch (err) {
+      feedbackItems = [];
+      feedbackError = err?.message || 'Unable to load feedback inbox.';
+    } finally {
+      loadingFeedback = false;
+      draw();
+      hydrateFeedbackScreenshots(active.id);
+    }
+  }
+
+  async function hydrateFeedbackScreenshots(vaultId) {
+    if (!bridgeClient?.isConfigured() || !bridgeClient.idToken) return;
+    const imgs = root?.querySelectorAll('img[data-fb-shot-path]') || [];
+    const authFetch = bridgeClient.getAuthFetcher();
+    for (const img of imgs) {
+      const rel = img.getAttribute('data-fb-shot-path');
+      if (!rel) continue;
+      const cacheKey = `${vaultId}:${rel}`;
+      if (feedbackBlobUrls.has(cacheKey)) {
+        img.src = feedbackBlobUrls.get(cacheKey);
+        continue;
+      }
+      try {
+        const base = bridgeClient.vaultFileBaseUrl(vaultId);
+        const encRel = rel.split('/').map(encodeURIComponent).join('/');
+        const res = await authFetch(`${base}/${encRel}`);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        feedbackBlobUrls.set(cacheKey, url);
+        img.src = url;
+      } catch {}
     }
   }
 
@@ -251,7 +302,71 @@ export function renderIntegrationsModal({
           </div>`;
       }
 
-      pane = `${userCard}${prHtml}`;
+      let feedbackInboxHtml = '';
+      if (fb.user && bridgeClient?.isConfigured() && isActiveAdmin) {
+        const list = Array.isArray(feedbackItems) ? feedbackItems : [];
+        const visibleItems = feedbackFilter === 'open' ? list.filter(it => it.status !== 'resolved') : list;
+        const openCount = list.filter(it => it.status !== 'resolved').length;
+        const catIcon = { bug: '🐛', data: '📋', design: '🎨', idea: '💡', other: '💬' };
+
+        const fbBody = loadingFeedback
+          ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Loading feedback reports…</p>'
+          : feedbackError
+            ? `<div class="ws-alert" role="alert">${esc(feedbackError)}</div>`
+            : feedbackItems === null
+              ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Tap <strong>Load Inbox</strong> to view bug reports, screenshots, and page context submitted by family members.</p>'
+              : visibleItems.length === 0
+                ? `<p style="font-size:12.5px;color:var(--ink-secondary)">${feedbackFilter === 'open' ? 'No open feedback items right now — all caught up!' : 'No feedback submitted yet.'}</p>`
+                : `<div class="audit-list">${visibleItems.map(item => {
+                    const icon = catIcon[item.category] || '💬';
+                    const isResolved = item.status === 'resolved';
+                    const hasShot = Boolean(item.screenshotPath || item.screenshotPreview);
+                    return `
+                      <div class="util-card fb-inbox-card ${isResolved ? 'is-resolved' : ''}" style="padding:11px 12px">
+                        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap">
+                          <div style="min-width:0;flex:1">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                              <span class="sev-pill ${isResolved ? '' : 'sev-info'}">${icon} ${esc((item.category || 'bug').toUpperCase())}</span>
+                              <strong style="font-size:13.5px">${esc(item.summary || item.message?.slice(0, 64) || 'Feedback Report')}</strong>
+                            </div>
+                            <div style="font-size:11.5px;color:var(--ink-muted);margin-top:2px">
+                              From <strong>${esc(item.reporterName || item.reporterEmail || 'Member')}</strong> · ${esc((item.createdAt || '').slice(0, 16).replace('T', ' '))}
+                              ${isResolved ? ' · ✅ Resolved' : ''}
+                            </div>
+                          </div>
+                          <div style="display:flex;gap:5px;flex-wrap:wrap">
+                            <button class="btn-pill btn-pill-secondary fb-inbox-jump" data-fb-id="${esc(item.id)}" type="button" style="height:28px;font-size:11.5px" title="Jump straight to the exact view and person in this report">↗ Jump</button>
+                            <button class="btn-pill btn-pill-secondary fb-inbox-copy" data-fb-id="${esc(item.id)}" type="button" style="height:28px;font-size:11.5px" title="Copy formatted report with context">📋 Copy</button>
+                            <button class="btn-pill ${isResolved ? 'btn-pill-secondary' : 'btn-pill-primary'} fb-inbox-toggle" data-fb-id="${esc(item.id)}" data-next-status="${isResolved ? 'open' : 'resolved'}" type="button" style="height:28px;font-size:11.5px">${isResolved ? '↺ Reopen' : '✓ Resolve'}</button>
+                          </div>
+                        </div>
+                        <p style="margin:7px 0 6px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--ink-primary)">${esc(item.message || '')}</p>
+                        ${item.context?.humanSummary ? `<div class="fb-context-chip" style="margin-bottom:6px"><span aria-hidden="true">📍</span><span>${esc(item.context.humanSummary)}</span></div>` : ''}
+                        ${hasShot ? `
+                          <div class="fb-inbox-shot-row">
+                            <img class="fb-inbox-shot" ${item.screenshotPreview ? `src="${esc(item.screenshotPreview)}"` : `data-fb-shot-path="${esc(item.screenshotPath)}"`} alt="Feedback screenshot from ${esc(item.reporterName || 'member')}" title="Click to open full-size screenshot" />
+                            ${item.issueUrl ? `<a class="ext-link" href="${esc(item.issueUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px">Private Archive Issue #${esc(item.issueNumber || '')} ↗</a>` : ''}
+                          </div>` : ''}
+                      </div>`;
+                  }).join('')}</div>`;
+
+        feedbackInboxHtml = `
+          <div class="util-card" style="margin-top:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>💬 Admin Feedback Inbox${feedbackItems !== null ? ` (${openCount} open)` : ''}</h3>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                ${feedbackItems !== null ? `
+                  <button id="fb-filter-open" class="btn-pill ${feedbackFilter === 'open' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px">Open (${openCount})</button>
+                  <button id="fb-filter-all" class="btn-pill ${feedbackFilter === 'all' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px">All (${list.length})</button>
+                ` : ''}
+                <button id="fb-inbox-refresh" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">${feedbackItems === null ? 'Load Inbox' : 'Refresh'}</button>
+              </div>
+            </div>
+            ${fbBody}
+          </div>`;
+      }
+
+      pane = `${userCard}${prHtml}${feedbackInboxHtml}`;
     } else if (activeTab === 'workspace') {
       const consoleClientsUrl = `https://console.cloud.google.com/auth/clients?project=${encodeURIComponent(projectId)}`;
       const consoleAudienceUrl = `https://console.cloud.google.com/auth/audience?project=${encodeURIComponent(projectId)}`;
@@ -362,7 +477,7 @@ export function renderIntegrationsModal({
 
     root.innerHTML = `
       <div class="seg-control" style="margin-bottom:10px">
-        <button class="seg-btn ${activeTab === 'account' ? 'active' : ''}" data-itab="account" type="button">Account &amp; PR Queue</button>
+        <button class="seg-btn ${activeTab === 'account' ? 'active' : ''}" data-itab="account" type="button">Account &amp; Review</button>
         <button class="seg-btn ${activeTab === 'workspace' ? 'active' : ''}" data-itab="workspace" type="button">Google Workspace</button>
         <button class="seg-btn ${activeTab === 'contacts' ? 'active' : ''}" data-itab="contacts" type="button">Contacts &amp; Calendar</button>
       </div>
@@ -373,7 +488,7 @@ export function renderIntegrationsModal({
       btn.addEventListener('click', () => { activeTab = btn.dataset.itab; draw(); });
     });
 
-    // Tab 1: Firebase Sign-In & PR Queue
+    // Tab 1: Firebase Sign-In, PR Queue & Feedback Inbox
     root.querySelector('#fb-signin-btn')?.addEventListener('click', async () => {
       authError = '';
       authFallbackUrl = '';
@@ -396,11 +511,71 @@ export function renderIntegrationsModal({
       bridgeClient?.setSession(null, null);
       memberVaults = [];
       openPrs = null;
+      feedbackItems = null;
       showToast('Signed out and cleared active session tokens.');
       draw();
     });
 
     root.querySelector('#pr-refresh-btn')?.addEventListener('click', refreshOpenPrs);
+    root.querySelector('#fb-inbox-refresh')?.addEventListener('click', refreshFeedbackInbox);
+    root.querySelector('#fb-filter-open')?.addEventListener('click', () => {
+      feedbackFilter = 'open';
+      draw();
+      if (activeVault) hydrateFeedbackScreenshots(activeVault.id);
+    });
+    root.querySelector('#fb-filter-all')?.addEventListener('click', () => {
+      feedbackFilter = 'all';
+      draw();
+      if (activeVault) hydrateFeedbackScreenshots(activeVault.id);
+    });
+    root.querySelectorAll('.fb-inbox-jump').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const item = (feedbackItems || []).find(f => f.id === btn.dataset.fbId);
+        if (!item?.context || !onJumpToFeedbackContext) return;
+        closeModal();
+        onJumpToFeedbackContext(item.context);
+      });
+    });
+    root.querySelectorAll('.fb-inbox-copy').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const item = (feedbackItems || []).find(f => f.id === btn.dataset.fbId);
+        if (!item) return;
+        const md = formatFeedbackMarkdown({
+          category: item.category,
+          summary: item.summary,
+          message: item.message,
+          reporter: item.reporterName ? `${item.reporterName} (${item.reporterEmail})` : item.reporterEmail,
+          context: item.context,
+          screenshotPath: item.screenshotPath,
+        });
+        try {
+          await navigator.clipboard.writeText(md);
+          showToast('📋 Copied full feedback report!');
+        } catch {
+          showToast('Could not copy report to clipboard.');
+        }
+      });
+    });
+    root.querySelectorAll('.fb-inbox-toggle').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!activeVault) return;
+        const nextStatus = btn.dataset.nextStatus;
+        btn.disabled = true;
+        try {
+          await bridgeClient.updateFeedback(activeVault.id, btn.dataset.fbId, { status: nextStatus });
+          showToast(nextStatus === 'resolved' ? '✅ Marked feedback resolved!' : '↺ Reopened feedback item.');
+          await refreshFeedbackInbox();
+        } catch (err) {
+          feedbackError = err?.message || 'Could not update feedback status.';
+          draw();
+        }
+      });
+    });
+    root.querySelectorAll('.fb-inbox-shot').forEach(img => {
+      img.addEventListener('click', () => {
+        if (img.src) window.open(img.src, '_blank', 'noopener,noreferrer');
+      });
+    });
     root.querySelector('#pr-open-local-drafts')?.addEventListener('click', () => {
       if (onOpenDrafts) onOpenDrafts();
     });

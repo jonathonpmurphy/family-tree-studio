@@ -510,6 +510,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
       touchZoomRotate: true,
       doubleClickZoom: true,
       attributionControl: false,
+      canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
     });
     if (typeof gl.AttributionControl === 'function') {
       map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-right');
@@ -891,6 +892,28 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     zoomOut: () => map.zoomOut({ duration: 280 }),
     fitAll: () => fitBoundsToAll(true),
     resize: () => { try { map.resize(); } catch {} },
+    getSnapshotState() {
+      try {
+        const c = map.getCenter();
+        return {
+          basemap,
+          useGlobe,
+          zoom: map.getZoom(),
+          center: c ? [c.lng, c.lat] : null,
+          pitch: map.getPitch(),
+        };
+      } catch {
+        return { basemap, useGlobe };
+      }
+    },
+    captureCanvasDataUrl() {
+      try {
+        const canvas = map.getCanvas();
+        return canvas ? canvas.toDataURL('image/png') : null;
+      } catch {
+        return null;
+      }
+    },
     destroy() {
       try {
         for (const info of markers.values()) info.marker.remove();
@@ -955,6 +978,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       touchZoomRotate: true,
       doubleClickZoom: true,
       attributionControl: true,
+      canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
     });
   } catch {
     containerEl.innerHTML = '';

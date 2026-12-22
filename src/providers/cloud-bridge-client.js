@@ -173,4 +173,22 @@ export class CloudBridgeClient {
       body: JSON.stringify({ personId, dataUrl }),
     });
   }
+
+  async submitFeedback(vaultId, payload) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listFeedback(vaultId) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/feedback`);
+  }
+
+  async updateFeedback(vaultId, feedbackId, patch) {
+    return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/feedback/${encodeURIComponent(feedbackId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  }
 }

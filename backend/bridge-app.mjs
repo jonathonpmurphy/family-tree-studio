@@ -468,8 +468,198 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         return;
       }
 
+      // Any allowlisted vault member (viewer, contributor, or admin) can submit private feedback + screenshot
+      if (method === 'POST' && subPath === 'feedback') {
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        const categoryRaw = String(body.category || 'bug').trim().toLowerCase();
+        const category = ['bug', 'data', 'design', 'idea', 'other'].includes(categoryRaw) ? categoryRaw : 'bug';
+        const summary = String(body.summary || '').trim().slice(0, 180);
+        const message = String(body.message || '').trim().slice(0, 4000);
+        if (!message) {
+          sendJson(res, 400, { error: 'Please describe your feedback or issue before submitting.' }, corsOrigin);
+          return;
+        }
+        const context = body.context && typeof body.context === 'object' ? body.context : {};
+        const screenshotDataUrl = typeof body.screenshotDataUrl === 'string' ? body.screenshotDataUrl.trim() : '';
+        const shotMatch = screenshotDataUrl
+          ? screenshotDataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i)
+          : null;
+        if (screenshotDataUrl && !shotMatch) {
+          sendJson(res, 400, { error: 'Screenshot must be a valid JPEG, PNG, or WebP image.' }, corsOrigin);
+          return;
+        }
+
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const feedbackId = `fb-${ts}-${Math.random().toString(36).slice(2, 6)}`;
+        const reporterName = user.name || user.email.split('@')[0];
+        const baseBranch = vault.defaultBranch || 'main';
+
+        let screenshotPath = '';
+        let screenshotCommitted = false;
+        let reportPath = '';
+        let reportCommitted = false;
+        let issueUrl = '';
+        let issueNumber = null;
+
+        if (github && github.hasToken !== false) {
+          if (shotMatch) {
+            const ext = shotMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+            const candidateShotPath = `feedback/screenshots/${feedbackId}.${ext}`;
+            try {
+              await github.putFile(vault.repo, baseBranch, candidateShotPath, {
+                contentBase64: shotMatch[2].replace(/\s+/g, ''),
+                message: `feedback(${feedbackId}): attach screenshot from ${reporterName}\n\nCo-authored-by: ${reporterName} <${user.email}>`,
+              });
+              screenshotPath = candidateShotPath;
+              screenshotCommitted = true;
+            } catch {}
+          }
+
+          const candidateReportPath = `feedback/reports/${feedbackId}.json`;
+          try {
+            const reportDoc = {
+              id: feedbackId,
+              vaultId,
+              category,
+              summary,
+              message,
+              reporterName,
+              reporterEmail: user.email,
+              createdAt: new Date().toISOString(),
+              screenshotPath,
+              context,
+            };
+            await github.putFile(vault.repo, baseBranch, candidateReportPath, {
+              contentUtf8: JSON.stringify(reportDoc, null, 2) + '\n',
+              message: `feedback(${feedbackId}): ${category} report from ${reporterName}\n\nCo-authored-by: ${reporterName} <${user.email}>`,
+            });
+            reportPath = candidateReportPath;
+            reportCommitted = true;
+          } catch {}
+
+          if (typeof github.createIssue === 'function') {
+            try {
+              const ctxSummary = context?.humanSummary || `${context?.view?.name || 'unknown'} view`;
+              const issueTitle = `[${category.toUpperCase()}] ${summary || message.slice(0, 72)}`;
+              const issueBody = [
+                `Submitted via **Family Tree Studio** in-app feedback by **${reporterName}** (\`${user.email}\`).`,
+                '',
+                message,
+                '',
+                '---',
+                `**Context:** ${ctxSummary}`,
+                `**URL:** \`${context?.urlPath || '/'}\``,
+                reportPath ? `**Structured Report:** \`${reportPath}\`` : '',
+                screenshotPath ? `**Screenshot:** \`${screenshotPath}\`` : '',
+              ].filter(Boolean).join('\n');
+              const issue = await github.createIssue(vault.repo, {
+                title: issueTitle,
+                body: issueBody,
+              });
+              if (issue?.html_url) {
+                issueUrl = issue.html_url;
+                issueNumber = issue.number || null;
+              }
+            } catch {}
+          }
+        }
+
+        const screenshotPreview = (!screenshotCommitted && shotMatch && screenshotDataUrl.length <= 380000)
+          ? screenshotDataUrl
+          : '';
+
+        const saved = typeof store.createFeedback === 'function'
+          ? await store.createFeedback(vaultId, {
+              id: feedbackId,
+              category,
+              summary,
+              message,
+              reporterEmail: user.email,
+              reporterName,
+              context,
+              screenshotPath,
+              screenshotPreview,
+              reportPath,
+              issueUrl,
+              issueNumber,
+            })
+          : { id: feedbackId, category, summary, message, status: 'open', reporterEmail: user.email, reporterName, context, screenshotPath, reportPath, issueUrl, issueNumber, createdAt: new Date().toISOString() };
+
+        if (typeof store.appendAuditEvent === 'function') {
+          await store.appendAuditEvent(vaultId, {
+            actor: user.email,
+            action: 'feedback_submitted',
+            detail: `[${category}] ${summary || message.slice(0, 70)}${screenshotPath || screenshotPreview ? ' (with screenshot)' : ''}`,
+          });
+        }
+
+        let adminsNotified = false;
+        try {
+          const allMembers = await store.listMembers(vaultId);
+          const adminEmails = allMembers
+            .filter(m => m.role === 'admin' && m.email && m.email.toLowerCase() !== user.email.toLowerCase())
+            .map(m => m.email);
+          if (adminEmails.length > 0 && typeof sendEmail === 'function') {
+            const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
+            const vaultLink = origin ? `${origin}/?vaults=${encodeURIComponent(vaultId)}` : '';
+            const em = await sendEmail({
+              to: adminEmails,
+              subject: `[${vault.title || vaultId}] New ${category} feedback from ${reporterName}`,
+              html: `<p><strong>${reporterName}</strong> sent in-app feedback (${category}):</p><blockquote>${message.replace(/</g, '&lt;').slice(0, 600)}</blockquote><p><strong>Context:</strong> ${String(context?.humanSummary || '').replace(/</g, '&lt;')}</p><p>${vaultLink ? `<a href="${vaultLink}">Open Feedback Inbox</a>` : 'Open Family Tree Studio → Apps → Feedback Inbox.'}</p>`,
+            });
+            adminsNotified = Boolean(em?.sent);
+          }
+        } catch {}
+
+        sendJson(res, 201, {
+          ok: true,
+          feedback: saved,
+          screenshotCommitted,
+          reportCommitted,
+          issueUrl,
+          adminsNotified,
+        }, corsOrigin);
+        return;
+      }
+
       if (membership.role !== 'admin') {
         sendJson(res, 403, { error: 'Admin privileges required for this action.' }, corsOrigin);
+        return;
+      }
+
+      if (method === 'GET' && subPath === 'feedback') {
+        const items = typeof store.listFeedback === 'function' ? await store.listFeedback(vaultId, 60) : [];
+        sendJson(res, 200, { ok: true, items }, corsOrigin);
+        return;
+      }
+
+      const fbMatch = subPath.match(/^feedback\/([^/]+)$/);
+      if (method === 'PATCH' && fbMatch) {
+        const feedbackId = decodeURIComponent(fbMatch[1]);
+        const body = await readJsonBody(req, 16 * 1024);
+        if (body.status && !['open', 'resolved'].includes(body.status)) {
+          sendJson(res, 400, { error: 'status must be "open" or "resolved"' }, corsOrigin);
+          return;
+        }
+        const updated = typeof store.updateFeedbackStatus === 'function'
+          ? await store.updateFeedbackStatus(vaultId, feedbackId, {
+              status: body.status,
+              resolvedBy: user.email,
+              adminNote: body.adminNote,
+            })
+          : null;
+        if (!updated) {
+          sendJson(res, 404, { error: 'Feedback entry not found' }, corsOrigin);
+          return;
+        }
+        if (typeof store.appendAuditEvent === 'function') {
+          await store.appendAuditEvent(vaultId, {
+            actor: user.email,
+            action: 'feedback_updated',
+            detail: `Marked feedback ${feedbackId} as ${updated.status}`,
+          });
+        }
+        sendJson(res, 200, { ok: true, feedback: updated }, corsOrigin);
         return;
       }
 

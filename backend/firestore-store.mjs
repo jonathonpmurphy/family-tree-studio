@@ -176,6 +176,56 @@ export function createMemoryStore(initialVaults = []) {
       const v = vaults.get(vaultId);
       return (v?.auditLog || []).slice(0, limit);
     },
+    async createFeedback(vaultId, item = {}) {
+      const v = vaults.get(vaultId);
+      if (!v) throw new Error('Vault not found');
+      if (!Array.isArray(v.feedback)) v.feedback = [];
+      const now = new Date().toISOString();
+      const id = String(item.id || `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      const rec = {
+        id,
+        vaultId,
+        category: String(item.category || 'bug'),
+        summary: String(item.summary || '').slice(0, 180),
+        message: String(item.message || '').slice(0, 4000),
+        status: 'open',
+        reporterEmail: normalizeEmail(item.reporterEmail || ''),
+        reporterName: String(item.reporterName || '').slice(0, 120),
+        context: item.context && typeof item.context === 'object' ? item.context : {},
+        screenshotPath: String(item.screenshotPath || ''),
+        screenshotPreview: String(item.screenshotPreview || '').slice(0, 380000),
+        reportPath: String(item.reportPath || ''),
+        issueUrl: String(item.issueUrl || ''),
+        issueNumber: item.issueNumber || null,
+        adminNote: '',
+        resolvedBy: '',
+        resolvedAt: '',
+        createdAt: item.createdAt || now,
+        updatedAt: now,
+      };
+      v.feedback.unshift(rec);
+      if (v.feedback.length > 200) v.feedback.length = 200;
+      return rec;
+    },
+    async listFeedback(vaultId, limit = 60) {
+      const v = vaults.get(vaultId);
+      return (v?.feedback || []).slice(0, limit);
+    },
+    async updateFeedbackStatus(vaultId, feedbackId, { status, resolvedBy = '', adminNote } = {}) {
+      const v = vaults.get(vaultId);
+      if (!v || !Array.isArray(v.feedback)) return null;
+      const rec = v.feedback.find(f => f.id === feedbackId);
+      if (!rec) return null;
+      const now = new Date().toISOString();
+      if (status === 'open' || status === 'resolved') {
+        rec.status = status;
+        rec.resolvedBy = status === 'resolved' ? normalizeEmail(resolvedBy) : '';
+        rec.resolvedAt = status === 'resolved' ? now : '';
+      }
+      if (adminNote !== undefined) rec.adminNote = String(adminNote || '').slice(0, 1000);
+      rec.updatedAt = now;
+      return rec;
+    },
   };
 }
 
@@ -416,6 +466,78 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
         .map(d => decodeFields(d.fields))
         .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
         .slice(0, limit);
+    },
+    async createFeedback(vaultId, item = {}) {
+      const now = new Date().toISOString();
+      const id = String(item.id || `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+      const rec = {
+        id,
+        vaultId,
+        category: String(item.category || 'bug'),
+        summary: String(item.summary || '').slice(0, 180),
+        message: String(item.message || '').slice(0, 4000),
+        status: 'open',
+        reporterEmail: normalizeEmail(item.reporterEmail || ''),
+        reporterName: String(item.reporterName || '').slice(0, 120),
+        contextJson: JSON.stringify(item.context && typeof item.context === 'object' ? item.context : {}).slice(0, 16000),
+        screenshotPath: String(item.screenshotPath || ''),
+        screenshotPreview: String(item.screenshotPreview || '').slice(0, 380000),
+        reportPath: String(item.reportPath || ''),
+        issueUrl: String(item.issueUrl || ''),
+        issueNumber: item.issueNumber || null,
+        adminNote: '',
+        resolvedBy: '',
+        resolvedAt: '',
+        createdAt: item.createdAt || now,
+        updatedAt: now,
+      };
+      await fsReq(`/vaults/${encodeURIComponent(vaultId)}/feedback/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      const { contextJson, ...rest } = rec;
+      return { ...rest, context: item.context && typeof item.context === 'object' ? item.context : {} };
+    },
+    async listFeedback(vaultId, limit = 60) {
+      const data = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/feedback?pageSize=${Math.min(100, limit)}`);
+      return (data?.documents || [])
+        .map(d => {
+          const f = decodeFields(d.fields);
+          let context = {};
+          if (typeof f.contextJson === 'string' && f.contextJson) {
+            try { context = JSON.parse(f.contextJson); } catch {}
+          } else if (f.context && typeof f.context === 'object') {
+            context = f.context;
+          }
+          const { contextJson, ...rest } = f;
+          return { ...rest, context };
+        })
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+        .slice(0, limit);
+    },
+    async updateFeedbackStatus(vaultId, feedbackId, { status, resolvedBy = '', adminNote } = {}) {
+      const docPath = `/vaults/${encodeURIComponent(vaultId)}/feedback/${encodeURIComponent(feedbackId)}`;
+      const existingDoc = await fsReq(docPath);
+      if (!existingDoc) return null;
+      const rec = decodeFields(existingDoc.fields);
+      const now = new Date().toISOString();
+      if (status === 'open' || status === 'resolved') {
+        rec.status = status;
+        rec.resolvedBy = status === 'resolved' ? normalizeEmail(resolvedBy) : '';
+        rec.resolvedAt = status === 'resolved' ? now : '';
+      }
+      if (adminNote !== undefined) rec.adminNote = String(adminNote || '').slice(0, 1000);
+      rec.updatedAt = now;
+      await fsReq(docPath, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      let context = {};
+      if (typeof rec.contextJson === 'string' && rec.contextJson) {
+        try { context = JSON.parse(rec.contextJson); } catch {}
+      }
+      const { contextJson, ...rest } = rec;
+      return { ...rest, context };
     },
   };
 }
