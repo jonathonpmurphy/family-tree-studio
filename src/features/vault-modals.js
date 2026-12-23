@@ -23,6 +23,10 @@ import {
 } from '../core/scan-ocr.js';
 import { isDemoVaultEntry } from '../providers/vault-registry.js';
 import { openUnifiedNewTreeModal } from './new-tree-modal.js';
+import {
+  getSavedBrowserGitHubSession,
+  buildBrowserGitHubVaultLoaderConfig,
+} from '../providers/browser-github-client.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -211,15 +215,24 @@ export function renderTreeSwitcherModal({
     let paneHtml = '';
 
     if (activeTab === 'vaults') {
+      const profileVaults = bridgeClient?.profile?.vaults || [];
+      const findVaultMeta = (vid) => profileVaults.find(cv => cv.vaultId === vid || cv.slug === vid) || null;
       const kindLabel = (v) => {
-        if (isDemoVaultEntry(v)) return 'Public LOTR Demo (Read-Only)';
-        if (v.kind === 'private') return 'Private Cloud Vault (Invite-Only)';
-        if (v.kind === 'remote') return 'Remote Vault Repository';
-        return 'Saved in Browser Cache (Device-Local)';
+        if (isDemoVaultEntry(v)) return 'Public Demo (Read-Only)';
+        if (v.kind === 'private') {
+          const meta = findVaultMeta(v.id);
+          return (v.repoUrl || meta?.repoUrl || meta?.storage === 'github')
+            ? 'Private GitHub Repository (Invite-Only)'
+            : 'Private Cloud Archive (Invite-Only)';
+        }
+        if (v.kind === 'remote') return 'Public GitHub Repository';
+        return 'Saved in This Browser';
       };
       const rows = vaults.map(v => {
         const isDemo = isDemoVaultEntry(v);
         const petCount = (v.tree?.pets || []).length;
+        const meta = findVaultMeta(v.id);
+        const repoUrl = v.repoUrl || meta?.repoUrl || '';
         return `
         <div class="audit-row ${v.id === active?.id ? 'vault-active' : ''}" style="cursor:default;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <div data-pick-vault="${esc(v.id)}" role="button" tabindex="0" style="cursor:pointer;flex:1;min-width:190px">
@@ -227,12 +240,16 @@ export function renderTreeSwitcherModal({
             <div style="font-size:12px;color:var(--ink-secondary)">${v.tree.stats.people.toLocaleString()} people · ${v.tree.stats.families.toLocaleString()} families${petCount ? ` · ${petCount} pets 🐾` : ''} · ${kindLabel(v)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${repoUrl ? `
+              <a class="btn-pill btn-pill-secondary" href="${esc(repoUrl)}" target="_blank" rel="noopener noreferrer" style="height:28px;padding:0 10px;font-size:11.2px;text-decoration:none;display:inline-flex;align-items:center" title="Open private GitHub repository">GitHub Repo ↗</a>
+            ` : ''}
             ${v.kind === 'local' ? `
-              <button type="button" class="btn-pill btn-pill-secondary" data-host-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Host this tree in an isolated invite-only Private Cloud Vault">☁️ Host Privately</button>
-              <button type="button" class="btn-pill btn-pill-secondary" data-pets-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Import a 2nd Family Pets (.csv) tab onto this tree">🐾 + Pets</button>
+              <button type="button" class="btn-pill btn-pill-secondary" data-host-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Host this tree in an invite-only Cloud Archive">☁️ Host Privately</button>
+              <button type="button" class="btn-pill btn-pill-secondary" data-host-github="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Create a private GitHub repository for this tree">🐙 Host on GitHub</button>
+              <button type="button" class="btn-pill btn-pill-secondary" data-pets-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Import a second Family Pets (.csv) sheet onto this tree">🐾 + Pets</button>
             ` : ''}
             ${isDemo && hasReal ? `
-              <button type="button" class="btn-pill btn-pill-secondary" data-hide-demo="1" style="height:28px;padding:0 10px;font-size:11.2px">Hide LOTR Demo</button>
+              <button type="button" class="btn-pill btn-pill-secondary" data-hide-demo="1" style="height:28px;padding:0 10px;font-size:11.2px">Hide Demo</button>
             ` : ''}
             <button type="button" class="sev-pill ${v.id === active?.id ? 'sev-info' : ''}" data-pick-vault="${esc(v.id)}" style="border:0;cursor:pointer">${v.id === active?.id ? 'Active' : 'Open'}</button>
             ${v.kind === 'local' ? `
@@ -244,8 +261,8 @@ export function renderTreeSwitcherModal({
 
       const demoToggleRow = (hasReal && !demoVisible) ? `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(30,63,53,0.05);font-size:11.5px;color:var(--ink-secondary)">
-          <span>🌿 Public LOTR Demo is hidden automatically on personal &amp; private trees.</span>
-          <button id="ts-show-demo" class="btn-pill btn-pill-secondary" type="button" style="height:26px;padding:0 10px;font-size:11px">Show LOTR Demo</button>
+          <span>🌿 The Shire demo is hidden while working on personal trees.</span>
+          <button id="ts-show-demo" class="btn-pill btn-pill-secondary" type="button" style="height:26px;padding:0 10px;font-size:11px">Show Shire Demo</button>
         </div>
       ` : '';
 
@@ -257,9 +274,9 @@ export function renderTreeSwitcherModal({
               <button class="audit-row" type="button" data-unlock-private="${esc(v.vaultId)}">
                 <div>
                   <strong>🔐 ${esc(v.title || v.vaultId)}</strong>
-                  <div style="font-size:12px;color:var(--ink-secondary)">Allowlisted (${esc(v.role || 'member')}) · Click to stream securely</div>
+                  <div style="font-size:12px;color:var(--ink-secondary)">${v.repoUrl || v.storage === 'github' ? 'Private GitHub Repo' : 'Private Cloud Archive'} (${esc(v.role || 'member')}) · Click to open</div>
                 </div>
-                <span class="sev-pill sev-info">Unlock</span>
+                <span class="sev-pill sev-info">Open</span>
               </button>
             `).join('')}
           </div>
@@ -274,8 +291,8 @@ export function renderTreeSwitcherModal({
           ${demoToggleRow}
         </div>
         <div class="util-card" style="border-color:var(--glass-border-strong)">
-          <h3>🌱 Start, Import, Host, Sync &amp; Back Up Family Trees</h3>
-          <p>Start a new tree from a Spreadsheet + Pets tab, start blank, open a <code>.ged</code>, host your own isolated Private Cloud Vault, safely re-sync Ancestry, or export an offline backup.</p>
+          <h3>🌱 Start, Import, Host &amp; Back Up Family Trees</h3>
+          <p>Start a tree from a spreadsheet (including a Pets sheet), start blank, open a <code>.ged</code> file, host in a private Cloud Archive or GitHub repository, re-sync Ancestry exports, or save an offline backup.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
             <button id="ts-branch-vault" class="btn-pill btn-pill-primary" type="button">+ Start, Import, or Host Tree</button>
             <button id="ts-sheet-import" class="btn-pill btn-pill-secondary" type="button">📊 Spreadsheet + Pets</button>
@@ -287,11 +304,11 @@ export function renderTreeSwitcherModal({
           </div>
         </div>
         <div class="util-card">
-          <h3>🔗 Open Public Vault Repository URL</h3>
-          <p>Load any public GitHub vault matching <code>tree.manifest.json</code> + <code>tree.ged</code> (identical schema to private family vaults).</p>
+          <h3>🔗 Open Public Repository URL</h3>
+          <p>Load any public GitHub repository containing <code>tree.manifest.json</code> and <code>tree.ged</code>.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input id="ts-remote-url" class="studio-input" style="flex:1;min-width:190px" type="url" placeholder="https://github.com/owner/family-vault-repo" />
-            <button id="ts-remote-load" class="btn-pill btn-pill-secondary" type="button">Load Vault</button>
+            <input id="ts-remote-url" class="studio-input" style="flex:1;min-width:190px" type="url" placeholder="https://github.com/owner/family-archive" />
+            <button id="ts-remote-load" class="btn-pill btn-pill-secondary" type="button">Load Repository</button>
           </div>
         </div>
       `;
@@ -300,14 +317,14 @@ export function renderTreeSwitcherModal({
       if (fedVaults.length < 2) {
         paneHtml = `
           <div class="util-card">
-            <h3>🧬 Join Family Trees (RAM-Only · Zero Cross-Vault Leakage)</h3>
+            <h3>🧬 Combine Family Trees</h3>
             <p>${fedVaults.length === 1
-              ? `<strong>${esc(fedVaults[0].label)}</strong> is loaded (the public LOTR demo is automatically excluded from joining). Unlock a 2nd private vault or import another family tree below to stitch them together cleanly in memory!`
-              : 'Import or unlock two real family trees (for example, your side and your partner’s side) to stitch them together in your browser’s local memory — with smart anchor suggestions, nuclear-family deduplication, and conflict resolution.'}</p>
+              ? `<strong>${esc(fedVaults[0].label)}</strong> is loaded. Open a second private archive or import another family tree below to view both sides together in your browser.`
+              : 'Import or open two family trees (such as two branches of a family) to view them together in your browser with automatic duplicate matching for shared relatives and pets.'}</p>
             <div class="util-actions">
               <button id="fed-add-ged" class="btn-pill btn-pill-primary" type="button">+ Start or Import Another Tree</button>
               ${fedVaults.length === 1 ? `<button id="fed-branch-new" class="btn-pill btn-pill-secondary" type="button">🌱 Branch Subtree from ${esc(fedVaults[0].label.slice(0, 22))}</button>` : ''}
-              ${cloudVaults.length > 0 ? cloudVaults.map(cv => `<button class="btn-pill btn-pill-secondary" type="button" data-unlock-private="${esc(cv.vaultId)}">🔐 Unlock ${esc(cv.title || cv.vaultId)}</button>`).join('') : ''}
+              ${cloudVaults.length > 0 ? cloudVaults.map(cv => `<button class="btn-pill btn-pill-secondary" type="button" data-unlock-private="${esc(cv.vaultId)}">🔐 Open ${esc(cv.title || cv.vaultId)}</button>`).join('') : ''}
             </div>
           </div>
         `;
@@ -561,11 +578,11 @@ export function renderTreeSwitcherModal({
         </div>
         ${auditSectionHtml}
         <div class="util-card" style="margin-top:8px">
-          <h3>☁️ Connect Hermetic Cloud Run Auth &amp; PR Bridge</h3>
-          <p>Optional: point to your deployed private Cloud Run bridge (<code>backend/server.mjs</code>) for live invite-only sign-in &amp; 1-click GitHub PR approval.</p>
+          <h3>☁️ Custom Cloud Archive Server</h3>
+          <p>Optional: point to a self-hosted Cloud Run server (<code>backend/server.mjs</code>) for sign-in and pull request review.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input id="cb-url" class="studio-input" style="flex:1;min-width:190px" type="url" value="${esc(bridgeUrl)}" placeholder="https://family-bridge-xxxx.run.app" />
-            <button id="cb-save" class="btn-pill btn-pill-secondary" type="button">Save Bridge URL</button>
+            <input id="cb-url" class="studio-input" style="flex:1;min-width:190px" type="url" value="${esc(bridgeUrl)}" placeholder="https://family-archive-xxxx.run.app" />
+            <button id="cb-save" class="btn-pill btn-pill-secondary" type="button">Save Server URL</button>
           </div>
         </div>
       `;
@@ -724,6 +741,19 @@ export function renderTreeSwitcherModal({
         });
       });
     });
+    root.querySelectorAll('[data-host-github]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const vid = btn.dataset.hostGithub;
+        registry.setActive(vid);
+        launchUnified({
+          initialSource: 'prefill',
+          initialSourceVaultId: vid,
+          initialBranchMode: 'entire_tree',
+          preferCloud: 'github',
+        });
+      });
+    });
     root.querySelectorAll('[data-pets-local]').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -785,14 +815,32 @@ export function renderTreeSwitcherModal({
     root.querySelector('#fed-add-ged')?.addEventListener('click', () => launchUnified({ initialSource: 'sheet' }));
     root.querySelector('#ts-remote-load')?.addEventListener('click', async () => {
       const url = root.querySelector('#ts-remote-url')?.value.trim();
-      if (!url) { showToast('Enter a vault URL or GitHub repo URL.'); return; }
+      if (!url) { showToast('Enter a repository URL or owner/repo.'); return; }
       try {
-        showToast('Loading vault manifest & tree.ged…');
-        const entry = await registry.loadRemoteVault(url);
+        showToast('Loading repository manifest and tree.ged…');
+        let entry = null;
+        const savedGh = getSavedBrowserGitHubSession();
+        const looksLikeGithub = /github\.com\//i.test(url) || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(url);
+        if (savedGh?.token && looksLikeGithub) {
+          try {
+            const cfg = buildBrowserGitHubVaultLoaderConfig(url, { token: savedGh.token });
+            entry = await registry.loadRemoteVault(cfg.baseUrl, {
+              fetcher: cfg.fetcher,
+              kind: 'private',
+              source: 'github-direct',
+              repo: cfg.repo,
+              repoUrl: `https://github.com/${cfg.repo}`,
+            });
+          } catch {
+            entry = await registry.loadRemoteVault(url);
+          }
+        } else {
+          entry = await registry.loadRemoteVault(url);
+        }
         closeModal();
         if (onLoadedRemoteVault) onLoadedRemoteVault(entry);
       } catch (err) {
-        showToast(`Could not load vault: ${err.message}`);
+        showToast(`Could not load repository: ${err.message}`);
       }
     });
     root.querySelector('#ts-new-vault')?.addEventListener('click', () => {
@@ -965,11 +1013,8 @@ export function renderNewVaultWizard({ registry, openModal, showToast }) {
 }
 
 /**
- * Interactive "Branch / Start New Family Tree from Any Node" Wizard:
- * Lets Jon, Mom, Ashley, or any user carve out a clean, hermetic new family archive
- * pre-filled from an existing person node (e.g. Mom's ancestors + descendants without Dad's tree,
- * or Ashley's fresh seed tree), optionally create & register the private GitHub repo in 1 click,
- * and automatically add a personal `same_person` bridge in the creator's workspace!
+ * Opens the shared "New or Open Family Tree" dialog pre-seeded to branch or start
+ * a family archive from an existing person node when provided.
  */
 export function renderBranchVaultWizard({
   registry,
@@ -1650,11 +1695,11 @@ export function renderAddContributionModal({
     } else if (tab === 'bio') {
       pane.innerHTML = `
         <div class="panel-section">
-          <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">Upload a <strong>newspaper obituary, marriage clipping, or census scan</strong> (OCR runs 100% locally in your browser!) OR paste text below to extract dates, cemeteries, military service, careers &amp; surviving relatives.</p>
+          <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">Upload a <strong>newspaper obituary, marriage clipping, or census scan</strong> to read the text in your browser, or paste text below to extract dates, cemeteries, military service, careers, and surviving relatives.</p>
           <div class="util-card" style="padding:10px 12px">
             <input id="cf-ocr-file" type="file" accept="image/*" class="sr-only" />
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span id="cf-ocr-status" style="font-size:12px;font-weight:600">📰 Scan Newspaper / Obituary Image (100% Browser-Local OCR)</span>
+              <span id="cf-ocr-status" style="font-size:12px;font-weight:600">📰 Scan Newspaper or Obituary Image</span>
               <button id="cf-ocr-btn" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">🔍 Read Text from Scan</button>
             </div>
           </div>

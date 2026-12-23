@@ -1,10 +1,10 @@
 /**
- * sw.js — Privacy-First Service Worker for Family Tree Studio PWA.
- * Caches ONLY public app shell assets for fast repeat loads & offline demo viewing.
- * NEVER caches /api/ routes or private vault payloads (strict zero-leakage boundary!).
+ * sw.js — Service Worker for Family Tree Studio PWA.
+ * Caches public app shell assets for fast loads and offline demo viewing.
+ * Never caches /api/ routes or private archive payloads.
  */
 
-const CACHE_NAME = 'fts-shell-v3-26-0';
+const CACHE_NAME = 'fts-shell-v3-27-0';
 const SHELL_ASSETS = [
   './',
   './index.html',

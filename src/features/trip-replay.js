@@ -805,24 +805,24 @@ export function renderTripReplayModal({
         </div>
         ${creatorMode === 'itinerary' ? `
           <input id="tc-itin-title" class="studio-input" type="text" placeholder="Custom trip title (e.g. Southwest Family Road Trip 2025)" />
-          <textarea id="tc-itin-text" class="studio-input" rows="3" placeholder="Denver, CO (Jun 10) -> Moab, UT (Jun 12): Arches hike -> Bryce Canyon, UT (Jun 14) -> Las Vegas, NV (Jun 16)"></textarea>
+          <textarea id="tc-itin-text" class="studio-input" rows="3" placeholder="Chicago, IL (Jun 10) -> Madison, WI (Jun 12): Lake walk -> Minneapolis, MN (Jun 14) -> Duluth, MN (Jun 16)"></textarea>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <button id="tc-itin-go" class="btn-pill btn-pill-primary" type="button">Generate Custom Trip</button>
-            <button id="tc-sample-us" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try U.S. Road Trip</button>
-            <button id="tc-sample-world" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try Ireland → Chicago</button>
+            <button id="tc-itin-go" class="btn-pill btn-pill-primary" type="button">Generate Trip</button>
+            <button id="tc-sample-us" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Sample Road Trip</button>
+            <button id="tc-sample-world" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Sample Atlantic Crossing</button>
           </div>
         ` : creatorMode === 'email' ? `
-          <p>Paste flight, hotel, train, or rental car confirmation snippets (from Gmail or airline emails). Extracts airport codes (<code>DEN → MCO</code>), cities, dates &amp; exact transport modes 100% locally!</p>
-          <input id="tc-email-title" class="studio-input" type="text" placeholder="Trip title (e.g. Coastal Family Vacation 2026)" />
-          <textarea id="tc-email-text" class="studio-input" rows="4" placeholder="Jun 12, 2026 · Flight UA 412 DEN -> MCO&#10;Jun 12, 2026 · Hotel Check-in Orlando, Florida&#10;Jun 16, 2026 · Rental car drive to St. Augustine, Florida&#10;Jun 19, 2026 · Flight UA 918 MCO -> DEN"></textarea>
+          <p>Paste flight, hotel, train, or rental car confirmation details to extract airport codes (<code>BOS → SFO</code>), cities, dates, and transport modes in your browser.</p>
+          <input id="tc-email-title" class="studio-input" type="text" placeholder="Trip title (e.g. Summer Reunion Trip)" />
+          <textarea id="tc-email-text" class="studio-input" rows="4" placeholder="Jul 12, 2025 · Flight 412 BOS -> SFO&#10;Jul 12, 2025 · Hotel Check-in San Francisco, California&#10;Jul 15, 2025 · Rental car drive to Monterey, California&#10;Jul 18, 2025 · Flight 918 SFO -> BOS"></textarea>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <button id="tc-email-go" class="btn-pill btn-pill-primary" type="button">Parse Email Confirmations</button>
-            <button id="tc-email-sample" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Try Sample Confirmation</button>
+            <button id="tc-email-go" class="btn-pill btn-pill-primary" type="button">Parse Confirmations</button>
+            <button id="tc-email-sample" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">Load Sample</button>
           </div>
         ` : creatorMode === 'gmaps' ? `
-          <p>Paste a <strong>Google Maps Directions URL</strong> (<code>google.com/maps/dir/Denver,+CO/Moab,+UT/...</code>) OR upload a <strong>Google Maps Timeline / Takeout JSON</strong> file to auto-build a playable 3D trip!</p>
+          <p>Paste a <strong>Google Maps Directions URL</strong> or upload a <strong>Google Maps Timeline JSON</strong> file to build an interactive map route.</p>
           <input id="tc-gm-title" class="studio-input" type="text" placeholder="Trip title (optional)" />
-          <input id="tc-gm-url" class="studio-input" type="url" placeholder="https://www.google.com/maps/dir/Denver,+CO/Moab,+UT/Bryce+Canyon,+UT" />
+          <input id="tc-gm-url" class="studio-input" placeholder="https://www.google.com/maps/dir/Boston,+MA/Portland,+ME/Bar+Harbor,+ME" type="url" />
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button id="tc-gm-go" class="btn-pill btn-pill-primary" type="button">Import Maps Route</button>
             <label class="btn-pill btn-pill-secondary" style="cursor:pointer;display:inline-flex;align-items:center">

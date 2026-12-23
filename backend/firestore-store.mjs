@@ -8,6 +8,46 @@
 
 import crypto from 'node:crypto';
 
+function deriveSealKey(secretMaterial = '') {
+  const raw = String(
+    secretMaterial ||
+    process.env.VAULT_TOKEN_SECRET ||
+    process.env.GITHUB_TOKEN ||
+    process.env.FIREBASE_API_KEY ||
+    'fts-dev-seal-key-v1'
+  );
+  return crypto.createHash('sha256').update(`fts-aes-256-gcm::${raw}`).digest();
+}
+
+export function sealSecret(plaintext, secretMaterial = '') {
+  const clean = String(plaintext || '');
+  if (!clean) return '';
+  const key = deriveSealKey(secretMaterial);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(clean, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${enc.toString('base64url')}`;
+}
+
+export function unsealSecret(sealed, secretMaterial = '') {
+  const s = String(sealed || '');
+  if (!s.startsWith('enc:v1:')) return '';
+  const parts = s.split(':');
+  if (parts.length !== 5) return '';
+  try {
+    const key = deriveSealKey(secretMaterial);
+    const iv = Buffer.from(parts[2], 'base64url');
+    const tag = Buffer.from(parts[3], 'base64url');
+    const ct = Buffer.from(parts[4], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
 export function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
@@ -46,6 +86,8 @@ export function createMemoryStore(initialVaults = []) {
   const vaults = new Map();
   const shares = new Map();
   const prefsByEmail = new Map();
+  const githubConnections = new Map();
+  const systemConfig = new Map();
 
   for (const v of initialVaults) {
     const members = new Map();
@@ -60,6 +102,8 @@ export function createMemoryStore(initialVaults = []) {
       storage: v.storage || (String(v.repo || '').startsWith('firestore://') ? 'firestore' : 'github'),
       defaultBranch: v.defaultBranch || 'main',
       createdBy: normalizeEmail(v.createdBy || ''),
+      encryptedGithubToken: v.encryptedGithubToken || '',
+      githubOwner: v.githubOwner || '',
       members,
       files: new Map(),
       prs: new Map(),
@@ -72,7 +116,13 @@ export function createMemoryStore(initialVaults = []) {
       const out = [];
       for (const v of vaults.values()) {
         const mem = v.members.get(em);
-        if (mem) out.push({ vaultId: v.vaultId, title: v.title, role: mem.role, personId: mem.personId, status: mem.status, storage: v.storage || 'github' });
+        if (mem) {
+          const storage = v.storage || 'github';
+          const repoUrl = (storage === 'github' && v.repo && !String(v.repo).startsWith('firestore://'))
+            ? `https://github.com/${v.repo}`
+            : '';
+          out.push({ vaultId: v.vaultId, title: v.title, role: mem.role, personId: mem.personId, status: mem.status, storage, repoUrl });
+        }
       }
       return out;
     },
@@ -102,7 +152,7 @@ export function createMemoryStore(initialVaults = []) {
       }
       return false;
     },
-    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '', encryptedGithubToken = '', githubOwner = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
       if (!vid) throw new Error('Valid vaultId required');
       const useFirestore = storage === 'firestore' || !repo || String(repo).startsWith('firestore://');
@@ -130,12 +180,21 @@ export function createMemoryStore(initialVaults = []) {
         defaultBranch,
         createdBy: normalizeEmail(createdBy),
         createdAt: now,
+        encryptedGithubToken: encryptedGithubToken ? String(encryptedGithubToken) : '',
+        githubOwner: githubOwner ? String(githubOwner) : '',
         members,
         files: existing?.files || new Map(),
         prs: existing?.prs || new Map(),
       };
       vaults.set(vid, rec);
       return { vaultId: vid, title: rec.title, repo: rec.repo, storage: resolvedStorage, defaultBranch, members: Array.from(members.values()) };
+    },
+    async updateVaultGitHubToken(vaultId, { encryptedGithubToken = '', githubOwner = '' } = {}) {
+      const v = vaults.get(vaultId);
+      if (!v) return null;
+      v.encryptedGithubToken = String(encryptedGithubToken || '');
+      if (githubOwner !== undefined) v.githubOwner = String(githubOwner || '');
+      return v;
     },
     async putVaultFile(vaultId, filePath, { contentUtf8, contentBase64, contentType = '', message = '', updatedBy = '' } = {}) {
       let v = vaults.get(vaultId);
@@ -296,6 +355,35 @@ export function createMemoryStore(initialVaults = []) {
       const em = normalizeEmail(email);
       const rec = { ...prefs, updatedAt: new Date().toISOString() };
       prefsByEmail.set(em, rec);
+      return rec;
+    },
+    async getGithubConnection(email) {
+      return githubConnections.get(normalizeEmail(email)) || null;
+    },
+    async saveGithubConnection(email, conn = {}) {
+      const em = normalizeEmail(email);
+      if (!em) throw new Error('Valid email required');
+      const rec = {
+        email: em,
+        login: String(conn.login || ''),
+        avatarUrl: String(conn.avatarUrl || ''),
+        encryptedToken: String(conn.encryptedToken || ''),
+        updatedAt: new Date().toISOString(),
+      };
+      githubConnections.set(em, rec);
+      return rec;
+    },
+    async deleteGithubConnection(email) {
+      return githubConnections.delete(normalizeEmail(email));
+    },
+    async getSystemConfig(key) {
+      return systemConfig.get(String(key || '').trim()) || null;
+    },
+    async saveSystemConfig(key, data = {}) {
+      const k = String(key || '').trim();
+      if (!k) throw new Error('Config key required');
+      const rec = { ...data, updatedAt: new Date().toISOString() };
+      systemConfig.set(k, rec);
       return rec;
     },
     async appendAuditEvent(vaultId, evt = {}) {
@@ -474,7 +562,7 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
       const vaults = await this.listVaultsForEmail(em);
       return vaults.some(v => v.role === 'admin');
     },
-    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '', encryptedGithubToken = '', githubOwner = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
       if (!vid) throw new Error('Valid vaultId required');
       const useFirestore = storage === 'firestore' || !repo || String(repo).startsWith('firestore://');
@@ -490,6 +578,8 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
         defaultBranch,
         createdBy: normalizeEmail(createdBy),
         createdAt: now,
+        ...(encryptedGithubToken ? { encryptedGithubToken: String(encryptedGithubToken) } : {}),
+        ...(githubOwner ? { githubOwner: String(githubOwner) } : {}),
       };
       await fsReq(`/vaults/${encodeURIComponent(vid)}`, {
         method: 'PATCH',
@@ -520,7 +610,22 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
           status: 'invited',
         }));
       }
-      return { ...vaultRec, members: addedMembers };
+      const { encryptedGithubToken: _omit, ...publicRec } = vaultRec;
+      return { ...publicRec, members: addedMembers };
+    },
+    async updateVaultGitHubToken(vaultId, { encryptedGithubToken = '', githubOwner = '' } = {}) {
+      const docPath = `/vaults/${encodeURIComponent(vaultId)}`;
+      const existing = await fsReq(docPath);
+      if (!existing) return null;
+      const rec = decodeFields(existing.fields);
+      rec.encryptedGithubToken = String(encryptedGithubToken || '');
+      if (githubOwner !== undefined) rec.githubOwner = String(githubOwner || '');
+      rec.updatedAt = new Date().toISOString();
+      await fsReq(docPath, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      return rec;
     },
     async putVaultFile(vaultId, filePath, { contentUtf8, contentBase64, contentType = '', message = '', updatedBy = '' } = {}) {
       const cleanPath = String(filePath || '').replace(/^\/+/, '');
@@ -703,14 +808,21 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
         const v = decodeFields(d.fields);
         const vaultId = d.name.split('/').pop();
         const mem = await this.getMembership(vaultId, em);
-        if (mem) out.push({
-          vaultId,
-          title: v.title || vaultId,
-          role: mem.role,
-          personId: mem.personId || null,
-          status: mem.status || 'active',
-          storage: v.storage || (String(v.repo || '').startsWith('firestore://') ? 'firestore' : 'github'),
-        });
+        if (mem) {
+          const storage = v.storage || (String(v.repo || '').startsWith('firestore://') ? 'firestore' : 'github');
+          const repoUrl = (storage === 'github' && v.repo && !String(v.repo).startsWith('firestore://'))
+            ? `https://github.com/${v.repo}`
+            : '';
+          out.push({
+            vaultId,
+            title: v.title || vaultId,
+            role: mem.role,
+            personId: mem.personId || null,
+            status: mem.status || 'active',
+            storage,
+            repoUrl,
+          });
+        }
       }
       return out;
     },
@@ -783,6 +895,48 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
     async saveUserPrefs(email, prefs) {
       const rec = { ...prefs, updatedAt: new Date().toISOString() };
       await fsReq(`/user_prefs/${encodeURIComponent(normalizeEmail(email))}`, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      return rec;
+    },
+    async getGithubConnection(email) {
+      const doc = await fsReq(`/github_connections/${encodeURIComponent(normalizeEmail(email))}`);
+      return doc ? decodeFields(doc.fields) : null;
+    },
+    async saveGithubConnection(email, conn = {}) {
+      const em = normalizeEmail(email);
+      if (!em) throw new Error('Valid email required');
+      const rec = {
+        email: em,
+        login: String(conn.login || ''),
+        avatarUrl: String(conn.avatarUrl || ''),
+        encryptedToken: String(conn.encryptedToken || ''),
+        updatedAt: new Date().toISOString(),
+      };
+      await fsReq(`/github_connections/${encodeURIComponent(em)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      return rec;
+    },
+    async deleteGithubConnection(email) {
+      const em = normalizeEmail(email);
+      if (!em) return false;
+      await fsReq(`/github_connections/${encodeURIComponent(em)}`, { method: 'DELETE' });
+      return true;
+    },
+    async getSystemConfig(key) {
+      const k = String(key || '').trim();
+      if (!k) return null;
+      const doc = await fsReq(`/_system_config/${encodeURIComponent(k)}`);
+      return doc ? decodeFields(doc.fields) : null;
+    },
+    async saveSystemConfig(key, data = {}) {
+      const k = String(key || '').trim();
+      if (!k) throw new Error('Config key required');
+      const rec = { ...data, updatedAt: new Date().toISOString() };
+      await fsReq(`/_system_config/${encodeURIComponent(k)}`, {
         method: 'PATCH',
         body: JSON.stringify(encodeFields(rec)),
       });

@@ -1,65 +1,152 @@
 #!/usr/bin/env python3
 """
-bundle-offline.py — Bundle Family Tree Studio v3 into a single standalone, zero-dependency
-offline HTML file. Reads the canonical file-backed vaults/shire-demo/ directory from disk
-so the offline air-gapped HTML shares the EXACT same single source of truth as the live web app!
+bundle-offline.py — Bundle Family Tree Studio into a single standalone offline HTML file.
+Resolves the full ES module graph from src/features/studio-app.js in topological order,
+isolates each module in its own scope so helper names never collide, embeds vaults/shire-demo
+portraits and painted pet portraits directly from disk, and verifies syntax via `node --check`.
 """
 
 import base64
 import json
 import mimetypes
 import os
+import posixpath
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODULES = [
-    "src/core/places.js",
-    "src/core/gedcom-parser.js",
-    "src/core/media-matcher.js",
-    "src/core/gedcom-compiler.js",
-    "src/core/vault-merger.js",
-    "src/core/analytics.js",
-    "src/core/geo-atlas.js",
-    "src/core/qr-encoder.js",
-    "src/core/share-link.js",
-    "src/integrations/family-utilities.js",
-    "src/integrations/google-workspace.js",
-    "src/renderers/chart-renderer.js",
-    "src/renderers/exporter.js",
-    "src/providers/vault-loader.js",
-    "src/providers/vault-registry.js",
-    "src/providers/cloud-bridge-client.js",
-    "src/features/trip-replay.js",
-    "src/features/group-timeline.js",
-    "src/features/utilities-modal.js",
-    "src/features/events-modal.js",
-    "src/features/magic-modes.js",
-    "src/features/qr-share-modal.js",
-    "src/features/vault-modals.js",
-    "src/features/integrations-modal.js",
-    "src/features/insights-modals.js",
-    "src/features/onboarding-tour.js",
-    "src/features/studio-app.js",
-]
+ENTRYPOINT = "src/features/studio-app.js"
+
+IMPORT_FROM_RE = re.compile(
+    r"^\s*import\s+([\s\S]*?)\s+from\s+['\"](\.\.?/[^'\"]+)['\"];?\s*$",
+    flags=re.MULTILINE,
+)
+SIDE_EFFECT_IMPORT_RE = re.compile(
+    r"^\s*import\s+['\"](\.\.?/[^'\"]+)['\"];?\s*$",
+    flags=re.MULTILINE,
+)
+EXPORT_DECL_RE = re.compile(
+    r"^export\s+(?:(async)\s+)?(function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)",
+    flags=re.MULTILINE,
+)
+EXPORT_LIST_RE = re.compile(
+    r"^\s*export\s*\{([^}]*)\}\s*;?\s*$",
+    flags=re.MULTILINE,
+)
 
 
-def strip_module_syntax(code: str) -> str:
-    # Remove local relative ES imports (`import ... from './foo.js'` or `'../bar.js'`)
-    code = re.sub(
-        r"^\s*import\s+[\s\S]*?from\s+['\"]\.\.?/[^'\"]+['\"];?\s*$",
-        "",
+def resolve_rel_import(from_module: str, spec: str) -> str:
+    base_dir = posixpath.dirname(from_module)
+    joined = posixpath.normpath(posixpath.join(base_dir, spec))
+    if not joined.endswith(".js"):
+        joined += ".js"
+    return joined
+
+
+def discover_topological_modules(entry: str) -> list[str]:
+    visited = set()
+    visiting = set()
+    ordered = []
+
+    def dfs(mod_rel: str):
+        if mod_rel in visited:
+            return
+        if mod_rel in visiting:
+            return
+        visiting.add(mod_rel)
+        full = os.path.join(ROOT, mod_rel)
+        if not os.path.exists(full):
+            raise FileNotFoundError(f"Missing imported module: {mod_rel}")
+        with open(full, "r", encoding="utf-8") as fh:
+            src = fh.read()
+        for m in IMPORT_FROM_RE.finditer(src):
+            dep = resolve_rel_import(mod_rel, m.group(2))
+            dfs(dep)
+        for m in SIDE_EFFECT_IMPORT_RE.finditer(src):
+            dep = resolve_rel_import(mod_rel, m.group(1))
+            dfs(dep)
+        visiting.remove(mod_rel)
+        visited.add(mod_rel)
+        ordered.append(mod_rel)
+
+    dfs(entry)
+    return ordered
+
+
+def convert_import_clause(clause: str, target_mod: str) -> str:
+    clause = clause.strip()
+    target_expr = f"__fts_mods[{json.dumps(target_mod)}]"
+    if clause.startswith("* as "):
+        ns = clause[5:].strip()
+        return f"const {ns} = {target_expr};"
+    if clause.startswith("{") and clause.endswith("}"):
+        inner = clause[1:-1].strip()
+        items = []
+        for raw_part in inner.split(","):
+            part = raw_part.strip()
+            if not part:
+                continue
+            if " as " in part:
+                orig, alias = [x.strip() for x in part.split(" as ", 1)]
+                items.append(f"{orig}: {alias}")
+            else:
+                items.append(part)
+        return f"const {{ {', '.join(items)} }} = {target_expr};"
+    if "," in clause and "{" in clause:
+        default_part, named_part = clause.split(",", 1)
+        return (
+            f"const {default_part.strip()} = {target_expr}.default;\n"
+            + convert_import_clause(named_part.strip(), target_mod)
+        )
+    return f"const {clause} = {target_expr}.default ?? {target_expr};"
+
+
+def wrap_module(mod_rel: str, code: str) -> str:
+    exports = []
+
+    code = IMPORT_FROM_RE.sub(
+        lambda m: convert_import_clause(m.group(1), resolve_rel_import(mod_rel, m.group(2))),
         code,
-        flags=re.MULTILINE,
     )
-    # Strip `export ` prefix on declarations
-    code = re.sub(
-        r"^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)",
-        "",
-        code,
-        flags=re.MULTILINE,
+    code = SIDE_EFFECT_IMPORT_RE.sub("", code)
+
+    def on_export_decl(m):
+        async_kw, kind, name = m.group(1), m.group(2), m.group(3)
+        exports.append((name, name))
+        prefix = f"{async_kw} " if async_kw else ""
+        return f"{prefix}{kind} {name}"
+
+    code = EXPORT_DECL_RE.sub(on_export_decl, code)
+
+    def on_export_list(m):
+        for raw_part in m.group(1).split(","):
+            part = raw_part.strip()
+            if not part:
+                continue
+            if " as " in part:
+                local_name, exported_name = [x.strip() for x in part.split(" as ", 1)]
+                exports.append((exported_name, local_name))
+            else:
+                exports.append((part, part))
+        return ""
+
+    code = EXPORT_LIST_RE.sub(on_export_list, code)
+
+    seen = {}
+    for exp_name, loc_name in exports:
+        seen[exp_name] = loc_name
+    ret_props = ", ".join(
+        f"{k}: {v}" if k != v else k for k, v in seen.items()
     )
-    return code.strip()
+    return (
+        f"// ===== {mod_rel} =====\n"
+        f"__fts_mods[{json.dumps(mod_rel)}] = (function() {{\n"
+        f"{code.strip()}\n"
+        f"return {{ {ret_props} }};\n"
+        f"}})();"
+    )
 
 
 def merge_record_map(target: dict, incoming):
@@ -129,6 +216,15 @@ def serialize_vault_dir(vault_dir: str) -> dict:
         elif d is not None:
             sidecars["eventsCatalog"].append(d)
 
+    for pt in sidecars["pets"]:
+        if isinstance(pt, dict) and not pt.get("photoDataUrl") and pt.get("photoPath"):
+            pp = os.path.join(vault_dir, pt["photoPath"])
+            if os.path.exists(pp):
+                mime = mimetypes.guess_type(pp)[0] or "image/jpeg"
+                with open(pp, "rb") as img_f:
+                    b64 = base64.b64encode(img_f.read()).decode("ascii")
+                pt["photoDataUrl"] = f"data:{mime};base64,{b64}"
+
     for pid, rel in files.get("portraits", {}).items():
         p = os.path.join(vault_dir, rel)
         if os.path.exists(p):
@@ -141,22 +237,34 @@ def serialize_vault_dir(vault_dir: str) -> dict:
 
 
 def bundle(out_path: str):
+    modules = discover_topological_modules(ENTRYPOINT)
     with open(os.path.join(ROOT, "index.html"), "r", encoding="utf-8") as f:
         html = f.read()
     with open(os.path.join(ROOT, "styles.css"), "r", encoding="utf-8") as f:
         css = f.read()
 
-    # Serialize canonical vaults/shire-demo directly from disk for file:// offline fallback
     shire_vault = serialize_vault_dir(os.path.join(ROOT, "vaults", "shire-demo"))
-    offline_payload_js = "window.__OFFLINE_VAULTS__ = " + json.dumps({"shire-demo": shire_vault}, ensure_ascii=False) + ";"
-    # Escape closing script tags safely if ever present in notes
-    offline_payload_js = offline_payload_js.replace("</script>", "<\\/script>")
+    offline_payload_js = (
+        "window.__OFFLINE_VAULTS__ = "
+        + json.dumps({"shire-demo": shire_vault}, ensure_ascii=False)
+        + ";"
+    ).replace("</script>", "<\\/script>")
 
-    js_parts = [offline_payload_js]
-    for rel in MODULES:
+    js_parts = [offline_payload_js, "const __fts_mods = Object.create(null);"]
+    for rel in modules:
         with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
-            js_parts.append(f"// ===== {rel} =====\n" + strip_module_syntax(f.read()))
+            js_parts.append(wrap_module(rel, f.read()).replace("</script>", "<\\/script>"))
     combined_js = "(function() {\n'use strict';\n" + "\n\n".join(js_parts) + "\n})();"
+
+    # Verify generated bundle syntax with Node before writing output
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(combined_js)
+        tmp_js = tf.name
+    try:
+        subprocess.run(["node", "--check", tmp_js], check=True)
+    finally:
+        if os.path.exists(tmp_js):
+            os.remove(tmp_js)
 
     html = re.sub(
         r'<link rel="stylesheet" href="\./styles\.css(?:\?[^"]*)?"\s*/?>',
@@ -172,7 +280,7 @@ def bundle(out_path: str):
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"Bundled standalone v3 offline HTML ({len(html):,} bytes) -> {out_path}")
+    print(f"Bundled standalone offline HTML ({len(modules)} modules, {len(html):,} bytes) -> {out_path}")
 
 
 if __name__ == "__main__":

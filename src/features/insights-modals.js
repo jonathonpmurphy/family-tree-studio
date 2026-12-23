@@ -4,7 +4,7 @@
  * - Kinship Relationship Finder
  * - Ancestral Origins (+ DNA Ethnicity Side-by-Side Comparison)
  * - Veterans Honor Roll & Family Echoes / Superlatives
- * - 100% Local Privacy Verification Modal
+ * - Local & Private Archive Design Modal
  */
 
 import {
@@ -27,7 +27,7 @@ export function showTreeHealthModal({ tree, rootId, maskLiving, openModal, onSco
   if (onScoreUpdate) onScoreUpdate(audit);
 
   const anomalyHtml = audit.anomalies.length === 0
-    ? `<p style="color:var(--ok);font-weight:600;margin:0">Zero date or parent-age anomalies detected across ${audit.totalPeople.toLocaleString()} people.</p>`
+    ? `<p style="color:var(--ok);font-weight:600;margin:0">No date or parent-age anomalies detected across ${audit.totalPeople.toLocaleString()} people.</p>`
     : `<div class="audit-list">
         ${audit.anomalies.slice(0, 40).map(a => `
           <button class="audit-row" type="button" data-modal-jump="${esc(a.personId)}">
@@ -40,7 +40,7 @@ export function showTreeHealthModal({ tree, rootId, maskLiving, openModal, onSco
       </div>`;
 
   const unsourcedHtml = audit.unsourcedAncestors.length === 0
-    ? `<p style="color:var(--ok);font-weight:600;margin:0">Every direct ancestor of the current focus person has at least one documented source citation!</p>`
+    ? `<p style="color:var(--ok);font-weight:600;margin:0">Every direct ancestor of the current focus person has at least one documented source citation.</p>`
     : `<div class="audit-list">
         ${audit.unsourcedAncestors.slice(0, 30).map(u => `
           <button class="audit-row" type="button" data-modal-jump="${esc(u.personId)}">
@@ -54,7 +54,7 @@ export function showTreeHealthModal({ tree, rootId, maskLiving, openModal, onSco
 
   openModal(
     'Tree Health & Documentation Audit',
-    '100% browser-local quality check — click any person to jump straight to them.',
+    'Local quality check across dates, ages, and citations. Click any person to jump to their card.',
     `
       <div class="stat-row">
         <div class="stat-tile"><strong>${audit.score} / 10</strong><span>Tree Quality Score</span></div>
@@ -253,17 +253,17 @@ export function showVeteransAndEchoesModal({ tree, maskLiving, openModal }) {
 
 export function showPrivacyModal({ openModal }) {
   openModal(
-    '100% Local · Zero Cloud Privacy Guarantee',
-    'Built specifically with cybersecurity and family privacy first.',
+    'Local & Private Archive Design',
+    'How your family tree files and photos are stored.',
     `
       <p style="margin:0;line-height:1.6">
-        <strong>Your family tree file never leaves your computer.</strong> When you open or drag-and-drop a <code>.ged</code> file, audit contacts, scan photo EXIF metadata, or attach portraits, everything runs purely inside your browser's local memory.
+        <strong>Local trees stay in your browser.</strong> When you open a <code>.ged</code> file, import a spreadsheet, compare contacts, read photo metadata, or attach portraits in Local Mode, everything runs directly in your browser.
       </p>
       <ul class="source-list" style="font-size:13px;gap:8px;margin-top:4px">
-        <li><strong>Zero backend uploads in Local Mode:</strong> No server ever sees your local <code>.ged</code> file or family photos.</li>
-        <li><strong>Zero trackers or analytics:</strong> No cookies, no telemetry, no third-party ad scripts.</li>
-        <li><strong>Works completely offline:</strong> Open the standalone offline HTML bundle completely air-gapped.</li>
-        <li><strong>Hermetic Private Vaults:</strong> Optional private family repos separate the open-source engine from family data with Admin-approved Pull Requests.</li>
+        <li><strong>No automatic uploads in Local Mode:</strong> Local <code>.ged</code> files, spreadsheets, and photos stay on your device unless you choose to host a private archive.</li>
+        <li><strong>No trackers or ad scripts:</strong> Family Tree Studio includes no analytics beacons or third-party advertising scripts.</li>
+        <li><strong>Offline backup support:</strong> Export a standalone <code>.zip</code> archive with an offline HTML viewer anytime.</li>
+        <li><strong>Invite-only private archives:</strong> Optional Cloud Archives and Private GitHub Repositories keep family data separate from this open-source app and restrict access to invited email addresses.</li>
       </ul>
     `
   );

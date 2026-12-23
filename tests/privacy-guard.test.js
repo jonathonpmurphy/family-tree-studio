@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
-const FORBIDDEN = [
+export const FORBIDDEN = [
   /\bbrennan\b/i,
   /\bo'donoghue\b/i,
   /\bodonoghue\b/i,
@@ -17,6 +17,13 @@ const FORBIDDEN = [
   /\bballyseede\b/i,
   /\bmatergia\b/i,
   /\bdebary\b/i,
+  /\bsayre\b/i,
+  /\bstickney\b/i,
+  /\brodeheaver\b/i,
+  /\bashley\s+paige\b/i,
+  /\bhermetic\b/i,
+  /\babsolute-airfoil\b/i,
+  /\b558576075897\b/,
 ];
 
 function walkFiles(dir, out = []) {

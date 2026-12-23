@@ -1,19 +1,19 @@
 # Family Tree Studio
 
-A **privacy-first, modular interactive family tree studio, 3D migration atlas, poster builder, and collaborative family archive** for standard `.ged` (GEDCOM 5.5.1 & 7.0) files from Ancestry.com, RootsMagic, Family Tree Maker, MyHeritage, Gramps — or started from scratch via **Google Sheets / CSV**.
+An interactive family tree viewer, 3D migration map, poster builder, and private family archive for standard `.ged` (GEDCOM 5.5.1 & 7.0) files from Ancestry.com, RootsMagic, Family Tree Maker, MyHeritage, and Gramps, or started from a **Google Sheet, Excel `.xlsx`, or `.csv`**.
 
-- **Live Demo (The Shire — LOTR Template):** [`https://family-tree-studio.cloud.run/`](https://family-tree-studio.cloud.run/)
-- **Interactive Visual Guide & Searchable Feature Index:** [`https://family-tree-studio.cloud.run/guide.html`](https://family-tree-studio.cloud.run/guide.html) *(also inside **Explore → Feature Guide & Search Index**)*
-- **Interactive Animated Cursor Walkthrough:** [`https://family-tree-studio.cloud.run/?tour=1`](https://family-tree-studio.cloud.run/?tour=1)
-- **Spreadsheet Starter Templates (Blank CSV & 3-Generation Example):** [`./templates/`](./templates/)
+- **Live Demo (The Shire — Read-Only LOTR Demo):** [`https://family-tree-studio.cloud.run/`](https://family-tree-studio.cloud.run/)
+- **Visual Guide & Searchable Feature Index:** [`https://family-tree-studio.cloud.run/guide.html`](https://family-tree-studio.cloud.run/guide.html) *(also reachable via the **Docs** button in the top bar)*
+- **Guided Walkthrough:** [`https://family-tree-studio.cloud.run/?tour=1`](https://family-tree-studio.cloud.run/?tour=1)
+- **Spreadsheet Starter Templates (People CSV, Family Pets CSV & Worked Example):** [`./templates/`](./templates/)
 
 ![Pedigree Chart, Preferred Names & Life Story Inspector (Shire Demo)](./docs/screenshots/01-pedigree-inspector.png)
 
 ---
 
-## Visual Tour (LOTR Shire Demo — Zero Private Data)
+## Visual Tour (Shire Demo — No Personal Data)
 
-| Radial Fan Chart (`240°` Emerald Heritage) | Doctor-Ready Family Medical History Card |
+| Radial Fan Chart (`240°` Emerald Heritage) | Printable Family Medical History Card |
 | :---: | :---: |
 | ![Radial Fan Chart](./docs/screenshots/02-fan-chart.png) | ![Family Medical History Card](./docs/screenshots/03-medical-card.png) |
 
@@ -23,63 +23,75 @@ A **privacy-first, modular interactive family tree studio, 3D migration atlas, p
 
 ---
 
-## Core Features (`v3.21`)
+## Core Features (`v3.27`)
 
-### Interactive Views, Color Lenses, Accessibility & Personalization
-- **9 Dynamic Views + Live Generation Stepper & Native Vertical Rotate:**
-  - **Classic Pedigree Chart** with portraits, vector country-of-origin flag emblems, compact `b. · m. · d.` marriage lines, inline **`+N sib`** jump pills, generation headers, and **Always-On Kinship Gold Path Glow (`✨ Trace on Tree`)**
-  - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations) with **upright circular portraits** on Center Locket + Rings 1–4, subtle **outer-rim heritage origin color ticks**, and an optional Center Pet medallion
-  - **Hourglass View** (ancestors & descendants centered on any person)
+### Starting, Importing & Hosting Family Trees
+- **Unified `+ New / Open Tree` Dialog:** Every entry point across the top bar, demo banner, Explore menu, Tree Switcher, and Person Inspector opens one consistent dialog supporting:
+  - **Multi-Tab Spreadsheets (`.xlsx`, People + Pets `.csv`, or Google Sheets URL):** Import a People sheet alongside an optional **Family Pets** tab in one step, or attach a second Pets `.csv` onto an already-open tree anytime.
+  - **Blank Tree Starter:** Start with a single person and add parents, spouses, children, and pets directly on the canvas.
+  - **Standard GEDCOM (`.ged`):** Open GEDCOM 5.5.1 and 7.0 exports plus companion photo folders (`<TreeName>_media/`).
+  - **Branch From Loaded Tree:** Carve out an independent subtree (ancestors, descendants, own lineage, or entire tree) without carrying over unrelated branches.
+- **Three Storage Options:**
+  - **This Browser:** Cached locally in IndexedDB with accidental Back-button navigation protection so imported trees stay open across refreshes.
+  - **Cloud Archive:** Invite-only Firestore archive tied to Google Sign-In so you can invite co-admins, contributors, and viewers by email.
+  - **Private GitHub Repository:** Sign in with GitHub (OAuth popup, Device Flow, or pre-filled repository token) to create a private repository in your own GitHub account (`owner/repo`) and commit `tree.ged`, `tree.manifest.json`, and JSON sidecars automatically.
+- **Read-Only, Auto-Hiding Shire Demo:** The public Lord of the Rings demo never accepts edits or settings writes, and hides itself automatically as soon as you open or create a real family tree (you can show or hide it anytime from the tree switcher).
+
+### Interactive Views, Color Lenses & Accessibility
+- **9 Views + Live Generation Stepper & Vertical Rotate:**
+  - **Pedigree Chart** with circular portraits, vector country-of-origin flags, `b. · m. · d.` life summaries, `+N sib` jump pills, and kinship path highlighting (`✨ Trace on Tree`)
+  - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations) with upright portraits on the center locket and rings 1–4, plus outer-rim origin markers
+  - **Hourglass View** (ancestors and descendants centered on any person)
   - **Descendant Tree** (forward cascade across generations with tethered Pet Companion Tiles)
-  - **3D Globe Migration Map** (interactive MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, scroll/pinch zoom, **Birthplaces**, **Where Are They Now**, and **🪦 Cemeteries & Burials** pilgrimage mode with Google Maps Directions & Find A Grave links — plus Tolkien's illustrated Middle-earth cartography for the Shire demo!)
-  - **4 Additional Views inside `More ▾`:** **⏳ Lifespan Timeline ("Who Was Alive Together")** with golden overlap band & historical milestones, **🎀 Couple's Bowtie Dual Pedigree**, **🏡 Extended Family & Cousins Wall**, and **🖼️ Living Photo Wall ("Faces Across Time")** with live search & `Portraits / Scans / 🐾 Pets / At My Age / 🎙️ Stories` filters
-- **Smart Color Lenses:** Recolor Fan, Pedigree, Hourglass, Descendants, Bowtie, Extended Family, and Timeline by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** — complete with an inline WCAG-accessible SVG legend pill.
-- **Full Pet Companion Tiles (`🐾`):** Dedicated warm-gold dashed-border pill cards with full circular pet portraits, species/breed, and dotted gold tethers across Pedigree, Descendants, Bowtie, Extended Family, and Timeline (1-tap toggle right on the bottom dock).
-- **Natural Vertical Scroll & Auto-Rotate:** Dedicated **Rotate** widget switches between Horizontal (`↔`, default `1–4 gen`) and Vertical (`↕`, auto-switches at `5+ gen` and back to Horizontal at `≤4 gen`) with live `− N gen +` controls on both desktop and mobile.
-- **Preferred Names & Nicknames (AKA):** Extracts GEDCOM `2 NICK`, Ancestry `1 FACT / 2 TYPE AKA`, and sidecar preferred-name overrides with full legal names preserved cleanly.
-- **6 WCAG 2.1/2.2 AA Accessible Themes + Role-Aware `⚙️ Settings` Hub:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (mathematically verified in `tests/accessibility-contrast.test.js`), custom Theme Designer, Family Crest & Browser Tab Favicon uploaders, and automatic Role-Based hiding of Admin controls for Contributors & Viewers.
-- **Installable PWA:** Add to your iPhone/Android home screen for native full-screen browsing (public shell cache only; private `/api/` payloads are never persisted in Service Worker cache).
+  - **3D Globe Migration Map** (MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, **Birthplaces**, **Where Are They Now**, and **🪦 Cemeteries & Burials** mode with Google Maps Directions & Find A Grave links, plus illustrated Middle-earth cartography on the Shire demo)
+  - **4 Additional Views under `More ▾`:** **⏳ Lifespan Timeline**, **🎀 Couple's Bowtie**, **🏡 Extended Family & Cousins**, and **🖼️ Living Photo Wall** (`All / Portraits / Scans / 🐾 Pets / At My Age / 🎙️ Stories`)
+- **Color Lenses:** Recolor charts by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** with an accessible SVG legend.
+- **Pet Companion Tiles (`🐾`):** Dedicated dashed-gold cards with circular pet portraits, species/breed, and tethers across Pedigree, Descendants, Bowtie, Extended Family, and Timeline.
+- **6 WCAG 2.1/2.2 AA Accessible Themes:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (verified in `tests/accessibility-contrast.test.js`), plus custom crests, browser tab favicons, and an installable PWA shell.
 
-### Full Tree Editing, Multi-Tree Federation & Future-Proof Exports
-- **Unified Add, Edit, Link & Merge Person Tools:** Add a Child, Spouse, Parent, Sibling, or Standalone person (`➕ Add`), edit all vitals (`✏️ Edit`), **Link / Unlink existing relatives**, or **Merge Duplicate profiles** without losing any stories, photos, or links.
-- **Spreadsheet Quick-Start Importer (`Google Sheets / Excel / CSV`):** Build a complete multi-generation GEDCOM tree in seconds without Ancestry (`Explore → 📊 Import from Spreadsheet`), supporting `Person ID` (for Sr./Jr. disambiguation), `Nickname`, `Burial Place`, `Marriage Date`, and semicolon-separated remarriages.
-- **Multi-Tree Federation with Anchor Suggestions & Conflict Resolution:** Join separate family vaults (e.g., mom's tree, partner's tree, or a friends tree) purely in client browser RAM — complete with **automatic anchor match suggestions**, relational bridges (`Same Person`, `Spouse`, `Parent`, `Child`), conflict policies (`Prefer Most Complete`, `Vault A`, `Vault B`, `Keep Both`), and per-field conflict overrides.
-- **Start New Tree From Here:** Carve a clean, hermetic subtree starting at any relative (ancestors, descendants, or both) to launch a dedicated new private repository & auto-link it back in your workspace.
-- **Safe Ancestry `.ged` Re-Sync & Sidecar Reconciliation:** Upload a fresh Ancestry/RootsMagic `.ged` export anytime to preview additions/updates, auto-remap changed IDs, and keep 100% of GitHub stories, portraits, trips, pets, works, and nicknames intact.
-- **Print-Ready Posters, 5×7 Gift Cards & Complete Offline `.zip` Archive:**
-  - **24×36 Archival Wall Poster (`.SVG` + scannable QR)**, Vector `.SVG`, High-Res `.PNG`, Print/PDF, and **💌 5×7 Printable Greeting Card Inserts**
-  - **🗜️ Complete Offline Heirloom Archive (`.zip`):** Zero-dependency ZIP containing `tree.ged`, `tree.manifest.json`, all JSON sidecars, and a self-contained `offline-viewer.html` that opens decades from now with zero internet.
+### Combining Trees, Non-Destructive Sync & Archival Exports
+- **Combine Family Trees in Browser Memory:** Stitch two or more family archives together (for example, your side and a partner's side) with suggested person matches, automatic deduplication of shared nuclear-family spouses, children, and pets, and per-field conflict rules.
+- **Safe Ancestry `.ged` Re-Sync:** Diff a fresh Ancestry or RootsMagic `.ged` export against your active tree, remap changed IDs, and preserve all portraits, stories, pets, trips, works, and preferred names stored in JSON sidecars.
+- **Posters, Greeting Cards & Offline `.zip` Backup:** Export **24×36 Archival Wall Posters** with scannable QR codes, **5×7 Greeting Card Inserts**, vector `.svg`, high-resolution `.png`, or a self-contained **Offline `.zip` Archive** (`tree.ged`, `tree.manifest.json`, sidecars, and standalone `offline-viewer.html`).
 
-### Storytelling, Showcase, Media, OCR & Family Pulse
-- **Voice Oral History + Live Speech-to-Text Captions & Face-Tagging:** Record real audio oral history clips (`media/audio/*.webm`) with live in-browser speech-to-text transcription and automatic date/place suggestions, tag faces on group photos inside the full-size **Photo Lightbox (`🏷️ Tag Face`)**, answer 1-question memory prompts on quiet profiles, and toggle **🌍 World History** (or Shire Third Age lore) directly on timelines & the Time Machine scrubber.
-- **📰 Browser-Local Newspaper & Document Scan OCR + Offline Batch CLI:** Upload historical obituary, marriage, or census scans to read text 100% locally in your browser (extracting birth/death/cemetery/military milestones & surviving relatives), or batch-process entire scan archives offline with [`scripts/ocr-scans-to-sidecars.py`](./scripts/ocr-scans-to-sidecars.py) without modifying `tree.ged`.
-- **🎬 Playable Family Showcase:** Filterable gallery of relatives' **Film & TV (IMDb)**, **Stage & Music**, **Publications & Patents** (with stored PDF/image copies), and **Awards**, complete with privacy-enhanced inline YouTube playback (`youtube-nocookie.com`).
-- **🎂 Family Pulse ("On This Day" & Upcoming Milestones):** Floating banner & modal surfacing upcoming birthdays, wedding anniversaries, and historical family milestones with 1-click `.ics` export.
-- **Always-On Kinship Badge & "At Your Age" Photo Mirror:** Set **"That's Me"** once to see your exact relationship on every profile, glow the path on the tree, and compare age-matched portraits side-by-side (`±1–2 yrs` under 18, `±5–10 yrs` for adults).
-- **Doctor-Ready Family Medical History Card (`❤️`), Family Pets (`🐾` + Tree Filter), Cinematic 3D Trip Flyovers, Multi-Person Story Timeline, Tree Health Auditor, Veterans Honor Roll & Family Quests.**
-- **Local Importers & Utilities:** `.vcf` vCard & LinkedIn/Resume importers, official **Google Photos Picker API**, Google Workspace Docs/Sheets/Calendar exports, Contacts Birthday Auditor, Household Mailing CSV, EXIF GPS Trip Builder, and Printable Keepsake Photo Books.
+### Stories, Trips, Contacts, Calendars & Feedback
+- **Animated Trip Replays with Route Vehicles, Stop Photos & Multi-Home Convergence:** Watch vehicles travel smoothly along great-circle or waypoint arcs with optional route and stop photo thumbnails, adjustable photo density, and multi-family convergence lines flying in from each participant's home city.
+- **Google Calendar Birthday Scanner & Calendar Chooser:** Scans your selected Google Calendars (read-only) across the full year, lets you pick which calendars to include, excludes other people's shared email calendars by default, strips bulk-sync placeholder years, and resolves kinship titles like `"Mom's Birthday"` or `"Pap's Birthday"` using your position in the tree.
+- **macOS Apple Contacts (`.abbu`), `.vcf` & Google Contacts Importer/Auditor:** Drag and drop a macOS `.abbu` Contacts Archive (or `.abbu.zip`, `.vcf`, or Google `.csv`) directly into your browser to parse SQLite/plist records (including yearless birthdays) and audit or stage missing family birthdays and addresses.
+- **Voice Oral History, Newspaper OCR, Family Showcase & Medical History Card:** Record voice memories with live captions, read text from historical obituary or census scans locally (or batch-process folders with [`scripts/ocr-scans-to-sidecars.py`](./scripts/ocr-scans-to-sidecars.py)), browse IMDb/YouTube/publication credits in **Family Showcase**, and print a **Family Medical History Card (`❤️`)**.
+- **Repo-Backed Visual Feedback & Triage:** Built-in screenshot and annotation feedback (`💬` or `Shift+F`) commits structured reports and screenshots to the private family archive repository (when viewing a private tree) or to the public app triage branch and issue tracker (when reporting general Studio feedback).
 
 ---
 
-## Privacy-First Architecture & Hermetic Private Vaults
+## Set Up Your Own Private Instance in Your Own GitHub
 
-Family Tree Studio runs in **two clean modes**:
+Anyone can use Family Tree Studio for their own private family tree in their own GitHub account — with no connection to any existing tree or user:
 
-1. **100% Browser-Local Mode (Default):** Open any `.ged` file, `.csv` spreadsheet, and optional companion photos folder directly from disk — parsed purely in local browser memory with zero uploads, plus a 1-click **Mask Living People** switch.
-2. **Hermetic Private Family Archive Mode (Optional Cloud Run + Private GitHub Repo):**
-   - Your family data lives exclusively in your own **private GitHub repository** — never inside this public codebase.
-   - Family edits arrive as incremental commits on a Pull Request branch; **Admins** approve or decline in 1 click inside **Apps → Admin Review Queue** (with automatic `tree.manifest.json` conflict resolution when multiple relatives submit PRs simultaneously, plus an Admin-only **Security & Activity Audit Log**).
-   - Optional server-side email alerts (via `RESEND_API_KEY`) notify invited relatives and vault Admins automatically when configured.
+1. **Instant Private GitHub Repo from the Web App (No Server Setup Required):**
+   - Open the app, click **`+ New / Open Tree`**, import your spreadsheet or `.ged` (or start blank), and select **`GitHub Repo`**.
+   - Click **`Sign in with GitHub`** to create a private repository (`github.com/<your-username>/<your-family-archive>`) and commit `tree.ged`, `tree.manifest.json`, and sidecars automatically.
+   - Sign in with Google first if you want to invite relatives by Gmail address so they can view and contribute without needing GitHub accounts (your per-vault GitHub token is sealed with AES-256-GCM and isolated strictly to your vault), or choose **Browser-Direct Mode** to talk straight to `api.github.com` from your browser with no Google Sign-In.
+2. **Fork to Your Own GitHub Pages (Static Self-Hosted Instance):**
+   - Fork this repository on GitHub and enable **GitHub Pages** (`.github/workflows/pages.yml` deploys automatically on push to `main`).
+   - Open `https://<your-username>.github.io/family-tree-studio/`, click **`+ New / Open Tree` → `GitHub Repo`**, connect GitHub directly in your browser, and create or open your separate **private** family data repository (`github.com/<your-username>/<your-private-archive>`).
+3. **Deploy Your Own Independent Cloud Run + Firebase Backend (Full Multi-User Self-Hosting):**
+   - Deploy [`backend/server.mjs`](./backend/server.mjs) to your own Google Cloud Run project with `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, and optional `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET` (or configure your GitHub OAuth App directly in the Admin UI).
 
 ---
 
-## Quick Start & Testing
+## Quick Start, Audits & Testing
 
 ```bash
-# Run the full automated unit, security, WCAG contrast & privacy-guard suite (Node 22+, zero npm deps)
+# Run the full unit, security, WCAG contrast, privacy-guard & stranger self-service audit suite (Node 22+)
 npm test
 
-# Provision a new private family archive repository from your own .ged + media folder
+# Run the standalone Zero-Tie Stranger Self-Service & Privacy Audit
+npm run audit:self-service
+
+# Build the standalone single-file offline HTML bundle (dist/family-tree-studio-offline.html)
+npm run bundle
+
+# Provision a private family archive folder locally from a .ged + media directory
 python3 scripts/provision-vault.py \
   --out ./my-family-archive \
   --ged ./my-tree.ged \
@@ -90,4 +102,4 @@ python3 scripts/provision-vault.py \
   --admins "archivist@example.com"
 ```
 
-> **Public Repository Privacy Guard:** `tests/privacy-guard.test.js` runs in CI and on every `npm test` pass to guarantee zero private personal data ever enters this public repository. All documentation, guides, and screenshots use the built-in public **Shire (LOTR)** vault (`./vaults/shire-demo/`).
+> **Automated Privacy & Self-Service Guards:** [`tests/privacy-guard.test.js`](./tests/privacy-guard.test.js) and [`tests/self-service-audit.test.js`](./tests/self-service-audit.test.js) run on every `npm test` and CI check to guarantee zero personal data or hardcoded project IDs enter this public repository and that any outside user can provision their own isolated private GitHub archive end-to-end.

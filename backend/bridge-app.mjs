@@ -1,12 +1,13 @@
 /**
- * bridge-app.mjs — Hermetic Auth, Dynamic QR Shares, User Preferences & Auto-PR Bridge HTTP Handler.
- * Also optionally serves the static Family Tree Studio web app so one Cloud Run service powers
- * both the interactive Studio UI and the secure API seamlessly!
+ * bridge-app.mjs — Auth, Dynamic QR Shares, User Preferences, GitHub OAuth & Auto-PR Bridge HTTP Handler.
+ * Serves the static Family Tree Studio web app and API from one Cloud Run service.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildPrPlanFromDraft, createGitHubClient, mergeManifestJson } from './github-client.mjs';
+import { sealSecret, unsealSecret } from './firestore-store.mjs';
 
 function isFirestoreVault(v) {
   return Boolean(v?.storage === 'firestore' || String(v?.repo || '').startsWith('firestore://'));
@@ -126,7 +127,7 @@ function safeVaultPath(relPath) {
 function tryServeStatic(staticDir, pathname, res) {
   if (!staticDir) return false;
   const cleanPath = pathname === '/' ? '/index.html' : pathname;
-  // Only expose public frontend assets (never backend/, tests/, scripts/, or dotfiles!)
+  // Only expose public frontend assets (never backend/, tests/, scripts/, or dotfiles)
   const allowed = cleanPath === '/index.html' || cleanPath === '/guide.html' || cleanPath === '/styles.css' ||
     cleanPath === '/manifest.webmanifest' || cleanPath === '/sw.js' ||
     cleanPath.startsWith('/src/') || cleanPath.startsWith('/vaults/shire-demo/') ||
@@ -147,6 +148,12 @@ function tryServeStatic(staticDir, pathname, res) {
   return true;
 }
 
+function deriveRequestOrigin(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'https';
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  return host ? `${proto}://${host}` : '';
+}
+
 export function createBridgeHandler({
   store,
   github,
@@ -159,11 +166,62 @@ export function createBridgeHandler({
   appFeedbackRepo = process.env.APP_FEEDBACK_REPO || process.env.PUBLIC_STUDIO_REPO || '',
   publicFeedbackRepo = '',
   appAdminEmails = (process.env.APP_ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+  githubOAuthClientId = process.env.GITHUB_OAUTH_CLIENT_ID || '',
+  githubOAuthClientSecret = process.env.GITHUB_OAUTH_CLIENT_SECRET || '',
+  oauthFetcher = fetch,
+  githubClientFactory = createGitHubClient,
 }) {
   const allowShareRequest = createRateLimiter(shareRateLimit || { windowMs: 10 * 60 * 1000, max: 25 });
   const allowFeedbackRequest = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
   const appAdminSet = new Set((appAdminEmails || []).map(s => String(s || '').trim().toLowerCase()).filter(Boolean));
   let resolvedFeedbackRepo = publicFeedbackRepo || appFeedbackRepo || '';
+
+  // Ephemeral 10-minute state maps for GitHub OAuth Web Popup & Device Flow
+  const pendingGhOAuthStates = new Map();
+  const pendingGhDeviceFlows = new Map();
+  const vaultGhClientCache = new Map();
+
+  function pruneExpiredFlows() {
+    const now = Date.now();
+    for (const [k, v] of pendingGhOAuthStates.entries()) {
+      if (now > v.expiresAt) pendingGhOAuthStates.delete(k);
+    }
+    for (const [k, v] of pendingGhDeviceFlows.entries()) {
+      if (now > v.expiresAt) pendingGhDeviceFlows.delete(k);
+    }
+  }
+
+  async function resolveGitHubOAuthConfig() {
+    let clientId = String(githubOAuthClientId || '').trim();
+    let clientSecret = String(githubOAuthClientSecret || '').trim();
+    if (!clientId && typeof store.getSystemConfig === 'function') {
+      try {
+        const cfg = await store.getSystemConfig('github_oauth');
+        if (cfg?.clientId) {
+          clientId = String(cfg.clientId).trim();
+          clientSecret = cfg.encryptedClientSecret ? unsealSecret(cfg.encryptedClientSecret) : '';
+        }
+      } catch {}
+    }
+    const mode = (clientId && clientSecret) ? 'web_popup' : (clientId ? 'device_flow' : 'token_assist');
+    return { clientId, clientSecret, mode };
+  }
+
+  function resolveVaultGitHubClient(vault) {
+    if (vault?.encryptedGithubToken) {
+      const cacheKey = `${vault.vaultId}::${vault.encryptedGithubToken.slice(-24)}`;
+      const cached = vaultGhClientCache.get(cacheKey);
+      if (cached) return cached;
+      const rawTok = unsealSecret(vault.encryptedGithubToken);
+      if (rawTok) {
+        const client = githubClientFactory({ token: rawTok });
+        if (vaultGhClientCache.size > 60) vaultGhClientCache.clear();
+        vaultGhClientCache.set(cacheKey, client);
+        return client;
+      }
+    }
+    return github;
+  }
 
   async function getAppFeedbackRepo() {
     if (resolvedFeedbackRepo) return resolvedFeedbackRepo;
@@ -186,7 +244,8 @@ export function createBridgeHandler({
     for (const m of memberships) {
       if (m.role !== 'admin' || m.vaultId === '_app_public') continue;
       const v = await store.getVault(m.vaultId);
-      if (v && !isFirestoreVault(v)) return true;
+      // Core server vaults use the server GITHUB_TOKEN (no user encryptedGithubToken)
+      if (v && !isFirestoreVault(v) && !v.encryptedGithubToken) return true;
     }
     return false;
   }
@@ -215,15 +274,17 @@ export function createBridgeHandler({
     }
 
     if (method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.26.0' }, corsOrigin);
+      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.27.0' }, corsOrigin);
       return;
     }
 
     if (method === 'GET' && pathname === '/api/config') {
+      const ghCfg = await resolveGitHubOAuthConfig();
       sendJson(res, 200, {
         ok: true,
         firebase: publicConfig.firebase || null,
         googleClientId: publicConfig.googleClientId || '',
+        githubOAuthMode: ghCfg.mode,
         emailNotificationsEnabled: Boolean(publicConfig.emailNotificationsEnabled),
       }, corsOrigin);
       return;
@@ -451,16 +512,94 @@ export function createBridgeHandler({
           sendJson(res, 404, { ok: false, exists: false, vaultId: vid }, corsOrigin);
           return;
         }
+        const vaultGh = resolveVaultGitHubClient(v);
         sendJson(res, 200, {
           ok: true,
           exists: true,
           vaultId: v.vaultId || vid,
           title: v.title || vid,
           private: true,
-          repoConnected: isFirestoreVault(v) || github?.hasToken !== false,
+          repoConnected: isFirestoreVault(v) || vaultGh?.hasToken !== false,
         }, corsOrigin);
       } catch (err) {
         sendJson(res, 500, { error: err.message }, corsOrigin);
+      }
+      return;
+    }
+
+    // Public OAuth redirect callback from GitHub popup window (validated via single-use server state)
+    if (method === 'GET' && pathname === '/api/github/oauth/callback') {
+      pruneExpiredFlows();
+      const code = String(url.searchParams.get('code') || '').trim();
+      const state = String(url.searchParams.get('state') || '').trim();
+      const oauthErr = String(url.searchParams.get('error_description') || url.searchParams.get('error') || '').trim();
+      const pending = state ? pendingGhOAuthStates.get(state) : null;
+      if (state) pendingGhOAuthStates.delete(state);
+
+      const sendPopupHtml = (payload, titleText, bodyText) => {
+        const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+        const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"/><title>${escEmailHtml(titleText)}</title>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#FAF6EE;color:#1A2320;display:grid;place-items:center;min-height:90vh;margin:0;padding:20px;text-align:center}.card{background:#fff;border:1px solid #D4C8B4;border-radius:14px;padding:24px 28px;max-width:400px;box-shadow:0 10px 28px rgba(0,0,0,.07)}h2{margin:0 0 8px;font-size:18px}p{margin:0;color:#3D4743;font-size:14px;line-height:1.45}</style></head>
+<body><div class="card"><h2>${escEmailHtml(titleText)}</h2><p>${escEmailHtml(bodyText)}</p></div>
+<script>
+try {
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage(${safeJson}, window.location.origin);
+  }
+} catch (e) {}
+setTimeout(function(){ window.close(); }, 600);
+</script></body></html>`;
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+      };
+
+      if (oauthErr) {
+        sendPopupHtml({ type: 'fts:github-connected', ok: false, error: oauthErr }, 'GitHub Sign-In Cancelled', oauthErr);
+        return;
+      }
+      if (!code || !pending || Date.now() > pending.expiresAt) {
+        sendPopupHtml({ type: 'fts:github-connected', ok: false, error: 'GitHub sign-in session expired. Please try again.' }, 'Session Expired', 'Close this window and click Sign in with GitHub again.');
+        return;
+      }
+      try {
+        const ghCfg = await resolveGitHubOAuthConfig();
+        if (!ghCfg.clientId || !ghCfg.clientSecret) {
+          throw new Error('GitHub OAuth credentials are not configured on the server.');
+        }
+        const tokRes = await oauthFetcher('https://github.com/login/oauth/access_token', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'family-tree-studio-bridge/3.0' },
+          body: JSON.stringify({
+            client_id: ghCfg.clientId,
+            client_secret: ghCfg.clientSecret,
+            code,
+            redirect_uri: pending.redirectUri,
+          }),
+        });
+        const tokData = await tokRes.json().catch(() => ({}));
+        const accessToken = String(tokData.access_token || '').trim();
+        if (!tokRes.ok || !accessToken) {
+          throw new Error(tokData.error_description || tokData.error || 'GitHub did not return an access token.');
+        }
+        const tempGh = githubClientFactory({ token: accessToken });
+        const caps = await tempGh.getCapabilities();
+        if (!caps.ownerLogin) {
+          throw new Error('Could not verify GitHub profile.');
+        }
+        if (typeof store.saveGithubConnection === 'function') {
+          await store.saveGithubConnection(pending.email, {
+            login: caps.ownerLogin,
+            avatarUrl: caps.avatarUrl || '',
+            encryptedToken: sealSecret(accessToken),
+          });
+        }
+        sendPopupHtml(
+          { type: 'fts:github-connected', ok: true, login: caps.ownerLogin, avatarUrl: caps.avatarUrl || '', orgs: caps.orgs || [] },
+          `Connected as @${caps.ownerLogin}`,
+          'Returning to Family Tree Studio…'
+        );
+      } catch (err) {
+        sendPopupHtml({ type: 'fts:github-connected', ok: false, error: err.message }, 'GitHub Connection Error', err.message || 'Could not complete GitHub sign-in.');
       }
       return;
     }
@@ -543,8 +682,255 @@ export function createBridgeHandler({
         }
       }
 
+      // GitHub Account Status, Web OAuth Popup, Device Flow, & Assisted Token Connect
+      if (method === 'GET' && pathname === '/api/github/status') {
+        const ghCfg = await resolveGitHubOAuthConfig();
+        const isAdmin = await isStudioAppAdmin(user.email);
+        const savedConn = typeof store.getGithubConnection === 'function'
+          ? await store.getGithubConnection(user.email)
+          : null;
+        const userTok = savedConn?.encryptedToken ? unsealSecret(savedConn.encryptedToken) : '';
+        if (userTok) {
+          const uGh = githubClientFactory({ token: userTok });
+          const caps = await uGh.getCapabilities();
+          if (caps.ownerLogin) {
+            sendJson(res, 200, {
+              ok: true,
+              connected: true,
+              source: 'user',
+              login: caps.ownerLogin,
+              avatarUrl: caps.avatarUrl || savedConn?.avatarUrl || '',
+              orgs: caps.orgs || [],
+              canCreateRepo: Boolean(caps.canCreateRepo),
+              oauthMode: ghCfg.mode,
+              oauthClientId: ghCfg.clientId,
+              isStudioAdmin: isAdmin,
+            }, corsOrigin);
+            return;
+          }
+        }
+        if (isAdmin && github && github.hasToken !== false && typeof github.getCapabilities === 'function') {
+          const caps = await github.getCapabilities();
+          if (caps.ownerLogin && caps.canCreateRepo && caps.tokenKind === 'classic') {
+            sendJson(res, 200, {
+              ok: true,
+              connected: true,
+              source: 'server_admin',
+              login: caps.ownerLogin,
+              avatarUrl: caps.avatarUrl || '',
+              orgs: caps.orgs || [],
+              canCreateRepo: true,
+              oauthMode: ghCfg.mode,
+              oauthClientId: ghCfg.clientId,
+              isStudioAdmin: true,
+            }, corsOrigin);
+            return;
+          }
+        }
+        sendJson(res, 200, {
+          ok: true,
+          connected: false,
+          source: 'none',
+          login: '',
+          avatarUrl: '',
+          orgs: [],
+          canCreateRepo: false,
+          oauthMode: ghCfg.mode,
+          oauthClientId: ghCfg.clientId,
+          isStudioAdmin: isAdmin,
+        }, corsOrigin);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/github/oauth/init') {
+        pruneExpiredFlows();
+        const ghCfg = await resolveGitHubOAuthConfig();
+        if (!ghCfg.clientId || !ghCfg.clientSecret) {
+          sendJson(res, 400, { error: 'GitHub Web OAuth is not configured on this server yet.' }, corsOrigin);
+          return;
+        }
+        const origin = deriveRequestOrigin(req);
+        const redirectUri = `${origin}/api/github/oauth/callback`;
+        const state = crypto.randomBytes(18).toString('base64url');
+        pendingGhOAuthStates.set(state, {
+          email: user.email,
+          redirectUri,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        });
+        const authorizeUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(ghCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${encodeURIComponent('repo read:org')}&state=${encodeURIComponent(state)}`;
+        sendJson(res, 200, { ok: true, authorizeUrl }, corsOrigin);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/github/device/start') {
+        pruneExpiredFlows();
+        const body = await readJsonBody(req, 16 * 1024);
+        const ghCfg = await resolveGitHubOAuthConfig();
+        const clientId = String(body.clientId || ghCfg.clientId || '').trim();
+        if (!clientId) {
+          sendJson(res, 400, { error: 'A GitHub OAuth Client ID is required to start Device Flow.' }, corsOrigin);
+          return;
+        }
+        const devRes = await oauthFetcher('https://github.com/login/device/code', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'family-tree-studio-bridge/3.0' },
+          body: JSON.stringify({ client_id: clientId, scope: 'repo read:org' }),
+        });
+        const devData = await devRes.json().catch(() => ({}));
+        if (!devRes.ok || !devData.device_code || !devData.user_code) {
+          sendJson(res, 400, { error: devData.error_description || devData.error || 'GitHub rejected Device Flow request (ensure Device Flow is enabled on the OAuth App).' }, corsOrigin);
+          return;
+        }
+        const flowId = crypto.randomBytes(16).toString('base64url');
+        const expiresIn = Number(devData.expires_in || 900);
+        pendingGhDeviceFlows.set(flowId, {
+          email: user.email,
+          clientId,
+          deviceCode: devData.device_code,
+          interval: Number(devData.interval || 5),
+          expiresAt: Date.now() + expiresIn * 1000,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          flowId,
+          userCode: devData.user_code,
+          verificationUri: devData.verification_uri || 'https://github.com/login/device',
+          interval: Number(devData.interval || 5),
+          expiresIn,
+        }, corsOrigin);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/github/device/poll') {
+        pruneExpiredFlows();
+        const body = await readJsonBody(req, 16 * 1024);
+        const flowId = String(body.flowId || '').trim();
+        const flow = flowId ? pendingGhDeviceFlows.get(flowId) : null;
+        if (!flow || flow.email !== user.email) {
+          sendJson(res, 404, { error: 'GitHub sign-in session expired or not found.' }, corsOrigin);
+          return;
+        }
+        const pollRes = await oauthFetcher('https://github.com/login/oauth/access_token', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'family-tree-studio-bridge/3.0' },
+          body: JSON.stringify({
+            client_id: flow.clientId,
+            device_code: flow.deviceCode,
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+          }),
+        });
+        const pollData = await pollRes.json().catch(() => ({}));
+        if (pollData.access_token) {
+          pendingGhDeviceFlows.delete(flowId);
+          const tok = String(pollData.access_token).trim();
+          const uGh = githubClientFactory({ token: tok });
+          const caps = await uGh.getCapabilities();
+          if (!caps.ownerLogin) {
+            sendJson(res, 400, { error: 'Could not verify GitHub user profile.' }, corsOrigin);
+            return;
+          }
+          if (typeof store.saveGithubConnection === 'function') {
+            await store.saveGithubConnection(user.email, {
+              login: caps.ownerLogin,
+              avatarUrl: caps.avatarUrl || '',
+              encryptedToken: sealSecret(tok),
+            });
+          }
+          sendJson(res, 200, {
+            ok: true,
+            status: 'authorized',
+            login: caps.ownerLogin,
+            avatarUrl: caps.avatarUrl || '',
+            orgs: caps.orgs || [],
+            canCreateRepo: Boolean(caps.canCreateRepo),
+          }, corsOrigin);
+          return;
+        }
+        const errCode = String(pollData.error || '');
+        if (errCode === 'authorization_pending' || errCode === 'slow_down') {
+          sendJson(res, 200, { ok: true, status: 'pending', slowDown: errCode === 'slow_down' }, corsOrigin);
+          return;
+        }
+        pendingGhDeviceFlows.delete(flowId);
+        sendJson(res, 400, { error: pollData.error_description || errCode || 'GitHub authorization failed.' }, corsOrigin);
+        return;
+      }
+
+      if (pathname === '/api/github/connect') {
+        if (method === 'POST') {
+          const body = await readJsonBody(req, 16 * 1024);
+          const rawTok = String(body.token || '').trim();
+          if (!rawTok) {
+            sendJson(res, 400, { error: 'Paste a valid GitHub token to connect your account.' }, corsOrigin);
+            return;
+          }
+          const uGh = githubClientFactory({ token: rawTok });
+          const caps = await uGh.getCapabilities();
+          if (!caps.ownerLogin) {
+            sendJson(res, 401, { error: 'GitHub rejected that token. Check that it was copied completely and has not expired.' }, corsOrigin);
+            return;
+          }
+          if (typeof store.saveGithubConnection === 'function') {
+            await store.saveGithubConnection(user.email, {
+              login: caps.ownerLogin,
+              avatarUrl: caps.avatarUrl || '',
+              encryptedToken: sealSecret(rawTok),
+            });
+          }
+          sendJson(res, 200, {
+            ok: true,
+            connected: true,
+            login: caps.ownerLogin,
+            avatarUrl: caps.avatarUrl || '',
+            orgs: caps.orgs || [],
+            canCreateRepo: Boolean(caps.canCreateRepo),
+          }, corsOrigin);
+          return;
+        }
+        if (method === 'DELETE') {
+          if (typeof store.deleteGithubConnection === 'function') {
+            await store.deleteGithubConnection(user.email);
+          }
+          sendJson(res, 200, { ok: true, connected: false }, corsOrigin);
+          return;
+        }
+      }
+
+      if (method === 'PUT' && pathname === '/api/github/oauth-config') {
+        const isAdmin = await isStudioAppAdmin(user.email);
+        if (!isAdmin) {
+          sendJson(res, 403, { error: 'Studio App admin privileges required to configure GitHub OAuth.' }, corsOrigin);
+          return;
+        }
+        const body = await readJsonBody(req, 16 * 1024);
+        const clientId = String(body.clientId || '').trim();
+        const clientSecret = String(body.clientSecret || '').trim();
+        if (typeof store.saveSystemConfig !== 'function') {
+          sendJson(res, 501, { error: 'System config storage unavailable.' }, corsOrigin);
+          return;
+        }
+        await store.saveSystemConfig('github_oauth', {
+          clientId,
+          encryptedClientSecret: clientSecret ? sealSecret(clientSecret) : '',
+          configuredBy: user.email,
+        });
+        const nextCfg = await resolveGitHubOAuthConfig();
+        sendJson(res, 200, { ok: true, oauthMode: nextCfg.mode, oauthClientId: nextCfg.clientId }, corsOrigin);
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/vaults/capabilities') {
         const isAdmin = await isStudioAppAdmin(user.email);
+        const savedConn = typeof store.getGithubConnection === 'function'
+          ? await store.getGithubConnection(user.email)
+          : null;
+        const userTok = savedConn?.encryptedToken ? unsealSecret(savedConn.encryptedToken) : '';
+        if (userTok) {
+          const uGh = githubClientFactory({ token: userTok });
+          const caps = await uGh.getCapabilities();
+          sendJson(res, 200, { ok: true, canCreateCloudVault: true, ...caps }, corsOrigin);
+          return;
+        }
         if (!isAdmin) {
           sendJson(res, 200, { ok: true, hasToken: false, ownerLogin: '', canCreateRepo: false, canCreateCloudVault: true }, corsOrigin);
           return;
@@ -558,95 +944,146 @@ export function createBridgeHandler({
 
       if (method === 'POST' && pathname === '/api/vaults/create') {
         const body = await readJsonBody(req, 18 * 1024 * 1024);
-        const vaultId = String(body.vaultId || body.repoName || '')
+        const requestedVaultId = String(body.vaultId || body.repoName || '')
           .trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
-        const title = String(body.title || vaultId || 'Family Archive').trim();
-        const repoName = String(body.repoName || vaultId || '').trim();
+        const title = String(body.title || requestedVaultId || 'Family Archive').trim();
+        const repoName = String(body.repoName || requestedVaultId || '').trim();
         const existingRepo = String(body.existingRepo || '').trim();
         const organization = String(body.organization || '').trim();
         const requestedStorage = String(body.storage || '').trim().toLowerCase();
+        const strictVaultId = body.strictVaultId === true;
         const repoFiles = Array.isArray(body.repoFiles)
           ? body.repoFiles
           : (Array.isArray(body.files) ? body.files : []);
 
-        if (!vaultId) { sendJson(res, 400, { error: 'Valid vaultId / repository name is required.' }, corsOrigin); return; }
+        if (!requestedVaultId) { sendJson(res, 400, { error: 'Valid vaultId / repository name is required.' }, corsOrigin); return; }
         if (repoFiles.length === 0) { sendJson(res, 400, { error: 'Initial vault files (tree.manifest.json & tree.ged) are required.' }, corsOrigin); return; }
         if (existingRepo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(existingRepo)) {
           sendJson(res, 400, { error: 'existingRepo must be in owner/repo format.' }, corsOrigin);
           return;
         }
 
-        const existingVault = await store.getVault(vaultId);
-        if (existingVault) {
-          sendJson(res, 409, { error: `Vault "${vaultId}" is already registered. Pick a unique tree slug.` }, corsOrigin);
-          return;
-        }
-
         if (typeof store.countVaultsCreatedBy === 'function') {
           const userCount = await store.countVaultsCreatedBy(user.email);
           if (userCount >= 15) {
-            sendJson(res, 429, { error: 'Maximum number of private cloud vaults (15) reached for this account.' }, corsOrigin);
+            sendJson(res, 429, { error: 'Maximum number of private archives (15) reached for this account.' }, corsOrigin);
             return;
           }
         }
 
-        // CRITICAL SECURITY GUARD 1: Never allow binding an existingRepo already registered to another private vault!
+        // Security Guard 1: Never allow binding an existingRepo already registered to another private vault
         if (existingRepo && typeof store.findVaultByRepo === 'function') {
           const boundVault = await store.findVaultByRepo(existingRepo);
           if (boundVault) {
-            sendJson(res, 409, { error: `GitHub repository "${existingRepo}" is already attached to an existing private family vault.` }, corsOrigin);
+            sendJson(res, 409, { error: `GitHub repository "${existingRepo}" is already attached to an existing private archive.` }, corsOrigin);
             return;
           }
         }
 
-        const userGhToken = String(req.headers['x-github-token'] || '').trim();
-        let useFirestoreStorage = requestedStorage === 'firestore' && !existingRepo && !userGhToken;
+        const headerGhToken = String(req.headers['x-github-token'] || '').trim();
+        const savedConn = (!headerGhToken && typeof store.getGithubConnection === 'function')
+          ? await store.getGithubConnection(user.email)
+          : null;
+        const savedGhToken = savedConn?.encryptedToken ? unsealSecret(savedConn.encryptedToken) : '';
+        const effectiveUserGhToken = headerGhToken || savedGhToken;
+
+        let vaultId = requestedVaultId;
+        const existingVault = await store.getVault(vaultId);
+        if (existingVault) {
+          if (strictVaultId) {
+            sendJson(res, 409, { error: `Archive ID "${vaultId}" is already in use. Choose a unique tree name or slug.` }, corsOrigin);
+            return;
+          }
+          // Auto-disambiguate internal vaultId so two unrelated families with the same surname (e.g. "Smith Family Archive")
+          // never collide in multi-tenant Firestore while each keeping a clean `repoName` on their own GitHub account.
+          const ownerPrefix = String(organization || savedConn?.login || existingRepo.split('/')[0] || '')
+            .trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 20);
+          let resolved = '';
+          if (ownerPrefix) {
+            const candidate = `${ownerPrefix}-${requestedVaultId}`.slice(0, 56).replace(/-$/g, '');
+            if (!(await store.getVault(candidate))) resolved = candidate;
+          }
+          for (let attempt = 0; !resolved && attempt < 6; attempt++) {
+            const suffix = crypto.randomBytes(3).toString('hex').slice(0, 4);
+            const candidate = `${requestedVaultId.slice(0, 42)}-${suffix}`;
+            if (!(await store.getVault(candidate))) resolved = candidate;
+          }
+          if (!resolved) {
+            sendJson(res, 409, { error: `Archive ID "${vaultId}" is already in use. Choose a unique tree name or slug.` }, corsOrigin);
+            return;
+          }
+          vaultId = resolved;
+        }
+
+        // Ensure tree.manifest.json inside repoFiles matches the final resolved vaultId and title
+        const normalizedRepoFiles = repoFiles.map(f => {
+          if (f?.path === 'tree.manifest.json' && typeof f.contentUtf8 === 'string') {
+            try {
+              const mf = JSON.parse(f.contentUtf8);
+              mf.vaultId = vaultId;
+              mf.title = title;
+              return { ...f, contentUtf8: JSON.stringify(mf, null, 2) + '\n' };
+            } catch {}
+          }
+          return f;
+        });
+
+        let useFirestoreStorage = requestedStorage === 'firestore' && !existingRepo && !headerGhToken;
 
         let targetRepo = existingRepo;
         let defaultBranch = 'main';
         let repoUrl = existingRepo ? `https://github.com/${existingRepo}` : '';
         let committed = 0;
+        let sealedVaultGhToken = '';
+        let vaultGhOwner = '';
 
         if (!useFirestoreStorage) {
-          // CRITICAL SECURITY GUARD 2: Server GITHUB_TOKEN may ONLY be used by an existing vault Admin.
-          if (!userGhToken) {
-            const isAdmin = typeof store.isAnyVaultAdmin === 'function'
-              ? await store.isAnyVaultAdmin(user.email)
-              : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
+          // Security Guard 2: Server GITHUB_TOKEN may ONLY be used by a core Studio App Admin
+          if (!effectiveUserGhToken) {
+            const isAdmin = await isStudioAppAdmin(user.email);
             if (!isAdmin) {
-              sendJson(res, 403, { error: 'Only an existing vault Admin may provision repositories with the server GitHub token. Supply your own GitHub token or create a Private Cloud Vault.' }, corsOrigin);
+              sendJson(res, 403, {
+                error: 'Sign in with GitHub to create a private repository in your GitHub account, or choose Cloud Archive.',
+                code: 'GITHUB_LOGIN_REQUIRED',
+              }, corsOrigin);
               return;
             }
           }
-          const gh = userGhToken ? createGitHubClient({ token: userGhToken }) : github;
+
+          const gh = effectiveUserGhToken ? githubClientFactory({ token: effectiveUserGhToken }) : github;
           if (!gh || gh.hasToken === false) {
-            if (!existingRepo && !userGhToken && typeof store.putVaultFile === 'function') {
+            if (requestedStorage !== 'github' && !existingRepo && !effectiveUserGhToken && typeof store.putVaultFile === 'function') {
               useFirestoreStorage = true;
             } else {
-              sendJson(res, 503, { error: 'No GitHub token available to create a private repository. Connect a token or create a Private Cloud Vault.' }, corsOrigin);
+              sendJson(res, 403, {
+                error: 'Sign in with GitHub first to create a private GitHub repository.',
+                code: 'GITHUB_LOGIN_REQUIRED',
+              }, corsOrigin);
               return;
             }
           } else if (!targetRepo) {
             try {
               const created = await gh.createPrivateRepo({
                 name: repoName,
-                description: `Private hermetic family archive for ${title} (Family Tree Studio)`,
+                description: `Private family archive for ${title} (Family Tree Studio)`,
                 organization,
               });
               targetRepo = created.fullName;
               defaultBranch = created.defaultBranch || 'main';
               repoUrl = created.htmlUrl || `https://github.com/${targetRepo}`;
             } catch (err) {
-              // If using server fine-grained PAT (which lacks Administration:Write), fall back seamlessly to isolated Firestore Cloud Vault!
-              if (!userGhToken && (err.status === 403 || err.status === 404) && typeof store.putVaultFile === 'function') {
+              if (requestedStorage !== 'github' && !effectiveUserGhToken && (err.status === 403 || err.status === 404) && typeof store.putVaultFile === 'function') {
                 useFirestoreStorage = true;
               } else {
-                const scopeHint = err.status === 403 || err.status === 404
-                  ? ' The attached GitHub token is scoped to existing repositories only (lacks repository creation permission).'
+                const isExists = err.status === 422;
+                const scopeHint = (!isExists && (err.status === 403 || err.status === 404))
+                  ? ' Sign in with GitHub (with repository permission) to create a new private repository.'
                   : '';
-                sendJson(res, err.status === 422 ? 422 : 403, {
-                  error: `Could not create private GitHub repo "${repoName}": ${err.message}.${scopeHint}`,
-                  code: 'REPO_CREATE_FAILED',
+                sendJson(res, isExists ? 422 : 403, {
+                  error: isExists
+                    ? `A GitHub repository named "${repoName}" already exists on that account. Pick a different repository name.`
+                    : `Could not create private GitHub repository "${repoName}": ${err.message}.${scopeHint}`,
+                  code: isExists ? 'REPO_ALREADY_EXISTS' : 'REPO_CREATE_FAILED',
                 }, corsOrigin);
                 return;
               }
@@ -657,11 +1094,11 @@ export function createBridgeHandler({
             if (typeof store.findVaultByRepo === 'function') {
               const boundAfterCreate = await store.findVaultByRepo(targetRepo);
               if (boundAfterCreate) {
-                sendJson(res, 409, { error: `GitHub repository "${targetRepo}" is already attached to an existing private family vault.` }, corsOrigin);
+                sendJson(res, 409, { error: `GitHub repository "${targetRepo}" is already attached to an existing private archive.` }, corsOrigin);
                 return;
               }
             }
-            for (const f of repoFiles) {
+            for (const f of normalizedRepoFiles) {
               const safe = safeVaultPath(f?.path);
               if (!safe) continue;
               await gh.putFile(targetRepo, defaultBranch, safe, {
@@ -671,13 +1108,24 @@ export function createBridgeHandler({
               });
               committed++;
             }
+            if (effectiveUserGhToken) {
+              sealedVaultGhToken = sealSecret(effectiveUserGhToken);
+              vaultGhOwner = String(targetRepo.split('/')[0] || '');
+              if (headerGhToken && !savedGhToken && typeof store.saveGithubConnection === 'function') {
+                await store.saveGithubConnection(user.email, {
+                  login: vaultGhOwner,
+                  avatarUrl: '',
+                  encryptedToken: sealedVaultGhToken,
+                });
+              }
+            }
           }
         }
 
         if (useFirestoreStorage) {
           targetRepo = `firestore://${vaultId}`;
           repoUrl = '';
-          for (const f of repoFiles) {
+          for (const f of normalizedRepoFiles) {
             const safe = safeVaultPath(f?.path);
             if (!safe) continue;
             await store.putVaultFile(vaultId, safe, {
@@ -701,6 +1149,8 @@ export function createBridgeHandler({
           admins,
           invites,
           createdBy: user.email,
+          encryptedGithubToken: sealedVaultGhToken,
+          githubOwner: vaultGhOwner,
         });
 
         sendJson(res, 201, {
@@ -730,6 +1180,7 @@ export function createBridgeHandler({
       if (!membership) { sendJson(res, 403, { error: 'You are not allowlisted for this private family archive.' }, corsOrigin); return; }
 
       const fsVault = isFirestoreVault(vault);
+      const vaultGh = resolveVaultGitHubClient(vault);
 
       if (method === 'GET' && subPath.startsWith('file/')) {
         const rel = safeVaultPath(subPath.slice(5));
@@ -738,13 +1189,13 @@ export function createBridgeHandler({
         if (fsVault) {
           file = await store.getVaultFile(vaultId, rel);
         } else {
-          if (github?.hasToken === false) {
+          if (!vaultGh || vaultGh.hasToken === false) {
             sendJson(res, 503, {
-              error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet. Ask a vault Admin to connect a fine-grained GitHub token scoped to this archive.',
+              error: 'GitHub repository access is not connected for this archive yet. Ask a vault Admin to reconnect GitHub.',
             }, corsOrigin);
             return;
           }
-          file = await github.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
+          file = await vaultGh.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
         }
         res.writeHead(200, {
           ...SECURITY_HEADERS,
@@ -818,14 +1269,18 @@ export function createBridgeHandler({
             autoMerged = true;
           }
         } else {
+          if (!vaultGh || vaultGh.hasToken === false) {
+            sendJson(res, 503, { error: 'GitHub repository access is not connected for this archive yet.' }, corsOrigin);
+            return;
+          }
           const baseBranch = vault.defaultBranch || 'main';
-          const baseSha = await github.getBranchSha(vault.repo, baseBranch);
-          await github.createBranch(vault.repo, plan.branchName, baseSha);
+          const baseSha = await vaultGh.getBranchSha(vault.repo, baseBranch);
+          await vaultGh.createBranch(vault.repo, plan.branchName, baseSha);
           for (const c of plan.commits) {
-            await github.putFile(vault.repo, plan.branchName, c.path, c);
+            await vaultGh.putFile(vault.repo, plan.branchName, c.path, c);
           }
           try {
-            const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', plan.branchName);
+            const mfRaw = await vaultGh.getRawFile(vault.repo, 'tree.manifest.json', plan.branchName);
             const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
             manifest.files = manifest.files || { gedcom: 'tree.ged', patches: [], stories: [], pets: [], works: [], heirlooms: [], dna: [], relations: [], trips: [], events: [], portraits: {} };
             for (const c of plan.commits) {
@@ -834,12 +1289,18 @@ export function createBridgeHandler({
               if (!manifest.files[c.kind].includes(c.path)) manifest.files[c.kind].push(c.path);
             }
             manifest.files.portraits = { ...(manifest.files.portraits || {}), ...plan.portraitPaths };
-            await github.putFile(vault.repo, plan.branchName, 'tree.manifest.json', {
+            await vaultGh.putFile(vault.repo, plan.branchName, 'tree.manifest.json', {
               contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
               message: `manifest: register ${plan.commits.length} contribution file(s) from ${contributor.name}`,
             });
           } catch {}
-          pr = await github.openPullRequest(vault.repo, { title: plan.prTitle, body: plan.prBody, head: plan.branchName, base: baseBranch });
+          pr = await vaultGh.openPullRequest(vault.repo, { title: plan.prTitle, body: plan.prBody, head: plan.branchName, base: baseBranch });
+          if (body.autoMerge === true && membership.role === 'admin' && typeof vaultGh.mergePullRequest === 'function') {
+            try {
+              await vaultGh.mergePullRequest(vault.repo, pr.number, plan.prTitle);
+              autoMerged = true;
+            } catch {}
+          }
         }
 
         if (typeof store.appendAuditEvent === 'function') {
@@ -943,12 +1404,12 @@ export function createBridgeHandler({
             reportPath = candidateReportPath;
             reportCommitted = true;
           } catch {}
-        } else if (github && github.hasToken !== false) {
+        } else if (vaultGh && vaultGh.hasToken !== false) {
           if (shotMatch) {
             const ext = shotMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
             const candidateShotPath = `feedback/screenshots/${feedbackId}.${ext}`;
             try {
-              await github.putFile(vault.repo, baseBranch, candidateShotPath, {
+              await vaultGh.putFile(vault.repo, baseBranch, candidateShotPath, {
                 contentBase64: shotMatch[2].replace(/\s+/g, ''),
                 message: `feedback(${feedbackId}): attach screenshot from ${reporterName}\n\nCo-authored-by: ${reporterName} <${user.email}>`,
               });
@@ -971,7 +1432,7 @@ export function createBridgeHandler({
               screenshotPath,
               context,
             };
-            await github.putFile(vault.repo, baseBranch, candidateReportPath, {
+            await vaultGh.putFile(vault.repo, baseBranch, candidateReportPath, {
               contentUtf8: JSON.stringify(reportDoc, null, 2) + '\n',
               message: `feedback(${feedbackId}): ${category} report from ${reporterName}\n\nCo-authored-by: ${reporterName} <${user.email}>`,
             });
@@ -979,7 +1440,7 @@ export function createBridgeHandler({
             reportCommitted = true;
           } catch {}
 
-          if (typeof github.createIssue === 'function') {
+          if (typeof vaultGh.createIssue === 'function') {
             try {
               const ctxSummary = context?.humanSummary || `${context?.view?.name || 'unknown'} view`;
               const issueTitle = `[${category.toUpperCase()}] ${summary || message.slice(0, 72)}`;
@@ -994,7 +1455,7 @@ export function createBridgeHandler({
                 reportPath ? `**Structured Report:** \`${reportPath}\`` : '',
                 screenshotPath ? `**Screenshot:** \`${screenshotPath}\`` : '',
               ].filter(Boolean).join('\n');
-              const issue = await github.createIssue(vault.repo, {
+              const issue = await vaultGh.createIssue(vault.repo, {
                 title: issueTitle,
                 body: issueBody,
               });
@@ -1112,8 +1573,8 @@ export function createBridgeHandler({
       }
 
       if (method === 'POST' && subPath === 'direct-portrait') {
-        if (!fsVault && github?.hasToken === false) {
-          sendJson(res, 503, { error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet.' }, corsOrigin);
+        if (!fsVault && (!vaultGh || vaultGh.hasToken === false)) {
+          sendJson(res, 503, { error: 'GitHub repository access is not connected for this archive yet.' }, corsOrigin);
           return;
         }
         const body = await readJsonBody(req, 6 * 1024 * 1024);
@@ -1164,28 +1625,28 @@ export function createBridgeHandler({
             });
           } catch {}
         } else {
-          await github.putFile(vault.repo, baseBranch, relPath, {
+          await vaultGh.putFile(vault.repo, baseBranch, relPath, {
             contentBase64: dm[2],
             message: `media(${personId}): admin updated profile portrait (${actorName})\n\nCo-authored-by: ${actorName} <${user.email}>`,
           });
 
           try {
-            const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', baseBranch);
+            const mfRaw = await vaultGh.getRawFile(vault.repo, 'tree.manifest.json', baseBranch);
             const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
             manifest.files = manifest.files || {};
             manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
             if (manifest.files.portraitBundle) {
               try {
-                const pbRaw = await github.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
+                const pbRaw = await vaultGh.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
                 const pb = JSON.parse(pbRaw.buffer.toString('utf8'));
                 pb[personId] = dataUrl;
-                await github.putFile(vault.repo, baseBranch, manifest.files.portraitBundle, {
+                await vaultGh.putFile(vault.repo, baseBranch, manifest.files.portraitBundle, {
                   contentUtf8: JSON.stringify(pb, null, 2) + '\n',
                   message: `media(${personId}): sync portrait bundle thumbnail`,
                 });
               } catch {}
             }
-            await github.putFile(vault.repo, baseBranch, 'tree.manifest.json', {
+            await vaultGh.putFile(vault.repo, baseBranch, 'tree.manifest.json', {
               contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
               message: `manifest: update portrait reference for ${personId}`,
             });
@@ -1202,7 +1663,7 @@ export function createBridgeHandler({
       if (method === 'GET' && subPath === 'prs') {
         const prs = fsVault
           ? await store.listVaultPrs(vaultId, 'open')
-          : await github.listPullRequests(vault.repo, 'open');
+          : await vaultGh.listPullRequests(vault.repo, 'open');
         sendJson(res, 200, { prs }, corsOrigin);
         return;
       }
@@ -1223,7 +1684,7 @@ export function createBridgeHandler({
             await store.updateVaultPrState(vaultId, prNumber, { state: 'merged', reviewedBy: user.email, comment: body.comment || '' });
             result = { merged: true };
           } else {
-            result = await github.mergePullRequest(vault.repo, prNumber, body.comment || '');
+            result = await vaultGh.mergePullRequest(vault.repo, prNumber, body.comment || '');
           }
           if (typeof store.appendAuditEvent === 'function') {
             await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_merged', detail: `Approved & merged PR #${prNumber}` });
@@ -1233,7 +1694,7 @@ export function createBridgeHandler({
           if (fsVault) {
             await store.updateVaultPrState(vaultId, prNumber, { state: 'closed', reviewedBy: user.email, comment: body.comment || '' });
           } else {
-            await github.closePullRequest(vault.repo, prNumber);
+            await vaultGh.closePullRequest(vault.repo, prNumber);
           }
           if (typeof store.appendAuditEvent === 'function') {
             await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_closed', detail: `Declined/closed PR #${prNumber}` });

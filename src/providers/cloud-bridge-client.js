@@ -1,11 +1,10 @@
 /**
- * cloud-bridge-client.js — Browser Client for the Hermetic Auth & Auto-PR Cloud Run Bridge.
- * Connects Family Tree Studio to private GitHub family vaults without requiring relatives to
- * have GitHub accounts:
- * - Stores user-configured Bridge URL & session token cleanly
- * - Creates an authenticated fetcher compatible with loadVaultFromBaseUrl()!
- * - Submits Draft Baskets as incremental GitHub PRs
- * - Powers the in-app Admin PR Review Queue & Family Group / Invite Manager
+ * cloud-bridge-client.js — Browser Client for the Cloud Run Auth, Archive & GitHub Bridge.
+ * Connects Family Tree Studio to private cloud archives and private GitHub repositories:
+ * - Stores user-configured server URL and session token
+ * - Creates an authenticated fetcher compatible with loadVaultFromBaseUrl()
+ * - Connects personal or organization GitHub accounts for private repo creation
+ * - Submits draft changes and powers the Admin Pull Request Queue & Invite Manager
  */
 
 const BRIDGE_CFG_KEY = 'fts_cloud_bridge_cfg_v1';
@@ -156,6 +155,46 @@ export class CloudBridgeClient {
 
   async getVaultCapabilities() {
     return this._apiJson('/api/vaults/capabilities');
+  }
+
+  async getGitHubStatus() {
+    return this._apiJson('/api/github/status');
+  }
+
+  async initGitHubOAuthPopup() {
+    return this._apiJson('/api/github/oauth/init', { method: 'POST', body: '{}' });
+  }
+
+  async startGitHubDeviceFlow(clientId = '') {
+    return this._apiJson('/api/github/device/start', {
+      method: 'POST',
+      body: JSON.stringify(clientId ? { clientId } : {}),
+    });
+  }
+
+  async pollGitHubDeviceFlow(flowId) {
+    return this._apiJson('/api/github/device/poll', {
+      method: 'POST',
+      body: JSON.stringify({ flowId }),
+    });
+  }
+
+  async connectGitHubToken(token) {
+    return this._apiJson('/api/github/connect', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async disconnectGitHub() {
+    return this._apiJson('/api/github/connect', { method: 'DELETE' });
+  }
+
+  async saveGitHubOAuthConfig({ clientId, clientSecret = '' }) {
+    return this._apiJson('/api/github/oauth-config', {
+      method: 'PUT',
+      body: JSON.stringify({ clientId, clientSecret }),
+    });
   }
 
   async createPrivateVault(payload, optionalGithubToken = '') {

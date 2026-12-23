@@ -630,7 +630,7 @@ function getNuclearRelatives(tree, pid) {
 }
 
 /**
- * Hermetic client-side graph union across multiple vaults using personal workspace Bridge Links.
+ * In-memory client-side graph union across multiple vaults using personal workspace Bridge Links.
  * Supports:
  *  - `same_person` anchors with configurable `conflictPolicy` & per-field `fieldOverrides`
  *  - Automatic nuclear-family co-merging (spouses, children & parents present in both trees)

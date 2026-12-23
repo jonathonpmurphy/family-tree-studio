@@ -8,12 +8,16 @@ on:
 
 jobs:
   test:
-    name: Unit, Security, Contrast & Privacy Guard Tests
+    name: Self-Service Audit, Privacy Guard, Unit Tests & Offline Bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run full test & privacy-guard suite
+      - name: Run zero-tie stranger self-service & privacy audit
+        run: npm run audit:self-service
+      - name: Run full unit, security & accessibility test suite
         run: npm test
+      - name: Verify standalone offline HTML bundle
+        run: npm run bundle

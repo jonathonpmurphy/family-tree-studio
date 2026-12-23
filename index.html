@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Family Tree Studio — Local-First Interactive Genealogy &amp; Archive Studio</title>
-  <meta name="description" content="Privacy-first, modular interactive GEDCOM family tree studio with portrait cards, animated trip replays, parallel timelines, Time Machine scrubber, contact & calendar utilities, and hermetic private vaults." />
+  <title>Family Tree Studio</title>
+  <meta name="description" content="Interactive GEDCOM family tree viewer, 3D migration map, poster builder, and private family archive." />
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%231E3F35'/%3E%3Cpath d='M12 18V10M12 11C12 8.5 9.5 7 7.5 6.5M12 11C12 8.5 14.5 7 16.5 6.5M12 14C10 13.5 8.5 12.5 7.5 11.5M12 14C14 13.5 15.5 12.5 16.5 11.5' stroke='%23F5EBD0' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='7.2' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='16.8' cy='6.4' r='1.4' fill='%23D4B263'/%3E%3Ccircle cx='12' cy='5.2' r='1.4' fill='%23D4B263'/%3E%3C/svg%3E" />
   <link id="app-apple-icon" rel="apple-touch-icon" href="" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.26.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.27.0" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -26,14 +26,14 @@
         <div id="svg-transform-layer" class="svg-transform-layer"></div>
       </div>
       <div id="live-map-layer" class="live-map-layer hidden" aria-label="Interactive 3D Migration Map"></div>
-      <div id="photo-wall-layer" class="photo-wall-layer hidden" aria-label="Living Photo Wall — Faces Across Time"></div>
+      <div id="photo-wall-layer" class="photo-wall-layer hidden" aria-label="Living Photo Wall"></div>
     </main>
 
-    <!-- Floating Top HUD (Single serene row on desktop & mobile) -->
+    <!-- Floating Top HUD -->
     <header class="hud-top" role="banner">
-      <!-- Brand + Clickable Multi-Tree Vault Switcher + Privacy Lock -->
+      <!-- Brand + Multi-Tree Switcher + Privacy Badge -->
       <div class="hud-island brand-island">
-        <button id="brand-switcher-btn" class="brand-lockup brand-switcher-btn" type="button" title="Switch family tree or open a private archive vault">
+        <button id="brand-switcher-btn" class="brand-lockup brand-switcher-btn" type="button" title="Switch family tree or open a private archive">
           <span class="brand-emblem" aria-hidden="true">
             <svg id="brand-emblem-svg" width="20" height="20" viewBox="0 0 24 24" fill="none">
               <path d="M5 19C7 11 12 6 19 5C18 12 13 17 5 19Z" stroke="currentColor" stroke-width="1.7" fill="rgba(212,178,99,0.25)"/>
@@ -43,16 +43,16 @@
           </span>
           <div class="brand-copy">
             <h1 class="brand-title">Family Tree<span class="hide-xs"> Studio</span> <span class="brand-caret" aria-hidden="true">▾</span></h1>
-            <span id="tree-meta-sub" class="brand-sub">Loading vault…</span>
+            <span id="tree-meta-sub" class="brand-sub">Loading tree…</span>
           </div>
         </button>
-        <button id="privacy-badge-btn" class="privacy-chip" type="button" title="100% browser-local — your file never leaves your device">
+        <button id="privacy-badge-btn" class="privacy-chip" type="button" title="Local mode: your tree stays in your browser">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           <span class="privacy-label">Local</span>
         </button>
       </div>
 
-      <!-- Command Search Pill (Desktop inline; Mobile opens crisp top overlay) -->
+      <!-- Search Pill -->
       <div class="hud-island search-island" id="search-island" role="search">
         <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
         <input id="person-search" type="search" autocomplete="off" placeholder="Search by name, nickname, year, or place…" aria-label="Search people in family tree" />
@@ -69,14 +69,14 @@
 
         <input id="ged-file-input" type="file" accept=".ged,.gedcom,text/plain" class="sr-only" />
         <input id="media-folder-input" type="file" webkitdirectory directory multiple accept="image/*" class="sr-only" />
-        <button id="open-ged-btn" class="btn-pill btn-pill-primary" type="button" title="Start a new tree, import Spreadsheet + Pets, open .GED, or host in Private Cloud">
+        <button id="open-ged-btn" class="btn-pill btn-pill-primary" type="button" title="Start a new tree, import a spreadsheet, open a .ged file, or host a private archive">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           <span class="btn-label-open">New / Open Tree</span>
         </button>
 
-        <!-- Organized Explore Menu (Story & Time, Research & Insights, Family Tools & Vaults) -->
+        <!-- Explore Menu -->
         <div class="menu-anchor" id="insights-menu-wrap">
-          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Trips, Timelines, Time Machine, Showcase, Pulse & Family Utilities">
+          <button id="insights-btn" class="btn-pill btn-pill-ghost" type="button" aria-haspopup="true" aria-expanded="false" title="Trips, timelines, Time Machine, Showcase, Medical Card, and Utilities">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
             <span class="hide-sm">Explore</span>
             <span id="health-score-chip" class="score-dot">9.4</span>
@@ -87,42 +87,42 @@
               <span class="popover-icon">🎂</span>
               <span class="popover-copy">
                 <strong>Family Pulse &amp; On This Day</strong>
-                <span>Today's history, upcoming birthdays &amp; anniversaries</span>
+                <span>Upcoming birthdays, anniversaries &amp; historical dates</span>
               </span>
             </button>
             <button id="open-showcase-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🎬</span>
               <span class="popover-copy">
                 <strong>Family Showcase</strong>
-                <span>Films, TV credits, music, publications &amp; playable clips</span>
+                <span>Films, TV credits, music, publications &amp; awards</span>
               </span>
             </button>
             <button id="open-trips-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🗺️</span>
               <span class="popover-copy">
                 <strong>Animated Trip Replay</strong>
-                <span>Bilbo's Hobbit Quest &amp; animated life journeys</span>
+                <span>Interactive route replays &amp; life journeys</span>
               </span>
             </button>
             <button id="open-group-timeline-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">⏳</span>
               <span class="popover-copy">
                 <strong>Multi-Person Story Timeline</strong>
-                <span>Parallel shared-years lifelines &amp; storybook</span>
+                <span>Compare parallel lifespans &amp; overlapping years</span>
               </span>
             </button>
             <button id="toggle-time-machine-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧭</span>
               <span class="popover-copy">
                 <strong>Time Machine Scrubber</strong>
-                <span>Slide any year to see who was alive &amp; world history</span>
+                <span>Slide any year to see who was living &amp; historical events</span>
               </span>
             </button>
             <button id="open-theater-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🎞️</span>
               <span class="popover-copy">
                 <strong>Heirloom Theater (TV Mode)</strong>
-                <span>Ambient full-screen portrait &amp; story slideshow</span>
+                <span>Full-screen portrait &amp; story slideshow</span>
               </span>
             </button>
 
@@ -132,7 +132,7 @@
               <span class="popover-icon">🩺</span>
               <span class="popover-copy">
                 <strong>Tree Health Audit</strong>
-                <span>Source coverage &amp; date anomaly check</span>
+                <span>Source coverage &amp; date checks</span>
               </span>
               <span id="health-menu-score" class="score-pill">9.4/10</span>
             </button>
@@ -140,123 +140,123 @@
               <span class="popover-icon">❤️</span>
               <span class="popover-copy">
                 <strong>Family Medical History Card</strong>
-                <span>Doctor-ready ages, causes of death &amp; print sheet</span>
+                <span>Printable summary of ages, causes &amp; conditions</span>
               </span>
             </button>
             <button id="open-kinship-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🌿</span>
               <span class="popover-copy">
                 <strong>Kinship Finder</strong>
-                <span>Trace the exact link between any 2 people</span>
+                <span>Trace the relationship between any two people</span>
               </span>
             </button>
             <button id="open-origins-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🌍</span>
               <span class="popover-copy">
                 <strong>Ancestral Origins &amp; DNA</strong>
-                <span>Countries, U.S. states &amp; heritage breakdown</span>
+                <span>Countries, states &amp; heritage summary</span>
               </span>
             </button>
             <button id="open-veterans-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🎖️</span>
               <span class="popover-copy">
                 <strong>Veterans &amp; Family Echoes</strong>
-                <span>Military roll, longevity &amp; shared callings</span>
+                <span>Military service, longevity &amp; shared occupations</span>
               </span>
             </button>
             <button id="open-quests-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧩</span>
               <span class="popover-copy">
                 <strong>Family Quests &amp; Trivia</strong>
-                <span>Kids' scavenger hunt &amp; interactive family games</span>
+                <span>Scavenger hunt &amp; family history trivia</span>
               </span>
             </button>
 
             <div class="popover-divider"></div>
-            <div class="popover-eyebrow">Import, Sync, Apps &amp; Vaults</div>
+            <div class="popover-eyebrow">Import, Sync &amp; Archives</div>
             <button id="open-sheet-import-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🌱</span>
               <span class="popover-copy">
-                <strong>Start, Import, or Host Tree</strong>
-                <span>Spreadsheet + Pets, Blank, .GED, or Private Cloud</span>
+                <strong>New or Open Family Tree</strong>
+                <span>Spreadsheet, Blank Tree, .GED, Cloud, or GitHub Repo</span>
               </span>
             </button>
             <button id="open-ancestry-sync-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🔄</span>
               <span class="popover-copy">
-                <strong>Safe Ancestry .GED Re-Sync</strong>
-                <span>Diff a fresh export while keeping 100% of sidecars</span>
+                <strong>Ancestry .GED Re-Sync</strong>
+                <span>Compare a new export while keeping stories &amp; photos</span>
               </span>
             </button>
             <button id="open-offline-zip-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">📦</span>
               <span class="popover-copy">
-                <strong>Complete Offline .ZIP Backup</strong>
-                <span>Hermetic heirloom bundle + offline viewer HTML</span>
+                <strong>Offline .ZIP Backup</strong>
+                <span>GEDCOM, stories, portraits &amp; standalone HTML viewer</span>
               </span>
             </button>
             <button id="open-integrations-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">☁️</span>
               <span class="popover-copy">
                 <strong>Account, Google Apps &amp; Review</strong>
-                <span>Sign in, Photos Picker, Docs/Sheets/Drive &amp; Review</span>
+                <span>Sign in, Calendar birthdays, Docs/Sheets &amp; review queue</span>
               </span>
             </button>
             <button id="open-qr-share-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">📱</span>
               <span class="popover-copy">
-                <strong>Share &amp; Generate QR Code</strong>
-                <span>Extensible QR for cards, views &amp; multi-tree links</span>
+                <strong>Share &amp; QR Code</strong>
+                <span>Printable QR codes for cards, posters &amp; views</span>
               </span>
             </button>
             <button id="open-events-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🎉</span>
               <span class="popover-copy">
-                <strong>Family Events &amp; Live Albums</strong>
-                <span>Paperless Post / Evite CSV &amp; Google Photos guide</span>
+                <strong>Family Events &amp; Albums</strong>
+                <span>Event guest lists &amp; shared photo albums</span>
               </span>
             </button>
             <button id="open-utilities-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🧰</span>
               <span class="popover-copy">
-                <strong>Contacts, vCard, LinkedIn &amp; EXIF</strong>
-                <span>Export/import .vcf, LinkedIn PDF, Calendar &amp; Audit</span>
+                <strong>Contacts, vCard, .abbu &amp; EXIF</strong>
+                <span>Apple/Google contacts, LinkedIn text &amp; photo metadata</span>
               </span>
             </button>
             <button id="open-drafts-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">📝</span>
               <span class="popover-copy">
-                <strong>Pending Shares &amp; Export .GED</strong>
-                <span>Saved edits, family review &amp; merged tree export</span>
+                <strong>Pending Edits &amp; Export .GED</strong>
+                <span>Review staged changes &amp; export merged GEDCOM</span>
               </span>
               <span id="draft-count-pill" class="score-pill hidden">0</span>
             </button>
             <button id="open-vaults-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🔐</span>
               <span class="popover-copy">
-                <strong>Trees, Federation &amp; Invites</strong>
-                <span>Switch/join trees, anchors, conflicts &amp; audit log</span>
+                <strong>Trees, Combine &amp; Invites</strong>
+                <span>Switch or combine trees &amp; manage member access</span>
               </span>
             </button>
             <button id="open-tour-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">✨</span>
               <span class="popover-copy">
                 <strong>Guided Walkthrough</strong>
-                <span>Animated cursor tour of all studio controls (?)</span>
+                <span>Interactive tour of main controls (?)</span>
               </span>
             </button>
             <button id="open-feedback-menu-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">💬</span>
               <span class="popover-copy">
-                <strong>Send Feedback &amp; Screenshot</strong>
-                <span>Auto-captures your screen, circle issues &amp; page context</span>
+                <strong>Send Feedback</strong>
+                <span>Attach an annotated screenshot &amp; page details</span>
               </span>
             </button>
             <a id="open-guide-link" class="popover-item" href="./guide.html" target="_blank" rel="noopener" role="menuitem" style="text-decoration:none">
               <span class="popover-icon">📖</span>
               <span class="popover-copy">
-                <strong>Feature Guide &amp; Search Index</strong>
-                <span>Visual walkthrough, screenshots, accounts &amp; FAQ</span>
+                <strong>Documentation &amp; Feature Guide</strong>
+                <span>Visual guide, workflows &amp; searchable feature index</span>
               </span>
             </a>
           </div>
@@ -275,12 +275,12 @@
             <span class="hide-sm">Export</span>
           </button>
           <div id="export-dropdown" class="glass-popover popover-right hidden" role="menu">
-            <div class="popover-eyebrow">Export Framed Poster (100% Local)</div>
+            <div class="popover-eyebrow">Export Poster &amp; Backup</div>
             <button id="export-poster-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🖼️</span>
               <span class="popover-copy">
-                <strong>24×36 Archival Wall Poster (.SVG)</strong>
-                <span>Museum frame, family crest, stats &amp; scannable QR</span>
+                <strong>24×36 Wall Poster (.SVG)</strong>
+                <span>Framed print layout with crest, stats &amp; QR code</span>
               </span>
             </button>
             <button id="export-svg-btn" class="popover-item" type="button" role="menuitem">
@@ -289,7 +289,7 @@
               </span>
               <span class="popover-copy">
                 <strong>Vector Diagram (.SVG)</strong>
-                <span>Infinite resolution for print shops</span>
+                <span>Scalable vector file for large-format printing</span>
               </span>
             </button>
             <button id="export-png-btn" class="popover-item" type="button" role="menuitem">
@@ -298,7 +298,7 @@
               </span>
               <span class="popover-copy">
                 <strong>High-Res Image (.PNG)</strong>
-                <span>Crisp print-ready raster for framing</span>
+                <span>Print-ready image for framing or sharing</span>
               </span>
             </button>
             <button id="export-pdf-btn" class="popover-item" type="button" role="menuitem">
@@ -307,39 +307,39 @@
               </span>
               <span class="popover-copy">
                 <strong>Print / Save as PDF</strong>
-                <span>Clean full-page framed print sheet</span>
+                <span>Full-page framed print sheet</span>
               </span>
             </button>
             <div class="popover-divider"></div>
             <button id="export-zip-btn" class="popover-item" type="button" role="menuitem">
               <span class="popover-icon">🗜️</span>
               <span class="popover-copy">
-                <strong>Complete Offline Archive (.zip)</strong>
-                <span>Self-contained GEDCOM, stories, sidecars &amp; offline HTML viewer</span>
+                <strong>Offline Archive (.zip)</strong>
+                <span>GEDCOM, stories, portraits &amp; standalone HTML viewer</span>
               </span>
             </button>
           </div>
         </div>
 
-        <!-- 1-Tap Documentation & Feature Guide Button -->
-        <a id="open-guide-btn" class="btn-pill btn-pill-ghost icon-action-link" href="./guide.html" target="_blank" rel="noopener" title="Documentation &amp; Feature Guide — Visual walkthrough, screenshots &amp; searchable index" aria-label="Documentation &amp; Feature Guide">
+        <!-- Documentation & Feature Guide Button -->
+        <a id="open-guide-btn" class="btn-pill btn-pill-ghost icon-action-link" href="./guide.html" target="_blank" rel="noopener" title="Documentation &amp; Feature Guide" aria-label="Documentation &amp; Feature Guide">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span class="hide-sm">Docs</span>
         </a>
 
-        <!-- 1-Tap In-App Feedback & Auto-Screenshot Button -->
-        <button id="open-feedback-btn" class="icon-action" type="button" title="Send Feedback or Report Issue (Shift+F) — Auto-captures screen & page context" aria-label="Send Feedback">
+        <!-- In-App Feedback Button -->
+        <button id="open-feedback-btn" class="icon-action" type="button" title="Send Feedback or Report Issue (Shift+F)" aria-label="Send Feedback">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
         </button>
 
-        <!-- Dedicated Categorized & Role-Aware Settings Hub (Gear Icon) -->
-        <button id="open-settings-btn" class="icon-action" type="button" title="Settings — Crest, Favicon, Theme, Privacy & Admin Controls" aria-label="Studio Settings">
+        <!-- Settings Hub -->
+        <button id="open-settings-btn" class="icon-action" type="button" title="Settings: Theme, Crest, Privacy &amp; Access" aria-label="Studio Settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
     </header>
 
-    <!-- Subtle Floating Context Strip (Breadcrumbs + Multi-Tree Layer Pill + Kinship Path + Family Pulse + Shire Demo Pill) -->
+    <!-- Context Strip -->
     <div class="hud-sub-strip">
       <div id="breadcrumb-pill" class="context-pill hidden" aria-label="Focus navigation history">
         <button id="history-back-btn" class="crumb-back" type="button" title="Return to previous focus person">
@@ -366,14 +366,14 @@
 
       <div id="media-match-pill" class="demo-pill media-pill hidden" aria-label="Companion media folder prompt">
         <span class="media-pill-icon" aria-hidden="true">📷</span>
-        <span id="media-match-text" class="demo-text"><strong>0 media links</strong> <span class="hide-xs">— attach RootsMagic / local photos</span></span>
+        <span id="media-match-text" class="demo-text"><strong>0 media links</strong> <span class="hide-xs">· attach local photos folder</span></span>
         <button id="media-match-btn" class="demo-action" type="button">Load Photos Folder</button>
         <button id="media-match-dismiss" class="demo-close" type="button" aria-label="Dismiss photos prompt">✕</button>
       </div>
 
       <div id="demo-banner" class="demo-pill">
         <span class="demo-dot" aria-hidden="true"></span>
-        <span class="demo-text"><strong>Shire Vault</strong> <span class="hide-xs">— tap any portrait, or</span></span>
+        <span class="demo-text"><strong>Shire Demo</strong> <span class="hide-xs">· click any portrait, or</span></span>
         <button id="banner-trip-btn" class="demo-action demo-action-subtle" type="button">▶ Hobbit Trip</button>
         <button id="banner-upload-btn" class="demo-action" type="button">+ Start Your Tree</button>
         <button id="dismiss-banner-btn" class="demo-close" type="button" aria-label="Dismiss demo notice">✕</button>
@@ -737,8 +737,8 @@
       <div class="drop-icon-ring">
         <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
-      <h2>Drop your Spreadsheet (<code>.csv</code> / <code>.xlsx</code>), <code>.ged</code>, or family photos</h2>
-      <p>Parsed 100% locally in your browser — drop People + Pets CSVs, an Excel workbook, or a <code>.ged</code> alongside photos.</p>
+      <h2>Drop a spreadsheet (<code>.csv</code> / <code>.xlsx</code>), <code>.ged</code> file, or photos</h2>
+      <p>Drop People and Pets CSVs, an Excel workbook, or a <code>.ged</code> file alongside family photos.</p>
     </div>
   </div>
 
@@ -813,7 +813,7 @@
         <button id="vault-gate-open-ged" class="btn-pill btn-pill-secondary" type="button">+ Start or Open Your Tree</button>
         <button id="vault-gate-demo-btn" class="tour-skip-link" type="button">Explore Shire Demo Instead →</button>
       </div>
-      <p class="vault-gate-note">Hermetic privacy: files stream exclusively to allowlisted family members — zero public indexing.</p>
+      <p class="vault-gate-note">Access is restricted to invited family members and is not indexed publicly.</p>
     </div>
   </div>
 
@@ -850,6 +850,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.26.0"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.27.0"></script>
 </body>
 </html>

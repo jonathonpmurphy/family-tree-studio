@@ -437,7 +437,7 @@ export function openAncestrySyncModal({ tree, registry, bridge, openModal, close
 
   const host = openModal(
     '🔄 Safe Ancestry .GED Re-Sync & Reconciliation',
-    `Compare a new GEDCOM export against “${activeVault?.label || tree.meta?.treeName || 'Active Tree'}” while preserving 100% of studio sidecars.`,
+    `Compare a new GEDCOM export against “${activeVault?.label || tree.meta?.treeName || 'Active Tree'}” while keeping your portraits, stories, pets, and trips intact.`,
     body
   );
 
@@ -466,11 +466,11 @@ export function openAncestrySyncModal({ tree, registry, bridge, openModal, close
           </div>
 
           <div style="font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(30,63,53,0.08);margin-bottom:10px">
-            <strong>🛡️ Sidecar Protection Verified (100% Preserved):</strong><br/>
+            <strong>🛡️ Studio Sidecars Preserved:</strong><br/>
             ${s.portraits} portraits · ${s.stories} stories · ${s.works} works/media credits · ${s.pets} pets · ${s.heirlooms} heirlooms · ${s.trips} trips · ${s.preferredNames} preferred names · ${s.patchEvents} studio life patches
             ${diff.orphanedSidecars.length > 0
               ? `<div style="margin-top:6px;color:#b45309"><strong>⚠️ ${diff.orphanedSidecars.length} sidecar(s) reference removed IDs:</strong> ${diff.orphanedSidecars.slice(0, 5).map(o => `${esc(o.name)} (${esc(o.id)}${o.suggestedNewId ? ` → auto-remap to ${esc(o.suggestedNewId)}` : ''})`).join('; ')}</div>`
-              : `<div style="margin-top:4px;color:var(--accent)"><strong>Zero orphaned sidecars detected!</strong></div>`}
+              : `<div style="margin-top:4px;color:var(--accent)"><strong>No orphaned sidecars detected.</strong></div>`}
           </div>
 
           ${diff.addedPeople.length > 0 ? `

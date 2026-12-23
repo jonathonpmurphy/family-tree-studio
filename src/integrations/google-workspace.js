@@ -411,7 +411,7 @@ export async function signInWithFirebaseGoogle() {
     }
   }
   if (!firebaseState.auth || !firebaseState.modAuth) {
-    throw new Error('Firebase Auth is only active on the hosted Cloud Run app (family-tree-studio.cloud.run).');
+    throw new Error('Google Sign-In requires a configured Cloud Run / Firebase backend. In static browser mode, use GitHub Repo (browser-direct) or This Browser.');
   }
   const provider = new firebaseState.modAuth.GoogleAuthProvider();
   try {
@@ -884,9 +884,9 @@ export function cleanBirthdaySubjectName(summary) {
   if (/^(plan|buy|get|order|shop|send|mail|wrap|pick\s+up|make|bake|book|rsvp)\b/i.test(s)) return '';
   // Strip emoji prefixes/suffixes
   s = s.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  // 1) Strip LEADING "Happy Birthday to Mom", "Birthday: Sherry", "B-day - Dad", "HBD Scott" FIRST!
+  // 1) Strip LEADING "Happy Birthday to Mom", "Birthday: Martha", "B-day - Dad", "HBD Arthur"
   s = s.replace(/^(?:happy\s+)?(?:birth\s*days?|b['’.\-\s]?days?|hbd)\s*(?:[-–—:,!]+|\b(?:to|for|of)\b)?\s*/i, '').trim();
-  // 2) Strip TRAILING birthday / ordinal / age markers ("Mom's 60th Birthday", "Arthur's birthday", "Sam’s B-day!", "Olivia turns 6", "Mom's 60th")
+  // 2) Strip TRAILING birthday / ordinal / age markers ("Mom's 60th Birthday", "Arthur's birthday", "Sam’s B-day!", "Clara turns 6", "Mom's 60th")
   s = s.replace(/\s*\((?:birth\s*day|b['’.\-\s]?day|\d{1,3}(?:st|nd|rd|th)?)\)\s*$/i, '').trim();
   s = s.replace(/\s+[-–—:]?\s*(?:\d{1,3}(?:st|nd|rd|th)\s+)?(?:happy\s+)?(?:birth\s*days?|b['’.\-\s]?days?|hbd)\b.*$/i, '').trim();
   s = s.replace(/(['’]s?)\s+\d{1,3}(?:st|nd|rd|th)?\s*(?:birth\s*days?|b['’.\-\s]?days?)?\b.*$/i, '$1').trim();
@@ -962,7 +962,7 @@ export function parseBirthdayEventRecord(ev, calendarMeta = {}, bulkSyncYears = 
   const name = cleanBirthdaySubjectName(summary);
   if (!name || name.length < 2) return null;
 
-  // Also catch bare-name annual recurring all-day events (e.g. yearly all-day "Mom" or "Sherry Stickney")
+  // Also catch bare-name annual recurring all-day events (e.g. yearly all-day "Mom" or "Martha Vance")
   let matchesKnownAnnualRelative = false;
   if (!explicitBirthdayMarker && isAnnualAllDayEvent(ev)) {
     const nNorm = normBdayToken(name);
@@ -994,7 +994,7 @@ export function parseBirthdayEventRecord(ev, calendarMeta = {}, bulkSyncYears = 
     }
   }
 
-  // 2) Explicit ordinal age or "turns N" in title ("Clara's 4th Birthday", "Mom's 60th", "Olivia turns 6")
+  // 2) Explicit ordinal age or "turns N" in title ("Clara's 4th Birthday", "Mom's 60th", "Leo turns 6")
   if (!verifiedYear) {
     const ordMatch = summary.match(/\b(\d{1,3})(?:st|nd|rd|th)\s*(?:birth\s*days?|b['’.\-\s]?days?)?\b/i)
       || summary.match(/\bturns\s+(\d{1,3})\b/i);
@@ -1070,7 +1070,7 @@ function dedupeCalendarBirthdays(records) {
  * Resolves who the signed-in calendar owner is inside `tree`, using:
  *   1) Explicit `selfPersonId` ("✓ That's Me" or vault membership personId)
  *   2) Firebase / Google display name match (e.g. "Claire Sullivan")
- *   3) Email local-part + optional birth-year match (e.g. "csullivan1985@example.com" -> Claire Paige Sullivan, b. 1985)
+ *   3) Email local-part + optional birth-year match (e.g. "csullivan1987@example.com" -> Claire Ruth Sullivan, b. 1987)
  */
 export function resolveSelfPersonInTree(tree, opts = {}) {
   if (!tree?.individuals) return null;
@@ -1129,8 +1129,8 @@ export function resolveSelfPersonInTree(tree, opts = {}) {
 }
 
 /**
- * Resolves kinship calendar titles ("Mom", "Dad", "Hubby", "Brother", "Grandma Stickney", "Pap", "Aunt Chelsea")
- * relative to `selfPerson` in the family tree!
+ * Resolves kinship calendar titles ("Mom", "Dad", "Hubby", "Brother", "Grandma Vance", "Pap", "Aunt Helen")
+ * relative to `selfPerson` in the family tree.
  */
 export function resolveKinshipBirthdayTarget(tree, calName, selfPerson) {
   if (!tree || !selfPerson || !calName) return null;
@@ -1181,7 +1181,7 @@ export function resolveKinshipBirthdayTarget(tree, calName, selfPerson) {
     if (daus.length === 1) return { person: daus[0], relationLabel: `${selfFirst}’s Daughter` };
   }
 
-  // Grandparents ("Grandma", "Grandma Stickney", "Gram", "Grandpa", "Pap", "Pap Rodeheaver")
+  // Grandparents ("Grandma", "Grandma Vance", "Gram", "Grandpa", "Pap", "Pap Sullivan")
   const patParents = father ? getParentPair(father, tree.families, tree.individuals) : { father: null, mother: null };
   const matParents = mother ? getParentPair(mother, tree.families, tree.individuals) : { father: null, mother: null };
   const grandmas = [patParents.mother, matParents.mother].filter(Boolean);
@@ -1294,7 +1294,7 @@ function scorePersonMatch(calItem, person) {
       }
     }
 
-    // Single-token exact nickname/given/middle/alias match (e.g. "Sherry's Birthday", "Chelsea's Birthday", "Gene's Birthday")
+    // Single-token exact nickname/given/middle/alias match (e.g. "Martha's Birthday", "Helen's Birthday", "Arthur's Birthday")
     if (qToks.length === 1 || (sToks.length === 1 && stripped !== qNorm)) {
       const targetTok = sToks.length === 1 ? sFirst : qFirst;
       if (
@@ -1306,7 +1306,7 @@ function scorePersonMatch(calItem, person) {
       } else if (canonicalGiven(cFirst) === canonicalGiven(targetTok)) {
         best = Math.max(best, 56);
       } else if (cToks.slice(0, -1).includes(targetTok)) {
-        // Middle-name match (e.g. "Dale Eugene Rodeheaver" -> "Eugene")
+        // Middle-name match (e.g. "Arthur Eugene Sullivan" -> "Eugene")
         best = Math.max(best, 55);
       }
     }
@@ -1342,7 +1342,7 @@ export function matchCalendarBirthdaysToTree(tree, calBirthdays = [], opts = {})
   const notInTree = [];
 
   for (const item of calBirthdays) {
-    // 1) Try self-anchored kinship resolution first ("Mom's Birthday" -> Sherry Stickney when selfPerson is Ashley!)
+    // 1) Try self-anchored kinship resolution first ("Mom's Birthday" -> Martha Vance when selfPerson is Claire)
     const kinHit = selfPerson ? resolveKinshipBirthdayTarget(tree, item.name, selfPerson) : null;
 
     let bestPerson = kinHit?.person || null;
@@ -1531,7 +1531,7 @@ export async function importBirthdaysFromGoogleCalendar(tree, opts = {}, apiCall
     // Fallback cleanly to primary calendar if calendarList was skipped or unavailable
   }
 
-  // Build known-relative name lookup so annual recurring all-day events ("Mom", "Sherry", "Gene Rodeheaver") match too
+  // Build known-relative name lookup so annual recurring all-day events ("Mom", "Martha", "Arthur Sullivan") match too
   const knownNamesSet = new Set();
   for (const p of (tree?.list || Array.from(tree?.individuals?.values?.() || []))) {
     for (const nm of [p.name, p.preferredName, p.given, ...(p.nicknames || [])]) {

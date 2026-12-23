@@ -386,8 +386,8 @@ export const BLANK_PETS_CSV = PETS_TEMPLATE_HEADERS.join(',') + '\n';
 
 /**
  * Cleans a downloaded Google Sheets / Excel filename into a human-friendly tree title.
- * Example: "Ashley & Sherry's Family Tree Starter Sheet (Stickney _ Wynn) - 1. Family Tree (Edit Here).csv"
- *       -> "Ashley & Sherry's Family Tree (Stickney & Wynn)"
+ * Example: "Vance Family Tree Starter Sheet - 1. Family Tree (Edit Here).csv"
+ *       -> "Vance Family Tree"
  */
 export function cleanImportedSheetTitle(raw = '') {
   let s = String(raw || '').trim();
@@ -412,7 +412,7 @@ export function isPetsCsvTable(csvText = '') {
 }
 
 /**
- * Parses Tab 2 ("2. Family Pets") CSV/TSV rows and links every pet to its owners in `tree`!
+ * Parses Tab 2 ("2. Family Pets") CSV/TSV rows and links every pet to its owners in `tree`.
  */
 export function importPetsSheetToSidecar(petsCsvText, tree, refIdMap = {}) {
   const rows = parseCsvRows(petsCsvText);
@@ -473,7 +473,7 @@ export function importPetsSheetToSidecar(petsCsvText, tree, refIdMap = {}) {
       if (cands.includes(q)) return p.id;
     }
 
-    // 2) First + Last match (ignoring middle names, e.g. "Ashley Sayre" -> "Ashley Paige Sayre", "Jon Murphy" -> "Jonathon Patrick Murphy")
+    // 2) First + Last match (ignoring middle names, e.g. "Eleanor Vance" -> "Eleanor Ruth Vance")
     if (qToks.length >= 2) {
       const qFirst = qToks[0];
       const qLast = qToks[qToks.length - 1];
@@ -491,7 +491,7 @@ export function importPetsSheetToSidecar(petsCsvText, tree, refIdMap = {}) {
       }
     }
 
-    // 3) Unique single given/preferred/nickname match (e.g. "Olivia", "Owen", "Sherry", "Gene", "Chelsea", "Scott", "Phil")
+    // 3) Unique single given/preferred/nickname match (e.g. "Clara", "Arthur", "Art")
     if (qToks.length === 1) {
       const hits = people.filter(p => {
         const toks = [

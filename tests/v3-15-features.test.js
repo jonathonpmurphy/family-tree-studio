@@ -16,7 +16,7 @@ import {
 } from '../src/core/person-editor.js';
 import { parseCsvRows, importSheetToGedcom, SAMPLE_FAMILY_CSV } from '../src/core/sheet-importer.js';
 import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../src/core/gedcom-diff.js';
-import { buildHermeticVaultZip } from '../src/core/zip-exporter.js';
+import { buildOfflineVaultZip } from '../src/core/zip-exporter.js';
 import {
   applyVaultSidecars,
   suggestBridgeAnchors,
@@ -205,14 +205,14 @@ test('Safe Ancestry .ged Re-Sync diffs trees, auto-remaps changed IDs, and prese
   assert.ok(reconciled.individuals.has('@I99@'));
 });
 
-test('Complete Hermetic Offline Heirloom .ZIP builds valid PKZIP archive with GEDCOM, sidecars, and offline viewer', () => {
+test('Complete Offline Heirloom .ZIP builds valid PKZIP archive with GEDCOM, sidecars, and offline viewer', () => {
   const tree = parseGedcom(BASE_GED, 'sample.ged', { vaultId: 'alvarez' });
   applyVaultSidecars(tree, {
     stories: { '@I3@': [{ id: 's1', title: 'Test Story', body: 'Preserved offline.' }] },
     works: { '@I4@': [{ id: 'w1', title: 'Test Paper', kind: 'Publication', year: '2025' }] },
   });
 
-  const { zipBytes, filename, fileCount } = buildHermeticVaultZip(tree, { title: 'Alvarez Archive', vaultId: 'alvarez' });
+  const { zipBytes, filename, fileCount } = buildOfflineVaultZip(tree, { title: 'Alvarez Archive', vaultId: 'alvarez' });
   assert.ok(zipBytes instanceof Uint8Array);
   assert.ok(filename.endsWith('.zip'));
   assert.ok(fileCount >= 5);

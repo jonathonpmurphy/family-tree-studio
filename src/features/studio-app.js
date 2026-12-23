@@ -80,7 +80,7 @@ import { computeKinshipPath, computeLifeOverlap } from '../core/kinship-path.js'
 import { renderPhotoWallInto } from './photo-wall.js';
 import { buildFamilyPulse } from '../core/family-pulse.js';
 import { isFictionalShireTree, getHistoricalContextForSpan, getHistoricalContextForYear } from '../core/historical-context.js';
-import { buildHermeticVaultZip } from '../core/zip-exporter.js';
+import { buildOfflineVaultZip } from '../core/zip-exporter.js';
 import {
   initFirebaseFromServer,
   refreshFirebaseIdToken,
@@ -848,7 +848,7 @@ function updateMediaMatchPill() {
     return;
   }
   if (els.mediaMatchText) {
-    els.mediaMatchText.innerHTML = `<strong>${tree.stats.media.toLocaleString()} media links</strong> <span class="hide-xs">— attach RootsMagic / local folder</span>`;
+    els.mediaMatchText.innerHTML = `<strong>${tree.stats.media.toLocaleString()} media links</strong> <span class="hide-xs">· attach local photos folder</span>`;
   }
   els.mediaMatchPill.classList.remove('hidden');
 }
@@ -966,7 +966,7 @@ async function handleCompanionMediaFiles(fileList) {
 
   dismissedMediaPillVaults.add(tree.vaultId);
   updateMediaMatchPill();
-  showToast(`Matched ${stats.portraitsMatched} portrait(s) & ${stats.documentsMatched} scan(s) across ${stats.peopleMatched} people — rendering locally…`);
+  showToast(`Matched ${stats.portraitsMatched} portrait(s) and ${stats.documentsMatched} scan(s) across ${stats.peopleMatched} people.`);
 
   // Encode circular portrait data URLs in small async batches so SVG/PNG/PDF exports embed cleanly without UI jank
   const batchSize = 12;
@@ -990,8 +990,8 @@ async function handleCompanionMediaFiles(fileList) {
     if (state.selectedId && !els.inspector.classList.contains('hidden')) {
       openInspector(state.selectedId);
     }
-    const extra = stats.documentsMatched > 0 ? ` & ${stats.documentsMatched} document scan(s)` : '';
-    showToast(`Loaded ${encoded} portrait(s)${extra} across ${stats.peopleMatched} people — 100% browser-local!`);
+    const extra = stats.documentsMatched > 0 ? ` and ${stats.documentsMatched} document scan(s)` : '';
+    showToast(`Loaded ${encoded} portrait(s)${extra} across ${stats.peopleMatched} people.`);
   }
 }
 
@@ -3167,10 +3167,14 @@ async function unlockPrivateVaultById(vaultId, { memberRecord = null, linkSpec =
     return null;
   }
 
-  if (!silent) showToast(`Unlocking ${memberRecord?.title || vaultId}…`);
+  if (!silent) showToast(`Opening ${memberRecord?.title || vaultId}…`);
   const baseUrl = bridgeClient.vaultFileBaseUrl(vaultId);
-  const entry = await registry.loadRemoteVault(baseUrl, { fetcher: bridgeClient.getAuthFetcher() });
-  entry.kind = 'private';
+  const entry = await registry.loadRemoteVault(baseUrl, {
+    fetcher: bridgeClient.getAuthFetcher(),
+    vaultId,
+    kind: 'private',
+    repoUrl: memberRecord?.repoUrl || '',
+  });
   if (memberRecord?.title && entry.label === vaultId) entry.label = memberRecord.title;
   activateVaultEntry(entry, true);
 
@@ -3352,6 +3356,7 @@ function openIntegrationsHub(initialTab = 'account') {
     onHandlePickedFile: (file) => handleFileObject(file),
     onOpenDrafts: () => renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }),
     onJumpToFeedbackContext: jumpToFeedbackContext,
+    onLaunchNewTreeModal: (opts) => launchUnifiedNewTreeModal(opts),
   });
 }
 
@@ -3363,7 +3368,7 @@ function syncAccountBadge() {
     els.openAccountBtn.innerHTML = fb.user.photoURL
       ? `<img class="account-avatar-dot" src="${escHtml(fb.user.photoURL)}" alt="" /><span class="hide-sm">${escHtml(first)}</span>`
       : `<span class="score-dot" style="margin:0">${escHtml(first.slice(0, 2).toUpperCase())}</span><span class="hide-sm">${escHtml(first)}</span>`;
-    els.openAccountBtn.title = `Signed in as ${fb.user.email} — Account, Google Apps & PR Queue`;
+    els.openAccountBtn.title = `Signed in as ${fb.user.email} · Account, Google Apps & Review`;
   } else {
     els.openAccountBtn.innerHTML = `<svg id="account-btn-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span id="account-btn-label" class="hide-sm">Apps</span>`;
     els.openAccountBtn.title = 'Sign in with Google, connect Google Docs/Sheets/Calendar/Drive, or review family PRs';
@@ -3520,7 +3525,7 @@ function launchUnifiedNewTreeModal(opts = {}) {
 
 function guardDemoTreeEdit() {
   if (!isViewingDemoTree()) return false;
-  showToast('🌿 The Shire is a read-only public demo — start or import your own family tree to make edits!');
+  showToast('The Shire is a read-only demo. Start or import your own tree to make edits.');
   launchUnifiedNewTreeModal();
   return true;
 }
@@ -3579,9 +3584,9 @@ function openAncestrySync() {
 function downloadOfflineHeirloomZip() {
   if (!state.tree) return;
   const active = registry.getActive();
-  showToast('Packaging complete hermetic offline .ZIP heirloom backup…');
+  showToast('Preparing offline .zip archive…');
   try {
-    const { zipBytes, filename, fileCount } = buildHermeticVaultZip(
+    const { zipBytes, filename, fileCount } = buildOfflineVaultZip(
       state.tree,
       { title: active?.label || state.tree.meta?.treeName, vaultId: active?.id },
       active?.draft || {}
@@ -3595,7 +3600,7 @@ function downloadOfflineHeirloomZip() {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast(`📦 Downloaded ${filename} (${fileCount} files incl. offline-viewer.html)!`);
+    showToast(`Downloaded ${filename} (${fileCount} files including offline-viewer.html).`);
   } catch (err) {
     showToast(`Offline backup failed: ${err?.message || 'unknown error'}`);
   }

@@ -1,10 +1,8 @@
 /**
- * integrations-modal.js — Clean 3-Tab Integrations, Account & Admin PR Review Hub:
- *   1) Account, Private Vaults & Admin PR Review Queue (Firebase Google Sign-In + Firestore prefs + 1-click PR Approve/Merge)
- *   2) Google Workspace Apps (Docs Keepsake Book, Sheets Household Directory, Calendar Travel Import, Drive Picker)
- *      — strictly follows least-privilege GSI OAuth, in-memory token cache, branded .gsi-material-button,
- *        and mandatory role="dialog" Confirmation Modal before every mutating API call!
- *   3) Contacts & Calendar Quick Access (1-click jump to .vcf, .ics, Contacts Auditor & EXIF Scanner)
+ * integrations-modal.js — Account, Google Apps & Review Hub:
+ *   1) Account, GitHub Private Repositories & Admin Review Queue
+ *   2) Google Workspace Apps (Docs Keepsake Book, Sheets Household Directory, Calendar Birthdays & Travel, Drive Picker)
+ *   3) Contacts & Calendar Quick Access (.vcf, .ics, Contacts Auditor & EXIF Scanner)
  */
 
 import {
@@ -51,8 +49,8 @@ function summarizeGrantedCapabilities(scopes = []) {
 }
 
 /**
- * Renders a mandatory accessible confirmation modal (role="dialog" aria-modal="true")
- * before executing any mutating Google Workspace API call (creating/updating Docs or Sheets).
+ * Renders an accessible confirmation modal (role="dialog" aria-modal="true")
+ * before executing any mutating Google Workspace API call (creating or updating Docs or Sheets).
  */
 export function openWorkspaceConfirmDialog({ title, actionSummary, targetTitle, itemCountLabel, onConfirm }) {
   const existing = document.getElementById('ws-confirm-overlay');
@@ -127,6 +125,7 @@ export function renderIntegrationsModal({
   onHandlePickedFile,
   onOpenDrafts,
   onJumpToFeedbackContext,
+  onLaunchNewTreeModal,
 }) {
   let activeTab = initialTab;
   let authError = '';
@@ -152,14 +151,29 @@ export function renderIntegrationsModal({
   let feedbackInboxScope = 'vault'; // 'vault' | 'app'
   const feedbackBlobUrls = new Map(); // path -> objectURL
   let memberVaults = bridgeClient?.profile?.vaults || [];
+  let ghStatus = null;
+  let ghLoading = false;
 
   openModal(
     'Account, Google Apps & Review Hub',
-    'Sign in for synced preferences & private vaults, review family PRs & feedback screenshots, or connect Google Apps.',
+    'Sign in for synced preferences and private archives, manage GitHub repositories, review family updates, or connect Google Apps.',
     '<div id="integrations-modal-root"></div>'
   );
 
   const root = document.getElementById('integrations-modal-root');
+
+  async function refreshGitHubStatus() {
+    if (!bridgeClient?.isConfigured() || !bridgeClient.idToken || ghLoading) return;
+    ghLoading = true;
+    try {
+      ghStatus = await bridgeClient.getGitHubStatus();
+    } catch {
+      ghStatus = null;
+    } finally {
+      ghLoading = false;
+      draw();
+    }
+  }
 
   async function refreshOpenPrs() {
     const active = registry.getActive();
@@ -229,7 +243,7 @@ export function renderIntegrationsModal({
 
   function draw() {
     const fb = getFirebaseAuthState();
-    const projectId = fb.projectId || 'absolute-airfoil-03zd3';
+    const projectId = fb.projectId || '';
     const clientId = getSavedGoogleClientId();
     const serverOAuthReady = isServerConfiguredGoogleClientId();
     const wsAuthorized = hasValidAccessToken();
@@ -262,7 +276,7 @@ export function renderIntegrationsModal({
                   : `<div class="search-avatar" style="width:40px;height:40px;font-size:15px">${esc((fb.user.displayName || 'U').slice(0, 2).toUpperCase())}</div>`}
                 <div style="min-width:0">
                   <strong style="display:block;font-size:14px">${esc(fb.user.displayName)}</strong>
-                  <span style="font-size:12px;color:var(--ink-secondary)">${esc(fb.user.email)} · Firestore Prefs Synced</span>
+                  <span style="font-size:12px;color:var(--ink-secondary)">${esc(fb.user.email)} · Preferences Synced</span>
                 </div>
               </div>
               <button id="fb-signout-btn" class="btn-pill btn-pill-secondary" type="button">Sign Out</button>
@@ -272,10 +286,10 @@ export function renderIntegrationsModal({
             </div>` : ''}
           </div>`
         : `<div class="util-card">
-            <h3>🔐 Sign In for Synced Preferences &amp; Private Family Vaults</h3>
+            <h3>🔐 Sign In for Synced Preferences &amp; Private Family Archives</h3>
             <p>${fb.configured
-              ? 'Sign in with Google to sync your display preferences across devices, access allowlisted private vaults, and review family pull requests.'
-              : 'Running in 100% browser-local mode. Open the hosted Cloud Run app (<code>family-tree-studio.cloud.run</code>) to sign in with Google and sync preferences across devices.'}</p>
+              ? 'Sign in with Google to sync your display preferences across devices, open private family archives, create private GitHub repositories, and review family pull requests.'
+              : 'Running in static browser mode (no Cloud Run / Firebase backend configured). You can still create and open private GitHub repositories directly from + New / Open Tree → GitHub Repo, or deploy backend/server.mjs for multi-user Google Sign-In.'}</p>
             ${authError ? `<div class="ws-alert" role="alert">${esc(authError)}</div>` : ''}
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
               ${fb.configured ? renderGoogleBrandButtonHtml('fb-signin-btn', 'Sign in with Google') : ''}
@@ -285,18 +299,37 @@ export function renderIntegrationsModal({
             </div>
           </div>`;
 
-      // Admin PR Review Queue Section (strictly visible to Vault Admins only — dropped for Contributors/Viewers!)
+      const githubCardHtml = (fb.user && bridgeClient?.isConfigured()) ? `
+        <div class="util-card" style="margin-top:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>🐙 GitHub Private Repositories</h3>
+            <span class="sev-pill ${ghStatus?.connected ? 'sev-info' : ''}">${ghStatus?.connected ? `Connected · @${esc(ghStatus.login)}` : (ghLoading ? 'Checking…' : 'Optional')}</span>
+          </div>
+          ${ghStatus?.connected ? `
+            <p>Signed in to GitHub as <strong>@${esc(ghStatus.login)}</strong>${Array.isArray(ghStatus.orgs) && ghStatus.orgs.length ? ` (${ghStatus.orgs.length} organization${ghStatus.orgs.length === 1 ? '' : 's'} available)` : ''}. Family Tree Studio can create private GitHub repositories and commit your GEDCOM and sidecar files automatically.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button id="gh-acct-new-repo" class="btn-pill btn-pill-primary" type="button">+ New Private GitHub Repo</button>
+              <button id="gh-acct-disconnect" class="btn-pill btn-pill-secondary" type="button">Disconnect GitHub</button>
+            </div>
+          ` : `
+            <p>Prefer full Git version history on your own GitHub account? Sign in with GitHub when creating a tree and Family Tree Studio will create the private repository, commit your initial files, and let invited relatives contribute with Google Sign-In.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button id="gh-acct-new-repo" class="btn-pill btn-pill-secondary" type="button">Sign in with GitHub &amp; Create Repo</button>
+            </div>
+          `}
+        </div>
+      ` : '';
 
       let prHtml = '';
       if (fb.user && bridgeClient?.isConfigured() && isActiveAdmin) {
         const prCards = loadingPrs
-          ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Checking open Pull Requests…</p>'
+          ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Checking open pull requests…</p>'
           : prError
             ? `<div class="ws-alert" role="alert">${esc(prError)}</div>`
             : openPrs === null
-              ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Tap <strong>Refresh PR Queue</strong> to check pending family contributions for your active vault.</p>'
+              ? '<p style="font-size:12.5px;color:var(--ink-secondary)">Select <strong>Refresh PR Queue</strong> to check pending family contributions for your active archive.</p>'
               : openPrs.length === 0
-                ? '<p style="font-size:12.5px;color:var(--ink-secondary)">No open Pull Requests waiting for review right now.</p>'
+                ? '<p style="font-size:12.5px;color:var(--ink-secondary)">No open pull requests waiting for review right now.</p>'
                 : `<div class="audit-list">${openPrs.map(pr => `
                     <div class="util-card" style="padding:11px 12px">
                       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap">
@@ -315,7 +348,7 @@ export function renderIntegrationsModal({
         prHtml = `
           <div class="util-card" style="margin-top:10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <h3>🛡️ Admin PR Review Queue (${esc(activeVault?.label || 'Active Vault')})</h3>
+              <h3>🛡️ Admin Pull Request Queue (${esc(activeVault?.label || 'Active Archive')})</h3>
               <button id="pr-refresh-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:12px">Refresh PR Queue</button>
             </div>
             ${prCards}
@@ -325,14 +358,14 @@ export function renderIntegrationsModal({
           <div class="util-card" style="margin-top:10px">
             <h3>✏️ ${activeMembership.role === 'contributor' ? 'Family Contributor Access' : 'Read-Only Viewer Access'}</h3>
             <p>${activeMembership.role === 'contributor'
-              ? 'Tap any relative in the tree and click <strong>💌 Share</strong> to contribute memories, nicknames, portraits, or life stories — an Archive Admin will review and merge your additions!'
-              : 'You have serene read-only access to explore charts, timelines, stories, and maps.'}</p>
+              ? 'Select any relative in the tree and choose <strong>💌 Share</strong> to contribute memories, nicknames, portraits, or life stories for an Archive Admin to review and merge.'
+              : 'You have read-only access to explore charts, timelines, stories, and maps.'}</p>
           </div>`;
       } else {
         prHtml = `
           <div class="util-card" style="margin-top:10px">
-            <h3>🛡️ Admin PR Review Queue</h3>
-            <p>When relatives contribute stories, portraits, facts, or trips via a connected private GitHub vault, Admins review incremental commits and approve/merge PRs in 1 click right here.</p>
+            <h3>🛡️ Admin Pull Request Queue</h3>
+            <p>When relatives contribute stories, portraits, facts, or trips to a private archive, Admins can review changes and merge pull requests right here.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button id="pr-open-local-drafts" class="btn-pill btn-pill-secondary" type="button">Inspect Local Draft Basket (${draftCount} pending)</button>
             </div>
@@ -410,13 +443,14 @@ export function renderIntegrationsModal({
           </div>`;
       }
 
-      pane = `${userCard}${prHtml}${feedbackInboxHtml}`;
+      pane = `${userCard}${githubCardHtml}${prHtml}${feedbackInboxHtml}`;
     } else if (activeTab === 'workspace') {
-      const consoleClientsUrl = `https://console.cloud.google.com/auth/clients?project=${encodeURIComponent(projectId)}`;
-      const consoleAudienceUrl = `https://console.cloud.google.com/auth/audience?project=${encodeURIComponent(projectId)}`;
+      const projParam = projectId ? `project=${encodeURIComponent(projectId)}&` : '';
+      const consoleClientsUrl = `https://console.cloud.google.com/auth/clients?${projParam}utm_source=antigravity`;
+      const consoleAudienceUrl = `https://console.cloud.google.com/auth/audience?${projParam}utm_source=antigravity`;
       const statusBadgeText = wsAuthorized
         ? (grantedLabels.length > 0 ? `Connected · ${grantedLabels.join(', ')}` : 'Connected')
-        : (clientId ? 'Ready · 1-Tap Google OAuth' : 'Needs OAuth Client ID');
+        : (clientId ? 'Ready · Google OAuth' : 'Needs OAuth Client ID');
       const statusPillClass = wsAuthorized || clientId ? 'sev-pill sev-info' : 'sev-pill';
 
       const showClientIdSetup = !serverOAuthReady || !clientId;
@@ -589,7 +623,7 @@ export function renderIntegrationsModal({
             <h3>☁️ Google Workspace Apps</h3>
             <span class="${statusPillClass}">${esc(statusBadgeText)}</span>
           </div>
-          <p>Click any Google app below to grant only the permission it needs via 1-click Google OAuth—no manual tokens or setup required. Permissions stay in tab memory and clear automatically on sign-out.</p>
+          <p>Select any Google app below to grant only the permission it needs through Google OAuth. Permissions stay in tab memory and clear automatically when you sign out.</p>
           ${wsAlert ? `<div class="ws-alert" role="alert">${esc(wsAlert)}${/Starter Tier/i.test(wsAlert) ? ` <a class="ext-link" href="${esc(starterUpgradeUrl)}" target="_blank" rel="noopener noreferrer">Upgrade GCP Project ↗</a>` : ''}</div>` : ''}
           ${wsSuccess ? `<div class="ws-success"><strong>${esc(wsSuccess.label)}</strong> ${wsSuccess.url ? `<a class="ext-link" href="${esc(wsSuccess.url)}" target="_blank" rel="noopener noreferrer">Open in Google ↗</a>` : ''}</div>` : ''}
 
@@ -621,14 +655,14 @@ export function renderIntegrationsModal({
         <div class="util-grid" style="margin-top:10px">
           <div class="util-card">
             <h3>🎂 Family Birthdays ← Google Calendar</h3>
-            <p>Scans your own primary &amp; Contacts Google Calendars (read-only) for birthdays—excluding other people’s shared calendars by default—and stages missing dates.</p>
+            <p>Scans your selected Google Calendars (read-only) for birthdays, lets you choose which calendars to include, and stages missing dates.</p>
             <div class="util-actions">
               <button id="ws-import-gcal-birthdays" class="btn-pill btn-pill-primary" type="button" ${bdayLoading ? 'disabled' : ''}>${bdayLoading ? 'Scanning Calendars…' : 'Scan Calendar Birthdays'}</button>
             </div>
           </div>
           <div class="util-card">
             <h3>✈️ Travel Trips ← Google Calendar</h3>
-            <p>Reads travel &amp; located events (read-only) and automatically generates a playable animated map replay!</p>
+            <p>Reads travel and located events (read-only) and builds a playable animated map replay.</p>
             <div class="util-actions">
               <button id="ws-import-gcal" class="btn-pill btn-pill-secondary" type="button">Import Travel Trip</button>
             </div>
@@ -642,21 +676,21 @@ export function renderIntegrationsModal({
           </div>
           <div class="util-card">
             <h3>📊 Households → Google Sheets</h3>
-            <p>Creates a deduplicated Holiday Card &amp; Household Mailing Spreadsheet directly in your Google Drive.</p>
+            <p>Creates a deduplicated Holiday Card and Household Mailing Spreadsheet in your Google Drive.</p>
             <div class="util-actions">
               <button id="ws-export-sheet" class="btn-pill btn-pill-primary" type="button">Export to Google Sheets</button>
             </div>
           </div>
           <div class="util-card">
             <h3>📁 Open Files ← Google Drive Picker</h3>
-            <p>Pick a <code>.ged</code> family tree or JPEG photo straight from your Google Drive (zero server upload).</p>
+            <p>Pick a <code>.ged</code> family tree or JPEG photo directly from your Google Drive.</p>
             <div class="util-actions">
               <button id="ws-drive-picker" class="btn-pill btn-pill-secondary" type="button">Open Drive Picker</button>
             </div>
           </div>
           <div class="util-card">
             <h3>📸 Pick Family Photos ← Google Photos Picker</h3>
-            <p>Uses Google’s official least-privilege <strong>Photos Picker API</strong>. <span style="color:var(--ink-muted)">(Requires billed Google Cloud upgrade beyond Starter Tier; Drive, Docs, Sheets &amp; Calendar work right away.)</span></p>
+            <p>Uses Google’s least-privilege <strong>Photos Picker API</strong>. <span style="color:var(--ink-muted)">(Requires billed Google Cloud upgrade beyond Starter Tier; Drive, Docs, Sheets, and Calendar work right away.)</span></p>
             <div class="util-actions">
               <button id="ws-photos-picker" class="btn-pill btn-pill-secondary" type="button">Open Google Photos Picker</button>
             </div>
@@ -668,28 +702,28 @@ export function renderIntegrationsModal({
         <div class="util-grid">
           <div class="util-card">
             <h3>📇 Export Contact Cards (.vcf)</h3>
-            <p>Download Apple/Google Contact Cards with birthdays, addresses, portraits, and computed kinship notes (${livingCount || peopleCount} people).</p>
+            <p>Download Apple and Google Contact Cards with birthdays, addresses, portraits, and kinship notes (${livingCount || peopleCount} people).</p>
             <div class="util-actions">
               <button id="qa-util-exports" class="btn-pill btn-pill-primary" type="button">Open Contacts &amp; Calendar Exports</button>
             </div>
           </div>
           <div class="util-card">
             <h3>🔍 Audit Apple (.abbu / .vcf) &amp; Google Contacts</h3>
-            <p>Compare your Mac’s <code>.abbu</code> Contacts Archive, iPhone <code>.vcf</code>, or Google <code>.csv</code> against the family tree — 100% browser-local!</p>
+            <p>Compare a macOS <code>.abbu</code> Contacts Archive, iPhone <code>.vcf</code>, or Google <code>.csv</code> against the family tree in your browser.</p>
             <div class="util-actions">
               <button id="qa-util-audit" class="btn-pill btn-pill-primary" type="button">Open Contacts Auditor</button>
             </div>
           </div>
           <div class="util-card">
             <h3>📷 EXIF Photo Scanner → Trip</h3>
-            <p>Read JPEG capture dates &amp; GPS coordinates locally to tag portraits or auto-generate an animated Trip Replay.</p>
+            <p>Read JPEG capture dates and GPS coordinates locally to tag portraits or generate an animated Trip Replay.</p>
             <div class="util-actions">
               <button id="qa-util-exif" class="btn-pill btn-pill-secondary" type="button">Open EXIF Photo Scanner</button>
             </div>
           </div>
           <div class="util-card">
             <h3>📅 Family Calendar (.ics)</h3>
-            <p>Export yearly recurring birthdays, wedding anniversaries, and ancestor memorials straight into Apple or Google Calendar.</p>
+            <p>Export yearly recurring birthdays, wedding anniversaries, and ancestor memorials into Apple or Google Calendar.</p>
             <div class="util-actions">
               <button id="qa-util-ics" class="btn-pill btn-pill-secondary" type="button">Open Calendar Exporter</button>
             </div>
@@ -711,7 +745,7 @@ export function renderIntegrationsModal({
       btn.addEventListener('click', () => { activeTab = btn.dataset.itab; draw(); });
     });
 
-    // Tab 1: Firebase Sign-In, PR Queue & Feedback Inbox
+    // Tab 1: Firebase Sign-In, GitHub Connection, PR Queue & Feedback Inbox
     root.querySelector('#fb-signin-btn')?.addEventListener('click', async () => {
       authError = '';
       authFallbackUrl = '';
@@ -720,7 +754,8 @@ export function renderIntegrationsModal({
         if (res?.redirected) return;
         if (onSignedInSync) await onSignedInSync(res);
         memberVaults = bridgeClient?.profile?.vaults || [];
-        showToast(`Signed in as ${res.user.displayName}!`);
+        showToast(`Signed in as ${res.user.displayName}.`);
+        refreshGitHubStatus();
         draw();
       } catch (err) {
         authError = err?.message || 'Google Sign-In failed.';
@@ -735,8 +770,26 @@ export function renderIntegrationsModal({
       memberVaults = [];
       openPrs = null;
       feedbackItems = null;
+      ghStatus = null;
       showToast('Signed out and cleared active session tokens.');
       draw();
+    });
+
+    root.querySelector('#gh-acct-new-repo')?.addEventListener('click', () => {
+      if (onLaunchNewTreeModal) {
+        onLaunchNewTreeModal({ preferCloud: 'github' });
+      }
+    });
+
+    root.querySelector('#gh-acct-disconnect')?.addEventListener('click', async () => {
+      try {
+        await bridgeClient.disconnectGitHub();
+        ghStatus = { connected: false };
+        showToast('Disconnected GitHub account.');
+        draw();
+      } catch (err) {
+        showToast(err?.message || 'Could not disconnect GitHub.');
+      }
     });
 
     root.querySelector('#pr-refresh-btn')?.addEventListener('click', refreshOpenPrs);
@@ -1247,4 +1300,7 @@ export function renderIntegrationsModal({
   }
 
   draw();
+  if (bridgeClient?.isConfigured() && bridgeClient.idToken) {
+    refreshGitHubStatus();
+  }
 }

@@ -81,7 +81,7 @@ test('Private vault file fetch enforces allowlist (403) and returns graceful 503
     });
     assert.equal(r503.status, 503);
     const errBody = await r503.json();
-    assert.match(errBody.error, /GITHUB_TOKEN/i);
+    assert.match(errBody.error, /GitHub repository access|reconnect GitHub/i);
 
     // Custom vanity QR slug requires authentication (blocks anonymous slug hijacking -> 401)
     const rAnonCustom = await fetch(`${base}/api/shares`, {

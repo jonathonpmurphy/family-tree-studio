@@ -9,8 +9,8 @@
       "@I37@",
       "@I1@"
     ],
-    "photoDataUrl": "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cdefs%3E%3CradialGradient id='bg' cx='50%25' cy='40%25' r='65%25'%3E%3Cstop offset='0%25' stop-color='%23F4E7C8'/%3E%3Cstop offset='100%25' stop-color='%23C9D6B5'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='120' height='120' fill='url(%23bg)'/%3E%3Cellipse cx='60' cy='106' rx='36' ry='22' fill='%238B5A2B'/%3E%3Cpath d='M36 52 Q30 22 46 32 Q54 20 66 24 Q78 16 82 40 Q88 54 80 76 Q72 94 58 94 Q42 94 36 74 Z' fill='%239A6333' stroke='%23593518' stroke-width='2.5'/%3E%3Cpath d='M54 30 Q62 24 68 38 Q64 46 56 44 Z' fill='%234A2A11'/%3E%3Cellipse cx='60' cy='76' rx='15' ry='12' fill='%23D6B185'/%3E%3Ccircle cx='50' cy='54' r='4.2' fill='%23231810'/%3E%3Ccircle cx='70' cy='54' r='4.2' fill='%23231810'/%3E%3Ccircle cx='51.4' cy='52.6' r='1.3' fill='%23FFF'/%3E%3Ccircle cx='71.4' cy='52.6' r='1.3' fill='%23FFF'/%3E%3Ccircle cx='54' cy='75' r='2.3' fill='%234A2A11'/%3E%3Ccircle cx='66' cy='75' r='2.3' fill='%234A2A11'/%3E%3Cpath d='M53 82 Q60 87 67 82' fill='none' stroke='%234A2A11' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E",
-    "story": "Rescued in Bree from Bill Ferny and lovingly nursed back to health by Samwise Gamgee. Carried the Fellowship's packs to the Doors of Durin before finding his own way safely back to Barliman Butterbur — and later retiring happily in Hobbiton."
+    "photoPath": "media/pets/bill-the-pony.jpg",
+    "story": "Rescued in Bree from Bill Ferny and nursed back to health by Samwise Gamgee. Carried the Fellowship's packs to the Doors of Durin before finding his own way back to Barliman Butterbur and later retiring in Hobbiton."
   },
   {
     "id": "pet-myrtle-cat",
@@ -21,7 +21,7 @@
     "owners": [
       "@I21@"
     ],
-    "photoDataUrl": "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Cdefs%3E%3CradialGradient id='bg2' cx='50%25' cy='40%25' r='65%25'%3E%3Cstop offset='0%25' stop-color='%23F7ECD4'/%3E%3Cstop offset='100%25' stop-color='%23D8C5A0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='120' height='120' fill='url(%23bg2)'/%3E%3Cpolygon points='30,52 38,24 54,42' fill='%23C97A32' stroke='%236B3B12' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpolygon points='90,52 82,24 66,42' fill='%23C97A32' stroke='%236B3B12' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cellipse cx='60' cy='68' rx='33' ry='29' fill='%23D6863B' stroke='%236B3B12' stroke-width='2.4'/%3E%3Cellipse cx='60' cy='76' rx='16' ry='12' fill='%23F5DFC0'/%3E%3Ccircle cx='48' cy='62' r='4.5' fill='%23254632'/%3E%3Ccircle cx='72' cy='62' r='4.5' fill='%23254632'/%3E%3Ccircle cx='49.2' cy='60.5' r='1.4' fill='%23FFF'/%3E%3Ccircle cx='73.2' cy='60.5' r='1.4' fill='%23FFF'/%3E%3Cpolygon points='56,72 64,72 60,77' fill='%23B85B5B'/%3E%3Cpath d='M52 81 Q60 86 68 81' fill='none' stroke='%236B3B12' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E",
-    "story": "Curled beside Bilbo's study hearth at Bag End while he translated Elvish lore and penned There and Back Again."
+    "photoPath": "media/pets/bag-end-cat.jpg",
+    "story": "Curled beside Bilbo's study hearth at Bag End while he translated Elvish lore and wrote There and Back Again."
   }
 ]

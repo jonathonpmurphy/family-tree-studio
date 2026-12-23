@@ -1,8 +1,7 @@
 /**
- * zip-exporter.js — Zero-Dependency Pure-JS ZIP Archive Builder & Complete Hermetic Heirloom Backup.
- * Produces standard PKZIP files (.zip, method 0 STORE + real IEEE CRC-32) so any family archivist
- * can download a 100% air-gapped, cloud-independent backup of tree.ged + all sidecars + portraits
- * + an offline self-contained HTML directory viewer in one click!
+ * zip-exporter.js — Pure-JS ZIP Archive Builder & Offline Family Archive Backup.
+ * Produces standard PKZIP files (.zip, method 0 STORE + IEEE CRC-32) containing
+ * tree.ged, sidecars, portraits, and a standalone offline HTML viewer.
  */
 
 import { compileMergedGedcom } from './gedcom-compiler.js';
@@ -149,8 +148,8 @@ function buildOfflineArchiveHtml(tree, title) {
 </style>
 </head>
 <body>
-  <h1>${escHtml(title)} — Offline Heirloom Archive</h1>
-  <p>100% air-gapped archive exported ${escHtml(new Date().toISOString().slice(0, 10))} · ${people.length} individuals · ${tree.families.size} families. Companion master GEDCOM is in <code>tree.ged</code>.</p>
+  <h1>${escHtml(title)} · Offline Family Archive</h1>
+  <p>Exported ${escHtml(new Date().toISOString().slice(0, 10))} · ${people.length} people · ${tree.families.size} families. Master GEDCOM file is saved in <code>tree.ged</code>.</p>
   <input id="q" placeholder="Filter by name, place, or story…" oninput="for(const c of document.querySelectorAll('.card')){c.style.display=c.textContent.toLowerCase().includes(this.value.toLowerCase())?'':'none'}" />
   ${rows}
 </body>
@@ -161,7 +160,7 @@ function buildOfflineArchiveHtml(tree, title) {
  * Packages the complete active vault (GEDCOM + manifest + sidecars + portraits + offline viewer)
  * into a self-contained ZIP Uint8Array.
  */
-export function buildHermeticVaultZip(tree, vaultMeta = {}, draftOverlay = {}) {
+export function buildOfflineVaultZip(tree, vaultMeta = {}, draftOverlay = {}) {
   const title = vaultMeta.title || tree.meta?.treeName || 'Family Archive';
   const slug = String(vaultMeta.vaultId || title).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'family-archive';
   const entries = [];
@@ -209,20 +208,20 @@ export function buildHermeticVaultZip(tree, vaultMeta = {}, draftOverlay = {}) {
   if ((tree.heirlooms || []).length) entries.push({ name: 'heirlooms/all-heirlooms.json', data: JSON.stringify(tree.heirlooms, null, 2) + '\n' });
   if ((tree.trips || []).length) entries.push({ name: 'trips/all-trips.json', data: JSON.stringify(tree.trips, null, 2) + '\n' });
   if (Object.keys(nicknamesMap).length) entries.push({ name: 'patches/nicknames.json', data: JSON.stringify(nicknamesMap, null, 2) + '\n' });
-  if (Object.keys(portraitsMap).length) entries.push({ name: 'media/portraits-bundle.json', data: JSON.stringify(portraitsMap, null, 2) + '\n' });
+  if ((Object.keys(portraitsMap).length)) entries.push({ name: 'media/portraits-bundle.json', data: JSON.stringify(portraitsMap, null, 2) + '\n' });
 
   entries.push({ name: 'offline-viewer.html', data: buildOfflineArchiveHtml(tree, title) });
   entries.push({
     name: 'README.txt',
     data: [
-      `${title} — Complete Hermetic Offline Backup`,
+      `${title} · Offline Family Archive Backup`,
       `Exported: ${new Date().toISOString()}`,
       `People: ${tree.individuals.size} | Families: ${tree.families.size}`,
       '',
       'Contents:',
-      '- tree.ged: Master GEDCOM 5.5.1 file (compatible with Ancestry, RootsMagic, Gramps, Family Tree Maker, and Family Tree Studio)',
+      '- tree.ged: Standard GEDCOM 5.5.1 file (compatible with Ancestry, RootsMagic, Gramps, Family Tree Maker, and Family Tree Studio)',
       '- tree.manifest.json + sidecar folders (stories/, works/, pets/, heirlooms/, trips/, patches/, media/)',
-      '- offline-viewer.html: Double-click in any browser to search and read every profile 100% offline — zero cloud required.',
+      '- offline-viewer.html: Open in any web browser to search and read profiles offline.',
       '',
     ].join('\n'),
   });
@@ -230,7 +229,7 @@ export function buildHermeticVaultZip(tree, vaultMeta = {}, draftOverlay = {}) {
   const zipBytes = buildZipUint8Array(entries);
   return {
     zipBytes,
-    filename: `${slug}-hermetic-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+    filename: `${slug}-offline-archive-${new Date().toISOString().slice(0, 10)}.zip`,
     fileCount: entries.length,
   };
 }

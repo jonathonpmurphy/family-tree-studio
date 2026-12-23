@@ -1,11 +1,9 @@
 /**
- * utilities-modal.js — Clean Tabbed Family Utilities Studio:
+ * utilities-modal.js — Tabbed Family Utilities Studio:
  * 1) Contact Cards (.vcf), Family Birthdays/Anniversaries Calendar (.ics) & Household Mailing CSV
- * 2) Apple (.vcf) & Google (.csv) Contacts Auditor (100% browser-local!) +
- *    1-Click "Download Enriched Contacts (.vcf)" & "Stage Missing Facts to Tree Draft"!
- * 3) EXIF Photo Scanner (extracts DateTimeOriginal & GPS coords locally to link photos to timelines
- *    OR turn geotagged photos directly into an Animated Trip Replay!)
- * 4) Large-Print "Family Faces & Names" Cognitive / Keepsake Photo Book PDF
+ * 2) Apple (.vcf / .abbu) & Google (.csv) Contacts Auditor + Enriched .vcf & Draft Staging
+ * 3) EXIF Photo Scanner (extracts capture dates & GPS coordinates locally to link photos or build Trip Replays)
+ * 4) Large-Print "Family Faces & Names" Keepsake Photo Book
  */
 
 import {
@@ -60,7 +58,7 @@ export function renderUtilitiesModal({
 
   openModal(
     'Family Utilities, Contacts & Importers',
-    '100% browser-local contact cards, birthday calendars, Apple .vcf & .abbu importers, contact audits, EXIF scanner & keepsake books.',
+    'Contact cards, birthday calendars, Apple .vcf and .abbu importers, contact audits, EXIF photo scanner, and printable keepsake books.',
     '<div id="util-modal-root"></div>'
   );
 
@@ -77,7 +75,7 @@ export function renderUtilitiesModal({
         <div class="util-grid">
           <div class="util-card">
             <h3>📇 Contact Cards (.vcf)</h3>
-            <p>Import into iPhone, Android, Mac, or Google Contacts with birthdays, addresses, portraits &amp; computed kinship notes.</p>
+            <p>Import into iPhone, Android, Mac, or Google Contacts with birthdays, addresses, portraits, and kinship notes.</p>
             <div class="util-actions">
               <button id="u-vcf-living" class="btn-pill btn-pill-primary" type="button">Living (${livingCount || tree.list.length})</button>
               <button id="u-vcf-all" class="btn-pill btn-pill-secondary" type="button">Entire Tree (${tree.list.length})</button>
@@ -85,7 +83,7 @@ export function renderUtilitiesModal({
           </div>
           <div class="util-card">
             <h3>📅 Family Calendar (.ics)</h3>
-            <p>One-click yearly recurring birthdays &amp; wedding anniversaries for Apple Calendar or Google Calendar.</p>
+            <p>Yearly recurring birthdays and wedding anniversaries for Apple Calendar or Google Calendar.</p>
             <div class="util-actions">
               <button id="u-ics-living" class="btn-pill btn-pill-primary" type="button">Birthdays &amp; Anniversaries</button>
               <button id="u-ics-all" class="btn-pill btn-pill-secondary" type="button">+ Ancestor Memorials</button>
@@ -93,14 +91,14 @@ export function renderUtilitiesModal({
           </div>
           <div class="util-card">
             <h3>✉️ Holiday Card Mailing List (.csv)</h3>
-            <p>Automatically deduplicates living spouses sharing an address into clean household labels for Avery or Minted.</p>
+            <p>Deduplicates living spouses sharing an address into household mailing labels for Avery or Minted.</p>
             <div class="util-actions">
               <button id="u-mail-csv" class="btn-pill btn-pill-primary" type="button">Download Household CSV</button>
             </div>
           </div>
           <div class="util-card">
             <h3>📖 Large-Print Faces &amp; Names Book</h3>
-            <p>High-contrast printable photo &amp; relationship cue book — tailored for memory care and kids learning family names.</p>
+            <p>High-contrast printable photo and relationship cue book for memory care and kids learning family names.</p>
             <div class="util-actions">
               <button id="u-photo-book" class="btn-pill btn-pill-primary" type="button">Open Printable Book (${peopleForBook.length})</button>
             </div>
@@ -113,7 +111,7 @@ export function renderUtilitiesModal({
       body = `
         <div class="util-card" id="u-vcf-dropzone" style="border-style:dashed">
           <h3>📇 Import Missing Facts from Apple Contacts (<code>.vcf</code> or <code>.abbu</code>) &amp; Google Contacts</h3>
-          <p>Drag &amp; drop a macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> straight from Finder onto this card, or choose a <code>.vcf</code>, <code>.abbu</code> package, or <code>.abbu.zip</code> below — 100% browser-local!</p>
+          <p>Drag and drop a macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> from Finder onto this card, or choose a <code>.vcf</code>, <code>.abbu</code> package, or <code>.abbu.zip</code> below. Files are read directly in your browser.</p>
           <input id="u-vcf-import-file" type="file" accept=".vcf,.abbu,.abcdp,.abcddb,.zip,text/vcard" multiple class="sr-only" />
           <input id="u-abbu-import-dir" type="file" webkitdirectory directory multiple class="sr-only" />
           <div class="util-actions" style="margin-top:6px">
@@ -124,7 +122,7 @@ export function renderUtilitiesModal({
           ${lastVcfSuggestions ? `
             <div style="margin-top:10px">
               <div style="font-size:12px;font-weight:600;color:var(--accent);margin-bottom:6px">Scanned ${lastVcfSuggestions.contacts?.length || 0} contact(s) · Matched ${vcfList.length} relative(s) with new details:</div>
-              ${vcfList.length === 0 ? '<div style="font-size:12px;color:var(--ink-muted)">All matched contacts are already up to date in this tree!</div>' : `
+              ${vcfList.length === 0 ? '<div style="font-size:12px;color:var(--ink-muted)">All matched contacts are already up to date in this tree.</div>' : `
                 <div class="audit-list" style="max-height:170px;overflow:auto">
                   ${vcfList.slice(0, 20).map(s => `
                     <div class="audit-row" style="cursor:default">
@@ -145,7 +143,7 @@ export function renderUtilitiesModal({
         </div>
         <div class="util-card" style="margin-top:10px">
           <h3>💼 Import Career &amp; Education from LinkedIn / Resume Text</h3>
-          <p>Copy &amp; paste a LinkedIn profile or exported PDF resume text below — 100% browser-local deterministic parser extracts jobs, degrees, locations &amp; honors with zero scraping or upload.</p>
+          <p>Paste a LinkedIn profile or exported resume text below to extract jobs, degrees, locations, and honors locally in your browser.</p>
           <textarea id="u-li-text" class="studio-input" rows="5" placeholder="Paste LinkedIn Experience, Education, Headline, or Resume text here…">${esc(linkedInRawText)}</textarea>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">
             <select id="u-li-person" class="studio-input" style="flex:1;min-width:190px">
@@ -158,7 +156,7 @@ export function renderUtilitiesModal({
             <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(30,63,53,0.06)">
               <div style="font-size:12px;font-weight:700;margin-bottom:4px">Extracted ${lastLinkedInParsed.length} career/education milestone(s)</div>
               ${lastLinkedInParsed.length === 0
-                ? '<div style="font-size:12px;color:var(--ink-muted)">No dated roles or degrees detected yet — include Experience or Education headings with years (e.g. 2018 – 2024).</div>'
+                ? '<div style="font-size:12px;color:var(--ink-muted)">No dated roles or degrees detected yet. Include Experience or Education headings with years (e.g. 2018 – 2024).</div>'
                 : `<ul style="margin:4px 0 8px;padding-left:18px;font-size:11.5px">
                     ${lastLinkedInParsed.slice(0, 12).map(ev => `<li><strong>${esc(ev.label)}</strong>${ev.date ? ` (${esc(ev.date)})` : ''}: ${esc(ev.value || ev.place)}</li>`).join('')}
                   </ul>
@@ -176,7 +174,7 @@ export function renderUtilitiesModal({
       body = `
         <div class="util-card" id="u-audit-dropzone" style="border-style:dashed">
           <h3>🔍 Audit Apple (<code>.abbu</code> / <code>.vcf</code>) or Google (<code>.csv</code>) Contacts Locally</h3>
-          <p>Drag &amp; drop your macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> straight from Finder onto this card, or select a <code>.vcf</code>, <code>.abbu</code>, or Google Contacts <code>.csv</code>. Nothing ever leaves your browser.</p>
+          <p>Drag and drop a macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> from Finder onto this card, or select a <code>.vcf</code>, <code>.abbu</code>, or Google Contacts <code>.csv</code>. Files stay in your browser.</p>
           <input id="u-audit-file" type="file" accept=".vcf,.csv,.abbu,.abcdp,.abcddb,.zip,text/vcard,text/csv" multiple class="sr-only" />
           <input id="u-audit-abbu-dir" type="file" webkitdirectory directory multiple class="sr-only" />
           <div class="util-actions" style="margin-top:6px">
@@ -208,14 +206,14 @@ export function renderUtilitiesModal({
       body = `
         <div class="util-card" style="margin-bottom:10px">
           <h3>📁 Companion Media Folder Auto-Matcher (RootsMagic / Family Tree Maker)</h3>
-          <p>Point to your exported <code>&lt;TreeName&gt;_media/</code> folder (or any folder of named family photos). Automatically matches portraits &amp; document scans to every person via <code>FILE</code>, <code>_OID</code>, <code>TITL</code>, or name — <strong>100% locally in RAM, zero uploads</strong>.</p>
+          <p>Point to your exported <code>&lt;TreeName&gt;_media/</code> folder (or any folder of named family photos) to match portraits and document scans to people in the tree by filename, title, or name.</p>
           <div class="util-actions">
             <button id="u-load-media-folder" class="btn-pill btn-pill-primary" type="button">📷 Select Companion Photos Folder</button>
           </div>
         </div>
         <div class="util-card">
-          <h3>📷 Smart Photo EXIF &amp; Geo-Context Scanner</h3>
-          <p>Select one or more JPEG photos from your device, Apple Photos picker, or folder. Reads capture date &amp; GPS coordinates 100% locally so you can tag portraits or auto-build an Animated Trip Replay!</p>
+          <h3>📷 Photo EXIF &amp; Location Scanner</h3>
+          <p>Select one or more JPEG photos from your device or folder to read capture dates and GPS coordinates locally so you can tag portraits or build an animated Trip Replay.</p>
           <input id="u-exif-files" type="file" accept="image/jpeg,image/*" multiple class="studio-input" />
           ${geoPhotoCount > 0 ? `<div style="margin-top:4px"><button id="u-exif-make-trip" class="btn-pill btn-pill-primary" type="button">🗺️ Generate Animated Trip from ${geoPhotoCount} Geotagged Photo(s)</button></div>` : ''}
         </div>
@@ -257,29 +255,29 @@ export function renderUtilitiesModal({
     root.querySelector('#u-vcf-living')?.addEventListener('click', () => {
       const target = livingCount > 0 ? tree.list.filter(p => p.isLiving) : tree.list;
       downloadBlob(exportVCard(tree, target, { referenceRootId: rootId }), `${slug}-contacts.vcf`, 'text/vcard;charset=utf-8');
-      showToast(`Exported ${target.length} contact cards (.vcf)!`);
+      showToast(`Exported ${target.length} contact cards (.vcf).`);
     });
     root.querySelector('#u-vcf-all')?.addEventListener('click', () => {
       downloadBlob(exportVCard(tree, tree.list, { referenceRootId: rootId }), `${slug}-all-contacts.vcf`, 'text/vcard;charset=utf-8');
-      showToast(`Exported ${tree.list.length} contact cards (.vcf)!`);
+      showToast(`Exported ${tree.list.length} contact cards (.vcf).`);
     });
     root.querySelector('#u-ics-living')?.addEventListener('click', () => {
       downloadBlob(exportCalendarIcs(tree, { livingOnly: livingCount > 0 }), `${slug}-birthdays.ics`, 'text/calendar;charset=utf-8');
-      showToast('Downloaded Family Birthdays & Anniversaries Calendar (.ics)!');
+      showToast('Downloaded Family Birthdays & Anniversaries Calendar (.ics).');
     });
     root.querySelector('#u-ics-all')?.addEventListener('click', () => {
       downloadBlob(exportCalendarIcs(tree, { livingOnly: false, includeMemorials: true }), `${slug}-full-calendar.ics`, 'text/calendar;charset=utf-8');
-      showToast('Downloaded Full Family Calendar with Memorials (.ics)!');
+      showToast('Downloaded Full Family Calendar with Memorials (.ics).');
     });
     root.querySelector('#u-mail-csv')?.addEventListener('click', () => {
       downloadBlob(exportHouseholdMailingCsv(tree, { livingOnly: livingCount > 0 }), `${slug}-households.csv`, 'text/csv;charset=utf-8');
-      showToast('Downloaded deduplicated Household Mailing List (.csv)!');
+      showToast('Downloaded deduplicated Household Mailing List (.csv).');
     });
     root.querySelector('#u-photo-book')?.addEventListener('click', () => {
       const html = buildLargePrintPhotoBookHtml(tree, peopleForBook, { referenceRootId: rootId });
       const win = window.open('', '_blank', 'width=980,height=800');
       if (win) { win.document.open(); win.document.write(html); win.document.close(); }
-      else { downloadBlob(html, `${slug}-faces-and-names-book.html`, 'text/html;charset=utf-8'); showToast('Downloaded Printable Keepsake Book HTML!'); }
+      else { downloadBlob(html, `${slug}-faces-and-names-book.html`, 'text/html;charset=utf-8'); showToast('Downloaded Printable Keepsake Book HTML.'); }
     });
     const runContactsAuditFiles = async (files) => {
       if (!files || files.length === 0) return;
@@ -294,8 +292,8 @@ export function renderUtilitiesModal({
         draw();
         showToast(
           norm.format === 'abbu'
-            ? `Parsed macOS .abbu archive (${lastAudit.totalContactsParsed} contacts) 100% locally!`
-            : `Audited ${lastAudit.totalContactsParsed} contacts locally!`
+            ? `Parsed macOS .abbu archive (${lastAudit.totalContactsParsed} contacts).`
+            : `Audited ${lastAudit.totalContactsParsed} contacts.`
         );
       } catch (err) {
         showToast(err?.message || 'Could not parse contacts archive.');

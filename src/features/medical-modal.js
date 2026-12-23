@@ -1,7 +1,7 @@
 /**
- * medical-modal.js — 1-Click Printable & Doctor-Ready Family Medical History Card UI.
- * 100% browser-local; lets family members prep for doctor visits, print/save a crisp PDF card,
- * copy a clean MyChart summary, or record missing causes of death directly onto any ancestor.
+ * medical-modal.js — Printable Family Medical History Card UI.
+ * Lets family members prepare for doctor visits, print or save a PDF card,
+ * copy a clinical summary, or record causes of death directly onto any ancestor.
  */
 
 import { displayName } from '../core/gedcom-parser.js';
@@ -94,7 +94,7 @@ export function renderMedicalHistoryModal({
 
   openModal(
     '❤️ Family Medical History Card',
-    'Doctor-ready pedigree of ages, causes of death, and hereditary signals — computed 100% locally in your browser.',
+    'Printable pedigree of ages, causes of death, and recurring health notes computed locally in your browser.',
     '<div id="med-card-root"></div>'
   );
 
@@ -183,7 +183,7 @@ export function renderMedicalHistoryModal({
       <div class="util-card" style="padding:10px 12px">
         <div class="section-label" style="margin-bottom:5px">Hereditary &amp; Clinical Signals Across Pedigree</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${condChips}</div>
-        <div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px">🔒 100% browser-local — never sent to any external or third-party server.</div>
+        <div style="font-size:11.5px;color:var(--ink-muted);margin-top:6px">🔒 Computed locally in your browser and never sent to external servers.</div>
       </div>
 
       ${sectionsHtml}

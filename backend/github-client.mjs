@@ -1,7 +1,7 @@
 /**
- * github-client.mjs — Pure-Node GitHub REST API client & deterministic PR commit builder
- * for hermetic Family Tree Studio private vaults.
- * Zero external npm dependencies (uses Node 22 native fetch).
+ * github-client.mjs — Node GitHub REST API client and pull-request commit builder
+ * for Family Tree Studio private archives.
+ * Uses Node 22 native fetch with no external npm dependencies.
  */
 
 function slugify(s, fallback = 'item') {
@@ -549,22 +549,33 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
     },
 
     async getCapabilities() {
-      if (!token) return { hasToken: false, ownerLogin: '', canCreateRepo: false };
+      if (!token) return { hasToken: false, ownerLogin: '', avatarUrl: '', orgs: [], canCreateRepo: false };
       try {
         const res = await fetcher(`${apiBase}/user`, { headers: headers() });
-        if (!res.ok) return { hasToken: true, ownerLogin: '', canCreateRepo: false };
+        if (!res.ok) return { hasToken: true, ownerLogin: '', avatarUrl: '', orgs: [], canCreateRepo: false };
         const scopes = String(res.headers.get('x-oauth-scopes') || '').toLowerCase();
         const user = await res.json().catch(() => ({}));
-        // Classic PAT with 'repo' scope can create private repos; fine-grained PATs have empty x-oauth-scopes and may or may not have Administration:Write
-        const hasClassicRepo = scopes.split(',').map(s => s.trim()).includes('repo');
+        const scopeList = scopes.split(',').map(s => s.trim()).filter(Boolean);
+        const hasClassicRepo = scopeList.includes('repo');
+        let orgs = [];
+        try {
+          const orgRes = await fetcher(`${apiBase}/user/orgs?per_page=50`, { headers: headers() });
+          if (orgRes.ok) {
+            const orgData = await orgRes.json().catch(() => []);
+            if (Array.isArray(orgData)) orgs = orgData.map(o => o?.login).filter(Boolean);
+          }
+        } catch {}
         return {
           hasToken: true,
           ownerLogin: user?.login || '',
+          ownerName: user?.name || user?.login || '',
+          avatarUrl: user?.avatar_url || '',
+          orgs,
           canCreateRepo: hasClassicRepo || scopes === '',
           tokenKind: scopes ? 'classic' : 'fine_grained',
         };
       } catch {
-        return { hasToken: true, ownerLogin: '', canCreateRepo: false };
+        return { hasToken: true, ownerLogin: '', avatarUrl: '', orgs: [], canCreateRepo: false };
       }
     },
 
@@ -584,7 +595,7 @@ export function createGitHubClient({ token, apiBase = 'https://api.github.com', 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: cleanName,
-          description: description || 'Private hermetic family archive powered by Family Tree Studio',
+          description: description || 'Private family archive managed with Family Tree Studio',
           private: true,
           auto_init: true,
         }),

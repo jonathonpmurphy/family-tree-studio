@@ -98,7 +98,7 @@ const TWO_SIDES_GED = `0 HEAD
 1 CHIL @I4@
 0 TRLR`;
 
-test('Subtree extractor carves Mom’s hermetic lineage without Dad’s extended tree, leaves zero dangling GEDCOM pointers, and auto-bridges in VaultRegistry', () => {
+test('Subtree extractor carves Mom’s isolated lineage without Dad’s extended tree, leaves zero dangling GEDCOM pointers, and auto-bridges in VaultRegistry', () => {
   const tree = parseGedcom(TWO_SIDES_GED, 'combined.ged');
   tree.individuals.get('@I1@').photoDataUrl = 'data:image/jpeg;base64,MOM_JPG';
   tree.individuals.get('@I1@').stories = [{ id: 's1', title: 'Mom Story', body: 'Her roots.' }];

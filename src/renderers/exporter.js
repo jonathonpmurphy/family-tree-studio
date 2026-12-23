@@ -126,7 +126,7 @@ export function buildArchivalWallPosterSvg(chartSvg, opts = {}) {
   ${cleanChart}
   <line x1="${padX}" y1="${H - footerH}" x2="${W - padX}" y2="${H - footerH}" stroke="${gold}" stroke-width="1.6" stroke-opacity="0.45"/>
   <text x="${padX}" y="${H - footerH + 78}" font-family="Georgia, serif" font-size="30" font-weight="600" fill="${ink}">Archival Wall Print · ${landscape ? '36 × 24 in' : '24 × 36 in'}</text>
-  <text x="${padX}" y="${H - footerH + 120}" font-family="system-ui, sans-serif" font-size="22" fill="${muted}">Prepared ${escXml(stampDate)} · Preserved 100% Locally with Family Tree Studio</text>
+  <text x="${padX}" y="${H - footerH + 120}" font-family="system-ui, sans-serif" font-size="22" fill="${muted}">Prepared ${escXml(stampDate)} · Family Tree Studio</text>
   ${qrBlock}
 </svg>`;
 }

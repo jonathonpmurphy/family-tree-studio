@@ -1,10 +1,9 @@
 /**
- * subtree-extractor.js — Hermetic Subtree Carver & New-Vault Pre-Fill Engine.
- * Carves an independent, standards-compliant GEDCOM + sidecar vault bundle starting
- * from ANY person node (`anchorId`), so a family member (e.g. a mother or partner)
- * can start their own private family archive pre-filled with their own lineage
- * WITHOUT carrying over a spouse's separate extended family tree — while letting
- * the creator automatically link both vaults via a personal `same_person` bridge.
+ * subtree-extractor.js — Subtree Extraction & New-Tree Pre-Fill Engine.
+ * Extracts an independent, standards-compliant GEDCOM + sidecar bundle starting
+ * from any person node (`anchorId`), so a family member can start a separate
+ * family archive pre-filled with a chosen lineage without carrying over unrelated
+ * branches, while optionally linking both trees in the workspace.
  */
 
 import { compileMergedGedcom } from './gedcom-compiler.js';
@@ -492,7 +491,7 @@ export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
   repoFiles.unshift({ path: 'tree.manifest.json', contentUtf8: JSON.stringify(manifest, null, 2) + '\n' });
   repoFiles.push({
     path: 'README.md',
-    contentUtf8: `# ${title}\n\nPrivate hermetic family archive powered by **Family Tree Studio**.\n\n- **People:** ${subIndividuals.size}\n- **Families:** ${subFamilies.size}\n- **Root Person:** \`${effectiveAnchorId}\`\n- **Created:** ${new Date().toISOString().slice(0, 10)}\n\nAll family contributions are stored as merge-safe sidecars (\`patches/\`, \`stories/\`, \`pets/\`, \`works/\`, \`media/\`) and reviewed via Pull Requests.\n`,
+    contentUtf8: `# ${title}\n\nPrivate family archive managed with **Family Tree Studio**.\n\n- **People:** ${subIndividuals.size}\n- **Families:** ${subFamilies.size}\n- **Root Person:** \`${effectiveAnchorId}\`\n- **Created:** ${new Date().toISOString().slice(0, 10)}\n\nFamily contributions are stored as JSON sidecars (\`patches/\`, \`stories/\`, \`pets/\`, \`works/\`, \`media/\`) and reviewed via Pull Requests.\n`,
   });
 
   const sourceVaultId = options.sourceVaultId || tree.meta?.vaultId || 'local';

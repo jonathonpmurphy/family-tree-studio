@@ -1,23 +1,22 @@
-# Private Family Archive Vault
+# Private Family Archive
 
-This **private** repository stores a hermetic, version-controlled family genealogy archive designed for **Family Tree Studio**.
+This private repository stores a version-controlled family genealogy archive managed with **Family Tree Studio**.
 
 ## Folder Structure
 
-- `tree.manifest.json` — Vault configuration, configurable **Admin Group**, enabled modules, and theme defaults.
-- `tree.ged` — Canonical GEDCOM 5.5.1 / 7.0 baseline (always re-exportable with approved edits folded in).
-- `patches/` — Structured per-person fact/event additions & corrections (`@I123@.json`).
-- `stories/` — Human-readable Markdown family memories & fun facts (`@I123@/<date>-<slug>.md`).
-- `media/` — Portraits, headstones, family photos & documents with metadata sidecars.
-- `pets/` — Family pets & companion records (`<pet-id>.json`).
-- `works/` — Publications, patents, artworks, career milestones & honors.
-- `heirlooms/` — Physical heirlooms & family recipes with provenance chains.
-- `dna/` — High-level DNA ethnicity/haplogroup/confirmed-cM summaries only (**never raw SNP files**).
-- `trips/` — Structured travel & reunion itineraries for animated Trip Replay.
-- `themes/` — Custom family themes & crest packs.
+- `tree.manifest.json` — Archive configuration, admin group, enabled modules, and theme defaults.
+- `tree.ged` — Baseline GEDCOM 5.5.1 / 7.0 tree file (re-exportable anytime with approved edits folded in).
+- `patches/` — Per-person fact, nickname, and event additions (`@I123@.json`).
+- `stories/` — Family memories, oral history captions, and notes.
+- `media/` — Portraits, scans, voice clips, and documents.
+- `pets/` — Family pets and companion records.
+- `works/` — Publications, patents, artworks, career milestones, and awards.
+- `heirlooms/` — Family heirlooms and recipes with provenance notes.
+- `dna/` — High-level heritage and haplogroup summaries (never raw SNP files).
+- `trips/` — Saved travel and migration itineraries for Animated Trip Replay.
 
-## Hermetic Contribution Workflow
+## Contribution Workflow
 
-1. Family members submit new stories, portraits, pets, or corrections through **Family Tree Studio**.
-2. Every submission opens a branch + **Pull Request** with incremental attributed commits.
-3. Members of the **Admin Group** review side-by-side diffs & photo previews and click **Approve & Merge**.
+1. Family members submit stories, portraits, pets, or updates through **Family Tree Studio**.
+2. Submissions open a branch and **Pull Request** with individual attributed commits (or merge directly when published by a Vault Admin).
+3. Vault Admins can review side-by-side diffs and photo previews in **Apps → Admin Review Queue** or directly on GitHub.

@@ -225,8 +225,15 @@ export class VaultRegistry {
 
   async loadRemoteVault(baseUrl, options = {}) {
     const loaded = await loadVaultFromBaseUrl(baseUrl, options);
+    if (options.vaultId) {
+      loaded.id = options.vaultId;
+      if (loaded.tree) loaded.tree.vaultId = options.vaultId;
+      if (loaded.manifest) loaded.manifest.vaultId = options.vaultId;
+    }
     if (options.kind) loaded.kind = options.kind;
     if (options.source) loaded.source = options.source;
+    if (options.repoUrl) loaded.repoUrl = options.repoUrl;
+    if (options.repo) loaded.repo = options.repo;
     return this._registerLoadedVault(loaded, options.activate !== false);
   }
 

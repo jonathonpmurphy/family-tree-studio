@@ -49,14 +49,14 @@ test('1. Child Age & At-Your-Age Mirror never clamps children under 10 to age 10
 1 GEDC
 2 VERS 5.5.1
 0 @I1@ INDI
-1 NAME Claire Paige /Sullivan/
+1 NAME Claire Ruth /Sullivan/
 1 SEX F
 1 BIRT
-2 DATE 26 SEP 1985
-2 PLAC Pittsburgh, Pennsylvania, USA
+2 DATE 12 APR 1987
+2 PLAC Boston, Massachusetts, USA
 1 RESI
-2 DATE 1991
-2 PLAC Foresthill, California, USA
+2 DATE 1993
+2 PLAC Oakridge, Oregon, USA
 0 @I2@ INDI
 1 NAME Maya Leigh /Hollis/
 1 SEX F
@@ -70,9 +70,9 @@ test('1. Child Age & At-Your-Age Mirror never clamps children under 10 to age 10
   });
   assert.ok(mirror, 'Mirror should render for age 6');
   assert.equal(mirror.age, 6, 'Age must stay 6 — never clamped to 10');
-  assert.equal(mirror.targetYear, 1991, '1985 + 6 must target 1991, not 1995');
+  assert.equal(mirror.targetYear, 1993, '1987 + 6 must target 1993, not 1997');
   assert.equal(mirror.photoWindowLabel, '±1–2 yrs');
-  assert.ok(mirror.highlights.some(h => (h.place || '').includes('Foresthill') || (h.label || '').includes('Residence')));
+  assert.ok(mirror.highlights.some(h => (h.place || '').includes('Oakridge') || (h.label || '').includes('Residence')));
   assert.ok(!mirror.highlights.some(h => (h.label || '').toLowerCase() === 'birth'), 'Age 6 mirror should not pick BIRT event');
 });
 
@@ -141,10 +141,10 @@ test('3. Linked-Tree Federation deduplicates shared spouses, children, couple FA
 1 CHIL @A3@
 1 CHIL @A4@
 0 @A1@ INDI
-1 NAME Claire Paige /Sullivan/
+1 NAME Claire Ruth /Sullivan/
 1 SEX F
 1 BIRT
-2 DATE 26 SEP 1985
+2 DATE 12 APR 1987
 1 FAMS @F1@
 0 @A2@ INDI
 1 NAME Daniel /Hollis/
@@ -188,7 +188,7 @@ test('3. Linked-Tree Federation deduplicates shared spouses, children, couple FA
 1 NAME Claire /Sullivan/
 1 SEX F
 1 BIRT
-2 DATE 26 SEP 1985
+2 DATE 12 APR 1987
 1 FAMS @FB1@
 0 @B3@ INDI
 1 NAME Maya /Hollis/
@@ -208,7 +208,7 @@ test('3. Linked-Tree Federation deduplicates shared spouses, children, couple FA
 0 TRLR`, 'hollis.ged', { vaultId: 'hollis-vault' });
 
   applyVaultSidecars(treeA, {
-    pets: [{ id: 'p_biscuit_a', name: 'Biscuit', species: 'Dog · Corgi Mix', owners: ['@A1@', '@A2@'], story: 'Adopted in May 2017' }],
+    pets: [{ id: 'p_biscuit_a', name: 'Biscuit', species: 'Dog · Terrier Mix', owners: ['@A1@', '@A2@'], story: 'Adopted in August 2019' }],
   });
   applyVaultSidecars(treeB, {
     pets: [{ id: 'p_biscuit_b', name: 'Biscuit', species: 'Dog', owners: ['@B1@', '@B2@'], story: 'Loves trail walks' }],
@@ -337,7 +337,7 @@ test('4. Non-admin signed-in users can create isolated Firestore Private Vaults,
       body: JSON.stringify({
         autoMerge: true,
         draft: {
-          stories: { '@I1@': [{ id: 'st_1', title: 'Appliance Ad Fact', body: 'Grandpa appeared in a kitchen appliance ad.' }] },
+          stories: { '@I1@': [{ id: 'st_1', title: 'Theater Playbill', body: 'Grandpa appeared in a community theater poster.' }] },
         },
       }),
     });
@@ -357,7 +357,7 @@ test('4. Non-admin signed-in users can create isolated Firestore Private Vaults,
     });
     assert.equal(storySidecarRes.status, 200);
     const storySidecar = await storySidecarRes.json();
-    assert.equal(storySidecar['@I1@'][0].title, 'Appliance Ad Fact');
+    assert.equal(storySidecar['@I1@'][0].title, 'Theater Playbill');
 
     // 7) General Studio App feedback stores directly to public repo (feedback-triage branch + GitHub Issue) & Firestore _app_public
     const fbRes = await fetch(`${base}/api/feedback`, {
@@ -394,16 +394,16 @@ test('5. 2nd Family Pets CSV & multi-tab .xlsx workbook importer extract both Pe
 
   const peopleCsv = [
     'Person ID,Full Name,Nickname,Sex,Birth Date,Birth Place,Parent 1,Parent 2,Spouse',
-    'P1,Claire Paige Sullivan,Claire,F,26 Sep 1985,Pittsburgh PA,Arthur Sullivan,Nora Caldwell,Daniel Hollis',
-    'P2,Daniel Patrick Hollis,Dan,M,15 Mar 1984,Denver CO,,,Claire Paige Sullivan',
-    'P3,Nora Caldwell,Gram,F,14 May 1958,Foresthill CA,,,Arthur Sullivan',
-    'P4,Arthur Sullivan,Pap,M,3 Nov 1956,Morgantown WV,,,Nora Caldwell',
+    'P1,Claire Ruth Sullivan,Claire,F,12 Apr 1987,Boston MA,Arthur Sullivan,Nora Caldwell,Daniel Hollis',
+    'P2,Daniel Patrick Hollis,Dan,M,15 Mar 1984,Chicago IL,,,Claire Ruth Sullivan',
+    'P3,Nora Caldwell,Gram,F,14 May 1958,Oakridge OR,,,Arthur Sullivan',
+    'P4,Arthur Sullivan,Pap,M,3 Nov 1956,Brookfield VT,,,Nora Caldwell',
   ].join('\n');
 
   const petsCsv = [
     'Pet Name,Species / Breed,Owner(s) in Tree,Years / Born,Fun Fact / Favorite Story',
-    'Biscuit,Dog · Corgi Mix,Claire Paige Sullivan; Daniel Patrick Hollis,May 2017 – Present,Fell asleep on a walk the day we brought her home',
-    'Mochi,Cat · Tuxedo,Nora Caldwell,2019 – Present,Guards the cottage garden',
+    'Biscuit,Dog · Terrier Mix,Claire Ruth Sullivan; Daniel Patrick Hollis,Aug 2019 – Present,Loves fetching tennis balls in the park',
+    'Mochi,Cat · Tuxedo,Nora Caldwell,2020 – Present,Sleeps on the sunny porch chair',
   ].join('\n');
 
   assert.equal(isPetsCsvTable(peopleCsv), false);
@@ -420,9 +420,9 @@ test('5. 2nd Family Pets CSV & multi-tab .xlsx workbook importer extract both Pe
   const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <si><t>Full Name</t></si><si><t>Sex</t></si><si><t>Birth Date</t></si>
-  <si><t>Claire Paige Sullivan</t></si><si><t>F</t></si><si><t>26 Sep 1985</t></si>
+  <si><t>Claire Ruth Sullivan</t></si><si><t>F</t></si><si><t>12 Apr 1987</t></si>
   <si><t>Pet Name</t></si><si><t>Species / Breed</t></si><si><t>Owner(s) in Tree</t></si>
-  <si><t>Biscuit</t></si><si><t>Dog · Corgi Mix</t></si>
+  <si><t>Biscuit</t></si><si><t>Dog · Terrier Mix</t></si>
 </sst>`;
   const workbookXml = `<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -457,7 +457,7 @@ test('5. 2nd Family Pets CSV & multi-tab .xlsx workbook importer extract both Pe
   ]);
 
   const parsedWb = await parseXlsxWorkbookTabs(xlsxZipBytes, extractZipEntries);
-  assert.ok(parsedWb.peopleCsv.includes('Claire Paige Sullivan'));
+  assert.ok(parsedWb.peopleCsv.includes('Claire Ruth Sullivan'));
   assert.ok(parsedWb.petsCsv.includes('Biscuit'));
 });
 
@@ -471,17 +471,17 @@ test('6. Google Calendar Birthday Scanner fixes leading titles, resolves Mom/Dad
 
   const peopleCsv = [
     'Person ID,Full Name,Nickname,Sex,Birth Date,Parent 1,Parent 2,Spouse',
-    'P1,Claire Paige Sullivan,Claire,F,26 Sep 1985,Arthur Sullivan,Nora Caldwell,Daniel Hollis',
-    'P2,Daniel Hollis,Dan,M,1984,,,Claire Paige Sullivan',
+    'P1,Claire Ruth Sullivan,Claire,F,12 Apr 1987,Arthur Sullivan,Nora Caldwell,Daniel Hollis',
+    'P2,Daniel Hollis,Dan,M,1984,,,Claire Ruth Sullivan',
     'P3,Nora Caldwell,,F,1958,,,Arthur Sullivan',
     'P4,Arthur Sullivan,,M,1956,Walter Sullivan,,Nora Caldwell',
     'P5,Walter Sullivan,Pap,M,1931,,,',
   ].join('\n');
   const tree = parseGedcom(importSheetToGedcom(peopleCsv, 'Sullivan Tree').gedcom, 'sullivan.ged');
 
-  // Self-identification from email csullivan1985@example.com -> Claire Paige Sullivan (b. 1985)
-  const self = resolveSelfPersonInTree(tree, { userEmail: 'csullivan1985@example.com' });
-  assert.ok(self, 'Should identify Claire Paige Sullivan from csullivan1985@example.com');
+  // Self-identification from email csullivan1987@example.com -> Claire Ruth Sullivan (b. 1987)
+  const self = resolveSelfPersonInTree(tree, { userEmail: 'csullivan1987@example.com' });
+  assert.ok(self, 'Should identify Claire Ruth Sullivan from csullivan1987@example.com');
   assert.ok(self.name.includes('Claire'));
 
   assert.equal(resolveKinshipBirthdayTarget(tree, 'Mom', self)?.person?.name, 'Nora Caldwell');
@@ -494,7 +494,7 @@ test('6. Google Calendar Birthday Scanner fixes leading titles, resolves Mom/Dad
     if (url.includes('/users/me/calendarList')) {
       return {
         items: [
-          { id: 'csullivan1985@example.com', summary: 'Claire Sullivan', primary: true, accessRole: 'owner' },
+          { id: 'csullivan1987@example.com', summary: 'Claire Sullivan', primary: true, accessRole: 'owner' },
           { id: 'addressbook#contacts@group.v.calendar.google.com', summary: 'Birthdays', primary: false, accessRole: 'reader' },
           // Spouse's personal email calendar shared with Claire (even with owner/writer delegation, id is another person's email!)
           { id: 'dhollis@example.com', summary: 'Daniel Hollis', primary: false, accessRole: 'owner' },
@@ -508,7 +508,7 @@ test('6. Google Calendar Birthday Scanner fixes leading titles, resolves Mom/Dad
         ],
       };
     }
-    if (url.includes('csullivan1985%40example.com/events?singleEvents=false')) {
+    if (url.includes('csullivan1987%40example.com/events?singleEvents=false')) {
       return {
         items: [
           { id: 'm1', summary: "Pap's Birthday", start: { date: '2026-09-02' }, recurrence: ['RRULE:FREQ=YEARLY'] },
@@ -525,8 +525,8 @@ test('6. Google Calendar Birthday Scanner fixes leading titles, resolves Mom/Dad
     return { items: [] };
   };
 
-  // Default scan: scans Claire's primary + Contacts Birthdays, EXCLUDES dhollis@example.com by default, and upgrades Mom (Nora: 1958 -> 14 May 1958) & Pap (Walter: 1931 -> 2 Sep 1931)!
-  const resDefault = await importBirthdaysFromGoogleCalendar(tree, { userEmail: 'csullivan1985@example.com' }, mockApi);
+  // Default scan: scans Claire's primary + Contacts Birthdays, EXCLUDES dhollis@example.com by default, and upgrades Mom (Nora: 1958 -> 14 May 1958) & Pap (Walter: 1931 -> 2 Sep 1931)
+  const resDefault = await importBirthdaysFromGoogleCalendar(tree, { userEmail: 'csullivan1987@example.com' }, mockApi);
   assert.equal(resDefault.scannedCalendars.some(c => c.id === 'dhollis@example.com'), false, 'Spouse email calendar must not be scanned by default');
   assert.equal(resDefault.allCalendars.length, 3, 'All 3 calendars must be returned for the user calendar chooser');
   assert.equal(resDefault.allCalendars.find(c => c.id === 'dhollis@example.com')?.selected, false);
@@ -542,7 +542,7 @@ test('6. Google Calendar Birthday Scanner fixes leading titles, resolves Mom/Dad
   // Explicit user selection: checking dhollis@example.com in calendarIds scans it on demand
   const resCustom = await importBirthdaysFromGoogleCalendar(
     tree,
-    { userEmail: 'csullivan1985@example.com', calendarIds: ['dhollis@example.com'] },
+    { userEmail: 'csullivan1987@example.com', calendarIds: ['dhollis@example.com'] },
     mockApi
   );
   assert.equal(resCustom.scannedCalendars.length, 1);
@@ -555,8 +555,8 @@ test('7. macOS Apple Contacts Archive (.abbu) parser reads SQLite AddressBook-v2
   const sec1604 = (Date.UTC(1604, 4, 14, 12, 0, 0) - Date.UTC(2001, 0, 1, 0, 0, 0)) / 1000;
   assert.equal(appleDateToBirthdayIso(sec1604), '--05-14');
 
-  const sec1985 = (Date.UTC(1985, 8, 26, 12, 0, 0) - Date.UTC(2001, 0, 1, 0, 0, 0)) / 1000;
-  assert.equal(appleDateToBirthdayIso(sec1985), '1985-09-26');
+  const sec1987 = (Date.UTC(1987, 3, 12, 12, 0, 0) - Date.UTC(2001, 0, 1, 0, 0, 0)) / 1000;
+  assert.equal(appleDateToBirthdayIso(sec1987), '1987-04-12');
 
   // Build a real SQLite 3 AddressBook-v22.abcddb + binary plist .abcdp using Python stdlib (sqlite3 + plistlib)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fts-abbu-'));
@@ -572,21 +572,21 @@ cur.execute("CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZFIRSTNAME VARC
 cur.execute("CREATE TABLE ZABCDEMAILADDRESS (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZADDRESS VARCHAR)")
 cur.execute("CREATE TABLE ZABCDPHONENUMBER (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZFULLNUMBER VARCHAR)")
 cur.execute("CREATE TABLE ZABCDPOSTALADDRESS (Z_PK INTEGER PRIMARY KEY, ZOWNER INTEGER, ZSTREET VARCHAR, ZCITY VARCHAR, ZSTATE VARCHAR, ZZIPCODE VARCHAR, ZCOUNTRYNAME VARCHAR)")
-cur.execute("INSERT INTO ZABCDRECORD VALUES (1, 'Nora', '', 'Caldwell', 'Gram', 'Foresthill Gardens', 'Master Gardener', ?, 1604)", (${sec1604},))
+cur.execute("INSERT INTO ZABCDRECORD VALUES (1, 'Nora', '', 'Caldwell', 'Gram', 'Oakridge Nursery', 'Master Gardener', ?, 1604)", (${sec1604},))
 cur.execute("INSERT INTO ZABCDEMAILADDRESS VALUES (1, 1, 'nora@example.com')")
-cur.execute("INSERT INTO ZABCDPOSTALADDRESS VALUES (1, 1, '101 Pine Ln', 'Foresthill', 'CA', '95631', 'USA')")
+cur.execute("INSERT INTO ZABCDPOSTALADDRESS VALUES (1, 1, '101 Pine Ln', 'Oakridge', 'OR', '97463', 'USA')")
 conn.commit()
 conn.close()
 
 with open(${JSON.stringify(bplistPath)}, 'wb') as f:
     plistlib.dump({
         'First': 'Claire',
-        'Middle': 'Paige',
+        'Middle': 'Ruth',
         'Last': 'Sullivan',
         'Nickname': 'Claire',
-        'Birthday': datetime.datetime(1985, 9, 26, 12, 0, 0),
+        'Birthday': datetime.datetime(1987, 4, 12, 12, 0, 0),
         'Email': {'values': ['csullivan@example.com']},
-        'Address': {'values': [{'City': 'Denver', 'State': 'CO', 'Country': 'USA'}]},
+        'Address': {'values': [{'City': 'Chicago', 'State': 'IL', 'Country': 'USA'}]},
     }, f, fmt=plistlib.FMT_BINARY)
 `]);
 
@@ -606,10 +606,10 @@ with open(${JSON.stringify(bplistPath)}, 'wb') as f:
     assert.equal(normalized.contactCount, 2);
     assert.ok(normalized.text.includes('FN:Nora Caldwell'));
     assert.ok(normalized.text.includes('BDAY:--05-14'), 'Yearless 1604 birthday must export as --05-14');
-    assert.ok(normalized.text.includes('FN:Claire Paige Sullivan'));
-    assert.ok(normalized.text.includes('BDAY:1985-09-26'));
+    assert.ok(normalized.text.includes('FN:Claire Ruth Sullivan'));
+    assert.ok(normalized.text.includes('BDAY:1987-04-12'));
 
-    const ged = `0 HEAD\n0 @I1@ INDI\n1 NAME Nora /Caldwell/\n1 SEX F\n1 BIRT\n2 DATE 1958\n0 @I2@ INDI\n1 NAME Claire Paige /Sullivan/\n1 SEX F\n0 TRLR`;
+    const ged = `0 HEAD\n0 @I1@ INDI\n1 NAME Nora /Caldwell/\n1 SEX F\n1 BIRT\n2 DATE 1958\n0 @I2@ INDI\n1 NAME Claire Ruth /Sullivan/\n1 SEX F\n0 TRLR`;
     const tree = parseGedcom(ged, 'test.ged');
     const contacts = parseVCardText(normalized.text);
     assert.equal(contacts.length, 2);

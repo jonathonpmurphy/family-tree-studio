@@ -54,8 +54,8 @@ export function renderQrShareModal({
   };
 
   openModal(
-    'Share & Generate Extensible QR Code',
-    'Create a scannable QR code for this exact view, card, or multi-tree combination — 100% locally with zero data leakage.',
+    'Share & Generate QR Code',
+    'Create a scannable QR code for this view, printable card, or combined tree.',
     '<div id="qr-share-root"></div>'
   );
 
