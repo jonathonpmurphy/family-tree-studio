@@ -124,6 +124,7 @@ export function openUnifiedNewTreeModal({
     : (preferCloud !== null
       ? (preferCloud ? 'cloud' : 'local')
       : (bridgeClient?.isAuthenticated() ? 'cloud' : 'local'));
+  let destTouched = false;
   let coAdminEmails = '';
   let contributorEmails = '';
   let autoLinkWorkspace = realVaults.length > 0;
@@ -414,10 +415,10 @@ export function openUnifiedNewTreeModal({
   function draw() {
     const fb = getFirebaseAuthState();
     const isSignedIn = Boolean(bridgeClient?.isAuthenticated() || fb.user);
-    if (!fb.configured || !bridgeClient?.isConfigured()) {
+    if (!fb.configured) {
       ghDirectBrowserMode = true;
     }
-    if (!isSignedIn && storageDest === 'cloud' && preferCloud === null) {
+    if (!isSignedIn && storageDest === 'cloud' && preferCloud === null && !destTouched) {
       storageDest = 'local';
     }
     if (storageDest === 'github' && (isSignedIn || ghDirectBrowserMode) && !ghStatus && !ghLoading) {
@@ -877,6 +878,7 @@ export function openUnifiedNewTreeModal({
     root.querySelectorAll('[data-unt-dest]').forEach(btn => {
       btn.addEventListener('click', () => {
         storageDest = btn.dataset.untDest;
+        destTouched = true;
         errorMsg = '';
         draw();
       });
