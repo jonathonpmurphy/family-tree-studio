@@ -3339,39 +3339,113 @@ body[data-theme="midnight"] .ws-alert {
   color: var(--ink-secondary);
 }
 
-/* Geotagged Trip Stop Photo Thumbnail Strip */
+/* Geotagged & Stop Photo Gallery Strip */
 .trip-photo-strip {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   overflow-x: auto;
-  margin-top: 10px;
-  padding-bottom: 4px;
+  margin-top: 11px;
+  padding-bottom: 5px;
 }
 
 .trip-thumb {
   margin: 0;
   flex-shrink: 0;
-  width: 92px;
-  border-radius: 9px;
+  width: 136px;
+  border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--glass-border-strong);
   background: var(--glass-bg-solid);
+  transition: border-color 140ms ease, transform 140ms ease;
 }
 
-.trip-thumb img {
+.trip-thumb.is-way-photo {
+  border-color: rgba(196, 152, 58, 0.72);
+}
+
+.trip-thumb:hover {
+  transform: translateY(-1px);
+}
+
+.trip-thumb-open {
+  position: relative;
   display: block;
-  width: 92px;
-  height: 64px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: #1b2a24;
+  cursor: zoom-in;
+}
+
+.trip-thumb-open img {
+  display: block;
+  width: 136px;
+  height: 92px;
   object-fit: cover;
 }
 
+.trip-thumb-tag {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(20, 42, 34, 0.9);
+  color: #f4ca64;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
 .trip-thumb figcaption {
-  padding: 3px 5px;
+  padding: 5px 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trip-thumb figcaption strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trip-thumb figcaption span {
   font-size: 10px;
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.trip-thumb-way-btn {
+  margin-top: 3px;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trip-thumb-way-btn:hover {
+  border-color: var(--forest);
+  color: var(--forest);
+}
+
+.trip-add-photo-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Persistent Floating Multi-Tree Layer Pill */
@@ -5307,6 +5381,358 @@ body[data-theme="midnight"] .live-map-badge {
   background: #e4c578;
   display: inline-block;
 }
+
+/* Journey Photo Density, Motion & Convergence Options Bar */
+.trip-options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border-radius: 11px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border-strong);
+}
+
+.trip-opt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.trip-opt-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.trip-opt-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--glass-bg-solid);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.trip-opt-btn,
+.trip-opt-toggle {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.trip-opt-toggle {
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-solid);
+  padding: 4px 10px;
+}
+
+.trip-opt-btn.active,
+.trip-opt-toggle.active {
+  background: var(--forest);
+  color: #f9f6ee;
+  border-color: var(--forest);
+}
+
+.trip-pill-converge {
+  border-color: rgba(196, 152, 58, 0.72);
+  color: #7c5816;
+  font-weight: 700;
+}
+
+.trip-pill-converge.active {
+  background: #9b7322;
+  border-color: #9b7322;
+  color: #fffdf7;
+}
+
+/* Framed Stop Photo Pins on 3D MapLibre Stage */
+.trip-gl-photo-pin {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 12px;
+  border: 2.2px solid #fffdf8;
+  background: #1e4237;
+  cursor: pointer;
+  box-shadow: 0 3px 11px rgba(0, 0, 0, 0.34);
+  transition: transform 150ms ease, width 150ms ease, height 150ms ease, border-color 150ms ease;
+  z-index: 4;
+}
+
+.trip-gl-photo-pin img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9.5px;
+  display: block;
+}
+
+.trip-gl-photo-pin.done {
+  border-color: #a7d9c4;
+}
+
+.trip-gl-photo-pin.active {
+  width: 54px;
+  height: 54px;
+  border-color: #f4ca64;
+  border-width: 3px;
+  z-index: 8;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.trip-gl-photo-pin.just-arrived,
+.trip-gl-dot.just-arrived {
+  transform: scale(1.22);
+}
+
+.trip-gl-photo-pin:hover {
+  transform: scale(1.09);
+  z-index: 9;
+}
+
+.trip-gl-photo-mode {
+  position: absolute;
+  left: -6px;
+  bottom: -6px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #1e4237;
+  border: 1.5px solid #f4ca64;
+  font-style: normal;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.trip-gl-photo-cnt {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #9b7322;
+  color: #fffdf8;
+  border: 1.5px solid #fffdf8;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* En-Route ("Along the Way") Floating Photo Postcards */
+.trip-gl-way-photo {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  border: 2px solid #fffdf8;
+  background: #1e4237;
+  cursor: zoom-in;
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.3);
+  transition: transform 180ms ease, width 180ms ease, height 180ms ease, border-color 180ms ease;
+  z-index: 3;
+}
+
+.trip-gl-way-photo.is-hidden {
+  display: none !important;
+}
+
+.trip-gl-way-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+
+.trip-gl-way-photo em {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(20, 42, 34, 0.94);
+  color: #f7f2e7;
+  border: 1px solid rgba(244, 202, 100, 0.65);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.trip-gl-way-photo:hover,
+.trip-gl-way-photo.is-passing {
+  width: 56px;
+  height: 44px;
+  border-color: #f4ca64;
+  border-width: 2.5px;
+  z-index: 10;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.trip-gl-way-photo:hover em,
+.trip-gl-way-photo.is-passing em {
+  display: block;
+}
+
+/* Live Moving Vehicle & Multi-Home Convergence Flight Markers */
+.trip-gl-vehicle {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #1e4237;
+  border: 2.5px solid #f4ca64;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.trip-gl-vehicle.is-hidden {
+  display: none !important;
+}
+
+.trip-gl-vehicle-ring {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid rgba(244, 202, 100, 0.55);
+  animation: tripVehiclePulse 1.2s ease-out infinite;
+}
+
+.trip-gl-vehicle-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.trip-gl-conv-vehicle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(20, 42, 34, 0.95);
+  color: #fffdf7;
+  border: 1.8px solid #f4ca64;
+  box-shadow: 0 3px 11px rgba(0, 0, 0, 0.36);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 11;
+}
+
+.trip-gl-conv-vehicle b {
+  font-size: 12.5px;
+}
+
+@keyframes tripVehiclePulse {
+  0% { transform: scale(0.86); opacity: 0.9; }
+  100% { transform: scale(1.32); opacity: 0; }
+}
+
+/* Full-Size Trip Photo Lightbox */
+.trip-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(10, 18, 15, 0.82);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.trip-lightbox-card {
+  width: min(860px, 96vw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--glass-bg-solid);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.trip-lightbox-head {
+  padding: 11px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.trip-lightbox-head strong {
+  font-size: 14.5px;
+  color: var(--ink-primary);
+}
+
+.trip-lightbox-stage {
+  position: relative;
+  background: #101916;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  max-height: calc(90dvh - 68px);
+}
+
+.trip-lightbox-stage img {
+  max-width: 100%;
+  max-height: calc(90dvh - 76px);
+  object-fit: contain;
+  display: block;
+}
+
+.trip-lb-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(20, 42, 34, 0.85);
+  color: #fffdf8;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.trip-lb-nav.is-prev { left: 12px; }
+.trip-lb-nav.is-next { right: 12px; }
 
 @media (max-width: 768px) {
   .hide-sm-map {

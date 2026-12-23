@@ -264,6 +264,6 @@ test('HTML, CSS, and Service Worker accessibility & mobile layout invariants hol
 
   assert.match(html, /id="open-guide-btn"[^>]*href="\.\/guide\.html"/);
 
-  // Service worker cache bumped
-  assert.match(sw, /fts-shell-v3-24-[3-9]/);
+  // Service worker cache bumped (>= v3.24.3)
+  assert.match(sw, /fts-shell-v3-(?:24-[3-9]|(?:2[5-9]|[3-9]\d)-\d+)/);
 });

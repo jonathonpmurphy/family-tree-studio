@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 220">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3A2226"/>
+      <stop offset="100%" stop-color="#D98A3C"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="220" fill="url(#g)"/>
+  <circle cx="246" cy="56" r="24" fill="#F4B95A" opacity="0.9"/><polygon points="35,205 160,48 285,205" fill="#4C3B42" stroke="#D4A847" stroke-width="2"/><polygon points="132,96 160,48 188,96" fill="#F5EFE4" opacity="0.85"/><path d="M85 68 Q125 46 156 64" stroke="#B8332A" stroke-width="4" fill="none"/>
+  <rect x="14" y="182" width="292" height="26" rx="13" fill="rgba(20,32,26,0.78)"/>
+  <text x="160" y="199" text-anchor="middle" font-family="Georgia, serif" font-size="13" fill="#F8F3E6">The Lonely Mountain</text>
+</svg>

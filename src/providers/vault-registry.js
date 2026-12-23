@@ -279,11 +279,34 @@ export class VaultRegistry {
     const cleaned = {
       ...trip,
       id: trip.id || `trip_${Date.now()}`,
-      stops: (trip.stops || []).map(({ photos, ...rest }) => ({
-        ...rest,
-        // Keep metadata; omit bulky data-URL blobs in JSON sidecar commits if oversized
-        photoCount: Array.isArray(photos) ? photos.length : undefined,
-      })),
+      stops: (trip.stops || []).map(({ photos, ...rest }) => {
+        const keptPhotos = Array.isArray(photos)
+          ? photos.map(ph => {
+              if (!ph || typeof ph !== 'object') return null;
+              const entry = {};
+              if (ph.id) entry.id = ph.id;
+              if (ph.title) entry.title = ph.title;
+              if (ph.caption) entry.caption = ph.caption;
+              if (ph.fileName) entry.fileName = ph.fileName;
+              if (ph.dateTaken) entry.dateTaken = ph.dateTaken;
+              if (ph.path) entry.path = ph.path;
+              if (typeof ph.alongWay === 'boolean') entry.alongWay = ph.alongWay;
+              if (typeof ph.routeProgress === 'number') entry.routeProgress = ph.routeProgress;
+              if (typeof ph.lat === 'number') entry.lat = ph.lat;
+              if (typeof ph.lng === 'number') entry.lng = ph.lng;
+              // If path is stored in vault media/, omit redundant base64 copy; otherwise keep compact thumbnails (<=220KB)
+              if (!ph.path && typeof ph.previewUrl === 'string' && ph.previewUrl.length <= 220000) {
+                entry.previewUrl = ph.previewUrl;
+              }
+              return Object.keys(entry).length > 0 ? entry : null;
+            }).filter(Boolean)
+          : [];
+        return {
+          ...rest,
+          ...(keptPhotos.length > 0 ? { photos: keptPhotos } : {}),
+          ...(Array.isArray(photos) && photos.length > 0 ? { photoCount: photos.length } : {}),
+        };
+      }),
     };
     cur.draft.trips = [...cur.draft.trips.filter(t => t.id !== cleaned.id), cleaned];
     cur.tree.trips = [...(cur.tree.trips || []).filter(t => t.id !== cleaned.id), trip];

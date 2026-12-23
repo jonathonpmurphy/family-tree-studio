@@ -261,7 +261,7 @@ function esc(s) {
 
 function safeImageUrl(url) {
   const s = typeof url === 'string' ? url.trim() : '';
-  return /^(?:data:image\/|blob:|https?:\/\/|\.?\/)/i.test(s) ? s : '';
+  return /^(?:data:image\/|blob:|https?:\/\/|\.?\/|media\/)/i.test(s) ? s : '';
 }
 
 function getInitials(person, usePreferred = true) {
@@ -1120,7 +1120,204 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
 }
 
 /**
- * 2) Cinematic 3D Flyover Engine for Animated Trip Replay (Google Earth-style camera swoops!)
+ * Smoothly interpolates `{ lng, lat, bearing }` at progress `t ∈ [0, 1]` along a geodesic coordinate polyline,
+ * handling ±180° antimeridian wrap cleanly.
+ */
+export function interpolateArcPoint(coords = [], t = 0) {
+  if (!Array.isArray(coords) || coords.length === 0) return { lng: 0, lat: 0, bearing: 0 };
+  if (coords.length === 1) return { lng: coords[0][0], lat: coords[0][1], bearing: 0 };
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+
+  const cum = [0];
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const [lng1, lat1] = coords[i - 1];
+    const [lng2, lat2] = coords[i];
+    let dLng = lng2 - lng1;
+    if (dLng > 180) dLng -= 360;
+    else if (dLng < -180) dLng += 360;
+    const dLat = lat2 - lat1;
+    const cosLat = Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+    const segLen = Math.hypot(dLng * cosLat, dLat);
+    total += segLen;
+    cum.push(total);
+  }
+
+  if (total <= 1e-9) {
+    return { lng: coords[coords.length - 1][0], lat: coords[coords.length - 1][1], bearing: 0 };
+  }
+
+  const target = clamped * total;
+  let segIdx = 0;
+  while (segIdx < cum.length - 2 && cum[segIdx + 1] < target) segIdx++;
+
+  const segStart = cum[segIdx];
+  const segSpan = Math.max(1e-9, cum[segIdx + 1] - segStart);
+  const localT = Math.max(0, Math.min(1, (target - segStart) / segSpan));
+
+  const [lng1, lat1] = coords[segIdx];
+  const [lng2, lat2] = coords[segIdx + 1];
+  let dLng = lng2 - lng1;
+  if (dLng > 180) dLng -= 360;
+  else if (dLng < -180) dLng += 360;
+
+  let lng = lng1 + dLng * localT;
+  if (lng > 180) lng -= 360;
+  else if (lng < -180) lng += 360;
+  const lat = lat1 + (lat2 - lat1) * localT;
+  const bearing = (Math.abs(dLng) > 1e-7 || Math.abs(lat2 - lat1) > 1e-7)
+    ? computeBearing(lat1, lng1, lat2, lng2)
+    : 0;
+
+  return { lng, lat, bearing, segIdx, localT };
+}
+
+/**
+ * Slices a geodesic coordinate array `[0..t]` so active travel trails and convergence flights
+ * draw progressively right behind the moving vehicle.
+ */
+export function sliceArcCoords(coords = [], t = 1) {
+  if (!Array.isArray(coords) || coords.length < 2) return coords || [];
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 1));
+  if (clamped <= 0) return [coords[0], coords[0]];
+  if (clamped >= 1) return coords;
+  const pt = interpolateArcPoint(coords, clamped);
+  const sliced = coords.slice(0, (pt.segIdx ?? 0) + 1);
+  sliced.push([pt.lng, pt.lat]);
+  return sliced.length >= 2 ? sliced : [coords[0], [pt.lng, pt.lat]];
+}
+
+/**
+ * Computes Stop Photo cards and En-Route ("Along the Way") Photo cards for both 3D MapLibre and SVG maps
+ * according to `photoDensity`: `'all'` (stops + route), `'stops'`, `'active'`, or `'off'`.
+ */
+export function planTripMapPhotos(trip, {
+  photoDensity = 'all',
+  activeIdx = 0,
+  passingLegToIdx = -1,
+  passingProgress = -1,
+} = {}) {
+  const stops = Array.isArray(trip?.stops) ? trip.stops : [];
+  const density = ['all', 'stops', 'active', 'off'].includes(photoDensity) ? photoDensity : 'all';
+  const stopPhotos = [];
+  const wayPhotos = [];
+
+  stops.forEach((st, idx) => {
+    const validPhotos = (Array.isArray(st?.photos) ? st.photos : []).filter(ph => {
+      const url = safeImageUrl(ph?.previewUrl || ph?.photoUrl || ph?.path || '');
+      return Boolean(url);
+    });
+
+    const explicitWay = [];
+    const anchored = [];
+    for (const ph of validPhotos) {
+      const hasCustomCoord = idx > 0
+        && typeof ph.lat === 'number' && typeof ph.lng === 'number'
+        && typeof st.lat === 'number' && typeof st.lng === 'number'
+        && (Math.abs(ph.lat - st.lat) > 0.025 || Math.abs(ph.lng - st.lng) > 0.025);
+      if (idx > 0 && (ph.alongWay === true || typeof ph.routeProgress === 'number' || hasCustomCoord)) {
+        explicitWay.push(ph);
+      } else {
+        anchored.push(ph);
+      }
+    }
+
+    const primary = anchored[0] || explicitWay[0] || null;
+    const visibleOnMap = density === 'off'
+      ? false
+      : density === 'active'
+        ? Boolean(primary && idx === activeIdx)
+        : Boolean(primary);
+
+    stopPhotos.push({
+      stopIdx: idx,
+      primary,
+      totalCount: validPhotos.length,
+      visibleOnMap,
+    });
+
+    if (idx > 0) {
+      const prev = stops[idx - 1];
+      let legCandidates = [...explicitWay];
+      // When stops have 2+ photos and none were manually tagged alongWay, automatically place up to 2 extra
+      // photos along the incoming route leg so 'All (Stops + Route)' showcases photos along the journey!
+      if (legCandidates.length === 0 && anchored.length >= 2) {
+        legCandidates = anchored.slice(1, 3).filter(ph => ph.alongWay !== false);
+      }
+
+      if (legCandidates.length > 0) {
+        const hasGeo = typeof prev?.lat === 'number' && typeof prev?.lng === 'number'
+          && typeof st?.lat === 'number' && typeof st?.lng === 'number';
+        const legArc = hasGeo ? computeGeodesicArc(prev.lat, prev.lng, st.lat, st.lng, 40) : null;
+
+        legCandidates.forEach((ph, wIdx) => {
+          const defaultProg = legCandidates.length === 1
+            ? 0.5
+            : (wIdx + 1) / (legCandidates.length + 1);
+          const prog = typeof ph.routeProgress === 'number'
+            ? Math.max(0.12, Math.min(0.88, ph.routeProgress))
+            : defaultProg;
+
+          let lng = typeof ph.lng === 'number' ? ph.lng : null;
+          let lat = typeof ph.lat === 'number' ? ph.lat : null;
+          if ((lng === null || lat === null) && legArc) {
+            const pt = interpolateArcPoint(legArc, prog);
+            lng = pt.lng;
+            lat = pt.lat;
+          }
+
+          const px = typeof prev?.x === 'number' && typeof st?.x === 'number'
+            ? prev.x + (st.x - prev.x) * prog
+            : (st?.x ?? 50);
+          const py = typeof prev?.y === 'number' && typeof st?.y === 'number'
+            ? prev.y + (st.y - prev.y) * prog - 4
+            : (st?.y ?? 50);
+
+          const isPassing = passingLegToIdx === idx
+            && passingProgress >= 0
+            && Math.abs(passingProgress - prog) <= 0.17;
+          const wayVisible = density === 'off'
+            ? false
+            : density === 'all'
+              ? true
+              : isPassing;
+
+          wayPhotos.push({
+            id: ph.id || `way_${idx}_${wIdx}`,
+            stopIdx: idx,
+            photo: ph,
+            routeProgress: prog,
+            lng,
+            lat,
+            x: px,
+            y: py,
+            isPassing,
+            visibleOnMap: wayVisible,
+          });
+        });
+      }
+    }
+  });
+
+  return { stopPhotos, wayPhotos };
+}
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function cruiseZoomForMiles(miles) {
+  if (!miles || miles <= 0) return 7.6;
+  if (miles < 35) return 9.3;
+  if (miles < 110) return 7.8;
+  if (miles < 280) return 6.6;
+  if (miles < 750) return 5.3;
+  if (miles < 2000) return 4.1;
+  return 3.1;
+}
+
+/**
+ * 2) Smooth Vehicle-Tracking, Multi-Home Convergence & Photo-Postcard 3D Engine for Animated Trip Replay
  */
 export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const gl = typeof window !== 'undefined' ? window.maplibregl : null;
@@ -1129,9 +1326,15 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
 
   let basemap = opts.basemap || 'atlas';
   let useGlobe = opts.useGlobe !== false;
-  let cinematicFly = opts.cinematicFly !== false;
+  let cameraMode = opts.cameraMode || (opts.cinematicFly === false ? 'steady' : 'follow'); // 'follow' | 'steady' | 'fly'
+  let photoDensity = opts.photoDensity || 'all'; // 'all' | 'stops' | 'active' | 'off'
+  let showConvergence = opts.showConvergence !== false;
   let activeIdx = Math.max(0, Math.min(stops.length - 1, opts.activeIdx || 0));
-  const showConvergence = opts.showConvergence !== false;
+
+  let animFrameId = 0;
+  let animCancelToken = 0;
+  let activeLegState = null; // { fromIdx, toIdx, progress }
+  let activeConvProgress = -1; // 0..1 while converging
 
   containerEl.innerHTML = `
     <div class="trip-gl-stage">
@@ -1147,7 +1350,6 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
           <button type="button" class="live-map-btn" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
         <button type="button" class="live-map-btn live-map-pill ${useGlobe ? 'active' : ''}" data-action="globe" title="Toggle 3D Globe">🌐 3D</button>
-        <button type="button" class="live-map-btn live-map-pill ${cinematicFly ? 'active' : ''}" data-action="fly" title="Toggle cinematic camera flyover">🎬 Fly</button>
         <button type="button" class="live-map-btn live-map-pill" data-action="fit" title="Overview entire route">⟲ All</button>
       </div>
       <div class="trip-gl-badge" id="trip-gl-badge"></div>
@@ -1166,7 +1368,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       center: [firstStop.lng, firstStop.lat],
       zoom: 5.5,
       minZoom: 0.85,
-      pitch: useGlobe && cinematicFly ? 42 : 0,
+      pitch: useGlobe && cameraMode !== 'steady' ? 34 : 0,
       maxPitch: 55,
       maxTileCacheSize: 96,
       fadeDuration: 150,
@@ -1189,41 +1391,91 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     },
   });
 
-  const buildRouteFeatures = (uptoIdx) => {
+  // Precompute dense geodesic arcs for every stop leg & every home convergence flight
+  const legArcs = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    legArcs.push(computeGeodesicArc(stops[i].lat, stops[i].lng, stops[i + 1].lat, stops[i + 1].lng, 56));
+  }
+
+  const validConvHomes = (Array.isArray(trip?.convergenceHomes) ? trip.convergenceHomes : [])
+    .filter(h => typeof h.lat === 'number' && typeof h.lng === 'number');
+  const convArcs = stops[0]
+    ? validConvHomes.map(h => {
+        const dLng = (stops[0].lng - h.lng) * Math.cos(((stops[0].lat + h.lat) * 0.5 * Math.PI) / 180);
+        const approxMiles = Math.hypot(dLng, stops[0].lat - h.lat) * 69;
+        return {
+          home: h,
+          approxMiles,
+          emoji: h.emoji || (approxMiles > 320 ? '✈️' : '🚗'),
+          shortLabel: ((h.from || h.name || 'Home').split(',')[0] || 'Home').trim(),
+          arc: computeGeodesicArc(h.lat, h.lng, stops[0].lat, stops[0].lng, 56),
+        };
+      })
+    : [];
+
+  const buildRouteFeatures = (uptoIdx, partialLeg = null, convProg = -1) => {
     const fullFeatures = [];
     const doneFeatures = [];
-    for (let i = 0; i < stops.length - 1; i++) {
-      const a = stops[i];
-      const b = stops[i + 1];
-      const coords = computeGeodesicArc(a.lat, a.lng, b.lat, b.lng, 36);
+    for (let i = 0; i < legArcs.length; i++) {
+      const coords = legArcs[i];
       const geometry = coordsToGeoJsonGeometry(coords);
       if (!geometry) continue;
-      const feat = { type: 'Feature', properties: { idx: i }, geometry };
-      fullFeatures.push(feat);
-      if (i < uptoIdx) doneFeatures.push(feat);
+      fullFeatures.push({ type: 'Feature', properties: { idx: i }, geometry });
+
+      if (partialLeg && i === partialLeg.fromIdx) {
+        const sliced = sliceArcCoords(coords, partialLeg.progress);
+        const partGeom = coordsToGeoJsonGeometry(sliced);
+        if (partGeom) doneFeatures.push({ type: 'Feature', properties: { idx: i }, geometry: partGeom });
+      } else if (i < uptoIdx) {
+        doneFeatures.push({ type: 'Feature', properties: { idx: i }, geometry });
+      }
     }
 
     const convFeatures = [];
-    if (showConvergence && Array.isArray(trip.convergenceHomes) && stops[0]) {
-      for (const h of trip.convergenceHomes) {
-        if (typeof h.lat !== 'number' || typeof h.lng !== 'number') continue;
-        const coords = computeGeodesicArc(h.lat, h.lng, stops[0].lat, stops[0].lng, 32);
-        const geometry = coordsToGeoJsonGeometry(coords);
-        if (geometry) {
-          convFeatures.push({ type: 'Feature', properties: { name: h.name || '' }, geometry });
+    const convActiveFeatures = [];
+    if (showConvergence && convArcs.length > 0) {
+      convArcs.forEach((c, idx) => {
+        const geom = coordsToGeoJsonGeometry(c.arc);
+        if (geom) convFeatures.push({ type: 'Feature', properties: { name: c.home.name || '' }, geometry: geom });
+        if (convProg >= 0) {
+          const stagger = convArcs.length > 1 ? (idx / (convArcs.length - 1)) * 0.12 : 0;
+          const localP = Math.max(0, Math.min(1, (convProg - stagger) / (1 - stagger)));
+          if (localP > 0.01) {
+            const pGeom = coordsToGeoJsonGeometry(sliceArcCoords(c.arc, localP));
+            if (pGeom) convActiveFeatures.push({ type: 'Feature', properties: { name: c.home.name || '' }, geometry: pGeom });
+          }
         }
-      }
+      });
     }
+
     return {
       full: { type: 'FeatureCollection', features: fullFeatures },
       done: { type: 'FeatureCollection', features: doneFeatures },
       conv: { type: 'FeatureCollection', features: convFeatures },
+      convActive: { type: 'FeatureCollection', features: convActiveFeatures },
     };
+  };
+
+  const syncGeoSources = () => {
+    if (!map.isStyleLoaded()) return;
+    const data = buildRouteFeatures(
+      activeLegState ? activeLegState.fromIdx : activeIdx,
+      activeLegState,
+      activeConvProgress
+    );
+    map.getSource('trip-route-full')?.setData(data.full);
+    map.getSource('trip-route-done')?.setData(data.done);
+    map.getSource('trip-conv-arcs')?.setData(data.conv);
+    map.getSource('trip-conv-active')?.setData(data.convActive);
   };
 
   const applyRouteLayers = () => {
     applyGlobeProjection(map, useGlobe, false, basemap);
-    const data = buildRouteFeatures(activeIdx);
+    const data = buildRouteFeatures(
+      activeLegState ? activeLegState.fromIdx : activeIdx,
+      activeLegState,
+      activeConvProgress
+    );
     const hi = basemap === 'satellite';
 
     const upsert = (srcId, fc) => {
@@ -1233,6 +1485,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     upsert('trip-route-full', data.full);
     upsert('trip-route-done', data.done);
     upsert('trip-conv-arcs', data.conv);
+    upsert('trip-conv-active', data.convActive);
 
     if (!map.getLayer('trip-conv-layer')) {
       map.addLayer({
@@ -1240,7 +1493,16 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
         type: 'line',
         source: 'trip-conv-arcs',
         layout: { 'line-cap': 'round' },
-        paint: { 'line-color': '#D4A847', 'line-width': 2.2, 'line-dasharray': [2.2, 1.5], 'line-opacity': 0.85 },
+        paint: { 'line-color': '#D4A847', 'line-width': 2.0, 'line-dasharray': [2.2, 1.6], 'line-opacity': 0.72 },
+      });
+    }
+    if (!map.getLayer('trip-conv-active-layer')) {
+      map.addLayer({
+        id: 'trip-conv-active-layer',
+        type: 'line',
+        source: 'trip-conv-active',
+        layout: { 'line-cap': 'round' },
+        paint: { 'line-color': '#F4CA64', 'line-width': 3.4, 'line-opacity': 0.96 },
       });
     }
     if (!map.getLayer('trip-full-layer')) {
@@ -1258,108 +1520,405 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
         type: 'line',
         source: 'trip-route-done',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': hi ? '#34D399' : '#1E4237', 'line-width': 4.0, 'line-opacity': 0.95 },
+        paint: { 'line-color': hi ? '#34D399' : '#1E4237', 'line-width': 4.2, 'line-opacity': 0.96 },
       });
     }
   };
 
   map.on('style.load', applyRouteLayers);
 
-  // Stop & convergence markers
+  // Stop markers (auto-upgrade to framed photo pins when stop has visible photos!)
   const stopMarkers = [];
   stops.forEach((st, idx) => {
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = `trip-gl-dot ${idx === activeIdx ? 'active' : idx < activeIdx ? 'done' : ''}`;
-    el.title = `${idx + 1}. ${st.title}`;
-    el.innerHTML = idx === activeIdx ? `<span>${st.mode?.emoji || '📍'}</span>` : `<span>${idx + 1}</span>`;
+    el.dataset.mapStopIdx = String(idx);
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      opts.onPickStop?.(idx);
+      const plan = planTripMapPhotos(trip, { photoDensity, activeIdx });
+      const sp = plan.stopPhotos[idx];
+      if (idx === activeIdx && sp?.primary && sp.visibleOnMap) {
+        opts.onOpenPhoto?.(sp.primary, idx);
+      } else {
+        opts.onPickStop?.(idx);
+      }
     });
     const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([st.lng, st.lat]).addTo(map);
-    stopMarkers.push({ mk, el, stop: st });
+    stopMarkers.push({ mk, el, stop: st, idx });
   });
 
-  const convMarkers = [];
-  if (showConvergence && Array.isArray(trip.convergenceHomes)) {
-    for (const h of trip.convergenceHomes) {
-      if (typeof h.lat !== 'number' || typeof h.lng !== 'number') continue;
+  // En-route ("Along the Way") photo postcard markers
+  let wayMarkers = [];
+  const rebuildWayMarkers = () => {
+    for (const wm of wayMarkers) wm.mk.remove();
+    wayMarkers = [];
+    const basePlan = planTripMapPhotos(trip, { photoDensity: 'all', activeIdx });
+    for (const wp of basePlan.wayPhotos) {
+      if (typeof wp.lng !== 'number' || typeof wp.lat !== 'number') continue;
+      const imgSrc = safeImageUrl(wp.photo.previewUrl || wp.photo.photoUrl || wp.photo.path || '');
+      if (!imgSrc) continue;
+      const cap = wp.photo.caption || wp.photo.title || wp.photo.dateTaken || 'Along the way';
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'trip-gl-way-photo';
+      el.title = `${cap} — click to enlarge`;
+      el.innerHTML = `<img src="${esc(imgSrc)}" alt="${esc(cap)}" /><em>${esc(cap)}</em>`;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        opts.onOpenPhoto?.(wp.photo, wp.stopIdx);
+      });
+      const mk = new gl.Marker({ element: el, anchor: 'bottom' }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      wayMarkers.push({ mk, el, wp });
+    }
+  };
+  rebuildWayMarkers();
+
+  // Origin home markers for multi-family convergence
+  let convHomeMarkers = [];
+  const rebuildConvHomeMarkers = () => {
+    for (const m of convHomeMarkers) m.remove();
+    convHomeMarkers = [];
+    if (!showConvergence) return;
+    for (const h of validConvHomes) {
       const el = document.createElement('div');
       el.className = 'trip-gl-home';
-      el.title = h.name || 'Origin';
-      el.innerHTML = `<i></i><span>${esc((h.name || '').split('(')[0].trim())}</span>`;
-      convMarkers.push(new gl.Marker({ element: el, anchor: 'center' }).setLngLat([h.lng, h.lat]).addTo(map));
-    }
-  }
-
-  const updateStopVisuals = (idx) => {
-    activeIdx = Math.max(0, Math.min(stops.length - 1, idx));
-    stopMarkers.forEach(({ el, stop }, i) => {
-      el.classList.toggle('active', i === activeIdx);
-      el.classList.toggle('done', i < activeIdx);
-      el.innerHTML = i === activeIdx ? `<span>${stop.mode?.emoji || '📍'}</span>` : `<span>${i + 1}</span>`;
-    });
-    const cur = stops[activeIdx];
-    if (badgeEl && cur) {
-      badgeEl.innerHTML = `<strong>${cur.mode?.emoji || '📍'} ${esc(cur.title)}</strong>${cur.date ? `<span>${esc(cur.date)}</span>` : ''}`;
-    }
-    if (map.isStyleLoaded() && map.getSource('trip-route-done')) {
-      map.getSource('trip-route-done').setData(buildRouteFeatures(activeIdx).done);
+      el.title = `${h.name || 'Traveler'} — ${h.from || 'Origin'}`;
+      const label = ((h.name || h.from || '').split('(')[0].split('&')[0] || '').trim();
+      const city = ((h.from || '').split(',')[0] || '').trim();
+      el.innerHTML = `<i></i><span>${esc(city ? `${label} · ${city}` : label)}</span>`;
+      convHomeMarkers.push(new gl.Marker({ element: el, anchor: 'center' }).setLngLat([h.lng, h.lat]).addTo(map));
     }
   };
+  rebuildConvHomeMarkers();
 
-  const fitAllStops = (animate = true) => {
-    const b = new gl.LngLatBounds();
-    for (const st of stops) b.extend([st.lng, st.lat]);
-    if (showConvergence && Array.isArray(trip.convergenceHomes)) {
-      for (const h of trip.convergenceHomes) {
-        if (typeof h.lat === 'number' && typeof h.lng === 'number') b.extend([h.lng, h.lat]);
+  // Live moving vehicle marker (hidden until traveling between stops)
+  const vehicleEl = document.createElement('div');
+  vehicleEl.className = 'trip-gl-vehicle is-hidden';
+  vehicleEl.innerHTML = `<div class="trip-gl-vehicle-ring"></div><span class="trip-gl-vehicle-icon">🚗</span>`;
+  const vehicleMarker = new gl.Marker({ element: vehicleEl, anchor: 'center' })
+    .setLngLat([firstStop.lng, firstStop.lat])
+    .addTo(map);
+
+  // Temporary convergence flight markers
+  let activeConvPlaneMarkers = [];
+  const clearConvPlaneMarkers = () => {
+    for (const m of activeConvPlaneMarkers) m.mk.remove();
+    activeConvPlaneMarkers = [];
+  };
+
+  const cancelRunningAnimation = () => {
+    animCancelToken++;
+    if (animFrameId) {
+      cancelAnimationFrame(animFrameId);
+      animFrameId = 0;
+    }
+    activeLegState = null;
+    activeConvProgress = -1;
+    vehicleEl.classList.add('is-hidden');
+    clearConvPlaneMarkers();
+  };
+
+  const renderMarkersAndBadge = (customBadgeHtml = '') => {
+    const plan = planTripMapPhotos(trip, {
+      photoDensity,
+      activeIdx,
+      passingLegToIdx: activeLegState ? activeLegState.toIdx : -1,
+      passingProgress: activeLegState ? activeLegState.progress : -1,
+    });
+
+    stopMarkers.forEach(({ el, stop }, i) => {
+      const sp = plan.stopPhotos[i];
+      const isCur = !activeLegState && activeConvProgress < 0 && i === activeIdx;
+      const isDone = activeLegState ? i <= activeLegState.fromIdx : i < activeIdx;
+      const imgUrl = sp?.visibleOnMap ? safeImageUrl(sp.primary?.previewUrl || sp.primary?.photoUrl || sp.primary?.path || '') : '';
+
+      if (imgUrl) {
+        el.className = `trip-gl-photo-pin ${isCur ? 'active' : isDone ? 'done' : ''}`;
+        const extra = sp.totalCount > 1 ? `<b class="trip-gl-photo-cnt">+${sp.totalCount - 1}</b>` : '';
+        const modeChip = `<i class="trip-gl-photo-mode">${stop.mode?.emoji || '📍'}</i>`;
+        el.title = isCur
+          ? `${i + 1}. ${stop.title} — click photo to view full size`
+          : `${i + 1}. ${stop.title}`;
+        el.innerHTML = `<img src="${esc(imgUrl)}" alt="${esc(stop.title)}" />${modeChip}${extra}`;
+      } else {
+        el.className = `trip-gl-dot ${isCur ? 'active' : isDone ? 'done' : ''}`;
+        el.title = `${i + 1}. ${stop.title}`;
+        el.innerHTML = isCur ? `<span>${stop.mode?.emoji || '📍'}</span>` : `<span>${i + 1}</span>`;
+      }
+    });
+
+    // Update en-route postcard visibility & passing state
+    wayMarkers.forEach(({ el, wp }) => {
+      const match = plan.wayPhotos.find(x => x.id === wp.id);
+      const vis = Boolean(match?.visibleOnMap);
+      const passing = Boolean(match?.isPassing);
+      el.classList.toggle('is-hidden', !vis);
+      el.classList.toggle('is-passing', passing);
+    });
+
+    if (badgeEl) {
+      if (customBadgeHtml) {
+        badgeEl.innerHTML = customBadgeHtml;
+      } else {
+        const cur = stops[activeIdx];
+        if (cur) {
+          badgeEl.innerHTML = `<strong>${cur.mode?.emoji || '📍'} ${esc(cur.title)}</strong>${cur.date ? `<span>${esc(cur.date)}</span>` : ''}`;
+        }
       }
     }
-    map.fitBounds(b, { padding: { top: 58, bottom: 48, left: 46, right: 46 }, maxZoom: 9, duration: animate ? 900 : 0, pitch: useGlobe ? 22 : 0 });
+
+    syncGeoSources();
   };
 
-  const flyToStop = (idx, animate = true) => {
-    updateStopVisuals(idx);
+  const fitAllStops = (animate = true, includeConv = showConvergence) => {
+    const b = new gl.LngLatBounds();
+    for (const st of stops) b.extend([st.lng, st.lat]);
+    if (includeConv && validConvHomes.length > 0) {
+      for (const h of validConvHomes) b.extend([h.lng, h.lat]);
+    }
+    map.fitBounds(b, {
+      padding: { top: 62, bottom: 52, left: 52, right: 52 },
+      maxZoom: 8.8,
+      duration: animate ? 800 : 0,
+      pitch: useGlobe ? 18 : 0,
+    });
+  };
+
+  const focusStopCamera = (idx, animate = true) => {
+    cancelRunningAnimation();
+    activeIdx = Math.max(0, Math.min(stops.length - 1, idx));
+    renderMarkersAndBadge();
     const cur = stops[activeIdx];
     if (!cur) return;
-    if (!cinematicFly) {
-      if (animate) map.easeTo({ center: [cur.lng, cur.lat], duration: 600 });
+
+    if (cameraMode === 'steady') {
       return;
     }
+    if (cameraMode === 'follow') {
+      const miles = cur.milesFromPrev || (stops[activeIdx + 1]?.milesFromPrev) || 120;
+      const z = Math.max(map.getZoom(), Math.min(8.6, cruiseZoomForMiles(miles) + 0.4));
+      map.easeTo({
+        center: [cur.lng, cur.lat],
+        zoom: z,
+        pitch: useGlobe ? 34 : 18,
+        bearing: 0,
+        duration: animate ? 680 : 0,
+      });
+      return;
+    }
+
+    // Classic cinematic swoop ('fly')
     const prev = activeIdx > 0 ? stops[activeIdx - 1] : null;
-    const next = activeIdx < stops.length - 1 ? stops[activeIdx + 1] : null;
     const miles = cur.milesFromPrev || 0;
     const targetZoom = miles > 1800 ? 4.4 : miles > 500 ? 5.6 : miles > 120 ? 7.0 : 8.4;
     let bearing = 0;
     if (prev && (prev.lat !== cur.lat || prev.lng !== cur.lng)) {
       const b = computeBearing(prev.lat, prev.lng, cur.lat, cur.lng);
-      // Gentle subtle heading tilt (-22° to +22°) so labels stay upright & readable!
-      bearing = Math.max(-24, Math.min(24, ((b + 180) % 360 - 180) * 0.14));
-    } else if (next) {
-      const b = computeBearing(cur.lat, cur.lng, next.lat, next.lng);
-      bearing = Math.max(-24, Math.min(24, ((b + 180) % 360 - 180) * 0.14));
+      bearing = Math.max(-22, Math.min(22, ((b + 180) % 360 - 180) * 0.12));
     }
-
     map.flyTo({
       center: [cur.lng, cur.lat],
       zoom: targetZoom,
-      pitch: useGlobe ? 44 : 26,
+      pitch: useGlobe ? 42 : 24,
       bearing,
       speed: 0.95,
-      curve: 1.48,
+      curve: 1.35,
       essential: true,
-      duration: animate ? 1350 : 0,
+      duration: animate ? 1200 : 0,
     });
   };
 
+  /**
+   * Smoothly glides the vehicle marker along the geodesic arc from `fromIdx` to `toIdx`
+   * without zoom-out / zoom-in camera whiplash, progressively drawing the route line and
+   * highlighting any en-route photos along the way!
+   */
+  const animateLeg = (fromIdx, toIdx, { durationMs = 2200, onProgress, onComplete } = {}) => {
+    if (fromIdx < 0 || toIdx >= stops.length || toIdx !== fromIdx + 1) {
+      focusStopCamera(toIdx, true);
+      onComplete?.();
+      return;
+    }
+    cancelRunningAnimation();
+    const myToken = animCancelToken;
+    const arc = legArcs[fromIdx];
+    const fromStop = stops[fromIdx];
+    const toStop = stops[toIdx];
+    const modeEmoji = (trip?.showTransport !== false && trip?.kind !== 'life_journey')
+      ? (toStop.mode?.emoji || '🚗')
+      : (toStop.mode?.emoji || '📍');
+    const modeLabel = toStop.mode?.label || 'Traveling';
+
+    if (cameraMode === 'fly') {
+      // Classic swoop fallback while still sliding vehicle along the arc
+      focusStopCamera(toIdx, true);
+    }
+
+    const iconSpan = vehicleEl.querySelector('.trip-gl-vehicle-icon');
+    if (iconSpan) iconSpan.textContent = modeEmoji;
+    vehicleMarker.setLngLat([fromStop.lng, fromStop.lat]);
+    vehicleEl.classList.remove('is-hidden');
+
+    const startZoom = map.getZoom();
+    const targetCruiseZoom = cruiseZoomForMiles(toStop.milesFromPrev || 120);
+    const startPitch = map.getPitch();
+    const targetPitch = useGlobe && cameraMode === 'follow' ? 34 : 0;
+    const startTime = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const dur = Math.max(450, durationMs);
+
+    const step = (nowTs) => {
+      if (myToken !== animCancelToken) return;
+      const now = typeof nowTs === 'number' ? nowTs : Date.now();
+      const rawT = Math.max(0, Math.min(1, (now - startTime) / dur));
+      const easedT = easeInOutCubic(rawT);
+      const pt = interpolateArcPoint(arc, easedT);
+
+      vehicleMarker.setLngLat([pt.lng, pt.lat]);
+      activeLegState = { fromIdx, toIdx, progress: easedT };
+
+      // Check if vehicle is currently passing an en-route photo
+      const plan = planTripMapPhotos(trip, {
+        photoDensity,
+        activeIdx: fromIdx,
+        passingLegToIdx: toIdx,
+        passingProgress: easedT,
+      });
+      const passingWay = plan.wayPhotos.find(w => w.isPassing);
+      const badgeHtml = passingWay
+        ? `<strong>📷 ${esc(passingWay.photo.caption || passingWay.photo.title || 'Along the way')}</strong><span>${modeEmoji} → ${esc(toStop.title)}</span>`
+        : `<strong>${modeEmoji} ${esc(modeLabel)} → ${esc(toStop.title)}</strong>${toStop.milesFromPrev ? `<span>~${toStop.milesFromPrev.toLocaleString()} mi</span>` : ''}`;
+
+      renderMarkersAndBadge(badgeHtml);
+
+      if (cameraMode === 'follow') {
+        const zBlend = Math.min(1, rawT * 2.1);
+        const curZoom = startZoom + (targetCruiseZoom - startZoom) * easeInOutCubic(zBlend);
+        const curPitch = startPitch + (targetPitch - startPitch) * easeInOutCubic(zBlend);
+        map.jumpTo({
+          center: [pt.lng, pt.lat],
+          zoom: curZoom,
+          pitch: curPitch,
+          bearing: 0,
+        });
+      }
+
+      onProgress?.(easedT, pt);
+
+      if (rawT < 1) {
+        animFrameId = requestAnimationFrame(step);
+      } else {
+        animFrameId = 0;
+        activeLegState = null;
+        activeIdx = toIdx;
+        vehicleEl.classList.add('is-hidden');
+        renderMarkersAndBadge();
+        onComplete?.();
+      }
+    };
+
+    animFrameId = requestAnimationFrame(step);
+  };
+
+  /**
+   * Animates all origin households flying / driving simultaneously from their hometowns
+   * across the globe/continent and converging together into Stop 1!
+   */
+  const animateConvergence = ({ durationMs = 2800, onComplete } = {}) => {
+    if (convArcs.length === 0 || !stops[0]) {
+      onComplete?.();
+      return;
+    }
+    cancelRunningAnimation();
+    const myToken = animCancelToken;
+    activeIdx = 0;
+
+    // Frame all origin homes + Stop 1 cleanly so every flight path is visible
+    const b = new gl.LngLatBounds();
+    b.extend([stops[0].lng, stops[0].lat]);
+    for (const c of convArcs) b.extend([c.home.lng, c.home.lat]);
+    map.fitBounds(b, {
+      padding: { top: 66, bottom: 58, left: 58, right: 58 },
+      maxZoom: 6.5,
+      duration: 520,
+      pitch: useGlobe ? 22 : 0,
+    });
+
+    // Spawn a traveler plane/car pill for each converging home
+    activeConvPlaneMarkers = convArcs.map(c => {
+      const el = document.createElement('div');
+      el.className = 'trip-gl-conv-vehicle';
+      el.innerHTML = `<b>${c.emoji}</b><span>${esc(c.shortLabel)}</span>`;
+      const mk = new gl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([c.home.lng, c.home.lat])
+        .addTo(map);
+      return { mk, el, c };
+    });
+
+    const startDelay = 420;
+    const startTime = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + startDelay;
+    const dur = Math.max(900, durationMs);
+
+    const step = (nowTs) => {
+      if (myToken !== animCancelToken) return;
+      const now = typeof nowTs === 'number' ? nowTs : Date.now();
+      if (now < startTime) {
+        activeConvProgress = 0;
+        renderMarkersAndBadge(`<strong>🛫 ${convArcs.length} households departing for ${esc(stops[0].title)}…</strong>`);
+        animFrameId = requestAnimationFrame(step);
+        return;
+      }
+
+      const rawT = Math.max(0, Math.min(1, (now - startTime) / dur));
+      activeConvProgress = rawT;
+
+      activeConvPlaneMarkers.forEach(({ mk, c }, idx) => {
+        const stagger = convArcs.length > 1 ? (idx / (convArcs.length - 1)) * 0.12 : 0;
+        const localRaw = Math.max(0, Math.min(1, (rawT - stagger) / (1 - stagger)));
+        const localT = easeInOutCubic(localRaw);
+        const pt = interpolateArcPoint(c.arc, localT);
+        mk.setLngLat([pt.lng, pt.lat]);
+      });
+
+      renderMarkersAndBadge(
+        `<strong>🛫 Family Converging → ${esc(stops[0].title)}</strong><span>${convArcs.length} origin cities</span>`
+      );
+
+      if (rawT < 1) {
+        animFrameId = requestAnimationFrame(step);
+      } else {
+        animFrameId = 0;
+        clearConvPlaneMarkers();
+        activeConvProgress = 1; // Keep golden convergence trails lit upon arrival
+        renderMarkersAndBadge(`<strong>🎉 Arrived Together in ${esc(stops[0].title)}!</strong>`);
+
+        // Pulse Stop 1 marker and smoothly glide closer to Stop 1 for the ground itinerary
+        const firstEl = stopMarkers[0]?.el;
+        firstEl?.classList.add('just-arrived');
+        setTimeout(() => firstEl?.classList.remove('just-arrived'), 900);
+
+        if (cameraMode === 'follow' && stops.length > 1) {
+          const z = Math.min(7.6, cruiseZoomForMiles(stops[1]?.milesFromPrev || 150));
+          map.easeTo({
+            center: [stops[0].lng, stops[0].lat],
+            zoom: z,
+            pitch: useGlobe ? 34 : 18,
+            duration: 760,
+          });
+        }
+        activeConvProgress = -1;
+        onComplete?.();
+      }
+    };
+
+    animFrameId = requestAnimationFrame(step);
+  };
+
   map.once('load', () => {
-    updateStopVisuals(activeIdx);
+    renderMarkersAndBadge();
     if (stops.length > 1 && activeIdx === 0) {
-      fitAllStops(false);
+      fitAllStops(false, showConvergence);
     } else {
-      flyToStop(activeIdx, false);
+      focusStopCamera(activeIdx, false);
     }
   });
 
@@ -1367,7 +1926,6 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const syncBtns = () => {
     containerEl.querySelectorAll('[data-bm]').forEach(b => b.classList.toggle('active', b.dataset.bm === basemap));
     containerEl.querySelector('[data-action="globe"]')?.classList.toggle('active', useGlobe);
-    containerEl.querySelector('[data-action="fly"]')?.classList.toggle('active', cinematicFly);
   };
   containerEl.querySelectorAll('[data-bm]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -1382,29 +1940,56 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     useGlobe = !useGlobe;
     syncBtns();
     applyGlobeProjection(map, useGlobe, false, basemap);
-    map.easeTo({ pitch: useGlobe ? 42 : 0, duration: 500 });
+    map.easeTo({ pitch: useGlobe && cameraMode !== 'steady' ? 34 : 0, duration: 480 });
   });
-  containerEl.querySelector('[data-action="fly"]')?.addEventListener('click', () => {
-    cinematicFly = !cinematicFly;
-    syncBtns();
-    if (cinematicFly) flyToStop(activeIdx, true);
-    else fitAllStops(true);
+  containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 260 }));
+  containerEl.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => map.zoomOut({ duration: 260 }));
+  containerEl.querySelector('[data-action="fit"]')?.addEventListener('click', () => {
+    cancelRunningAnimation();
+    fitAllStops(true, showConvergence);
   });
-  containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 280 }));
-  containerEl.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => map.zoomOut({ duration: 280 }));
-  containerEl.querySelector('[data-action="fit"]')?.addEventListener('click', () => fitAllStops(true));
 
   return {
-    focusStop: (idx, animate = true) => flyToStop(idx, animate),
-    zoomIn: () => map.zoomIn({ duration: 280 }),
-    zoomOut: () => map.zoomOut({ duration: 280 }),
-    fitAll: () => fitAllStops(true),
+    focusStop: (idx, animate = true) => focusStopCamera(idx, animate),
+    animateLeg,
+    animateConvergence,
+    stopAnimation: () => {
+      cancelRunningAnimation();
+      renderMarkersAndBadge();
+    },
+    refreshPhotos: () => {
+      rebuildWayMarkers();
+      renderMarkersAndBadge();
+    },
+    setOptions: (nextOpts = {}) => {
+      let needsWayRebuild = false;
+      if (nextOpts.photoDensity && nextOpts.photoDensity !== photoDensity) {
+        photoDensity = nextOpts.photoDensity;
+      }
+      if (nextOpts.cameraMode && nextOpts.cameraMode !== cameraMode) {
+        cameraMode = nextOpts.cameraMode;
+        if (cameraMode === 'steady') fitAllStops(true, showConvergence);
+      }
+      if (typeof nextOpts.showConvergence === 'boolean' && nextOpts.showConvergence !== showConvergence) {
+        showConvergence = nextOpts.showConvergence;
+        rebuildConvHomeMarkers();
+      }
+      if (nextOpts.photosMutated) needsWayRebuild = true;
+      if (needsWayRebuild) rebuildWayMarkers();
+      renderMarkersAndBadge();
+    },
+    zoomIn: () => map.zoomIn({ duration: 260 }),
+    zoomOut: () => map.zoomOut({ duration: 260 }),
+    fitAll: () => fitAllStops(true, showConvergence),
     resize: () => { try { map.resize(); } catch {} },
     destroy() {
       try {
+        cancelRunningAnimation();
         cleanupResilience?.();
+        vehicleMarker.remove();
         for (const s of stopMarkers) s.mk.remove();
-        for (const m of convMarkers) m.remove();
+        for (const w of wayMarkers) w.mk.remove();
+        for (const m of convHomeMarkers) m.remove();
         map.remove();
       } catch {}
     },

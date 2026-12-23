@@ -8,7 +8,14 @@ import { parseGedcom, parseGedcomDate } from '../src/core/gedcom-parser.js';
 import { applyVaultSidecars } from '../src/core/vault-merger.js';
 import { buildPersonLightboxSlides } from '../src/core/media-matcher.js';
 import { renderChart, collectMigrationAtlasData } from '../src/renderers/chart-renderer.js';
-import { buildMapLibreStyle } from '../src/renderers/live-map-engine.js';
+import {
+  buildMapLibreStyle,
+  interpolateArcPoint,
+  sliceArcCoords,
+  planTripMapPhotos,
+} from '../src/renderers/live-map-engine.js';
+import { buildMapSvg, buildStoryCardHtml } from '../src/features/trip-replay.js';
+import { loadVaultFromBaseUrl } from '../src/providers/vault-loader.js';
 import { parseStudioShareUrl } from '../src/core/share-link.js';
 import {
   geocodePlace,
@@ -602,4 +609,123 @@ test('Multi-photo lightbox slide builder orders Portrait -> Photos -> Scans with
   assert.ok(appSrc.includes('bridgeClient?.getAuthFetcher?.()'), 'Private media resolver must call CloudBridgeClient.getAuthFetcher()');
   assert.equal(appSrc.includes('createVaultFetcher'), false, 'Must not reference nonexistent createVaultFetcher method');
 });
+
+test('Animated Trip Journey v2: geodesic vehicle interpolation, progressive trail slicing, photo density modes & vault trip photo inlining', async () => {
+  const arc = computeGeodesicArc(53.3498, -6.2603, 52.9715, -9.4309, 32); // Dublin -> Cliffs of Moher
+  const startPt = interpolateArcPoint(arc, 0);
+  const midPt = interpolateArcPoint(arc, 0.5);
+  const endPt = interpolateArcPoint(arc, 1);
+  assert.ok(Math.abs(startPt.lat - 53.3498) < 0.01 && Math.abs(startPt.lng - (-6.2603)) < 0.01);
+  assert.ok(Math.abs(endPt.lat - 52.9715) < 0.01 && Math.abs(endPt.lng - (-9.4309)) < 0.01);
+  assert.ok(midPt.lng < -7.5 && midPt.lng > -8.2, `Midpoint longitude should lie smoothly en route, got ${midPt.lng}`);
+
+  const partial = sliceArcCoords(arc, 0.45);
+  assert.ok(partial.length >= 2 && partial.length < arc.length);
+
+  const sampleTrip = {
+    id: 'castle-tour',
+    title: 'Emerald Isle Reunion',
+    mapTheme: 'atlas',
+    convergenceHomes: [
+      { name: 'Colorado Crew', from: 'Denver, CO', lat: 39.7392, lng: -104.9903 },
+      { name: 'Florida Crew', from: 'Orlando, FL', lat: 28.5383, lng: -81.3792 },
+    ],
+    stops: [
+      {
+        id: 's1',
+        title: 'Dublin Arrival',
+        date: '8 Jul 2025',
+        lat: 53.3498,
+        lng: -6.2603,
+        mode: { id: 'flight', label: 'By Flight', emoji: '✈️' },
+        story: 'Converged in Dublin.',
+        photos: [{ id: 'p1', caption: 'Historic Pub Front', previewUrl: 'data:image/jpeg;base64,BBBB' }],
+      },
+      {
+        id: 's2',
+        title: 'Cliffs Overlook',
+        date: '13 Jul 2025',
+        lat: 52.9715,
+        lng: -9.4309,
+        milesFromPrev: 162,
+        mode: { id: 'drive', label: 'By Road', emoji: '🚗' },
+        story: 'Drove west across Ireland.',
+        photos: [
+          { id: 'p2', caption: 'Atlantic Cliffs', previewUrl: 'data:image/jpeg;base64,CCCC' },
+          { id: 'p3', caption: 'Stone Pasture Along Route', previewUrl: 'data:image/jpeg;base64,DDDD', alongWay: true, routeProgress: 0.5 },
+        ],
+      },
+    ],
+  };
+
+  const planAll = planTripMapPhotos(sampleTrip, { photoDensity: 'all', activeIdx: 0, passingLegToIdx: 1, passingProgress: 0.48 });
+  assert.equal(planAll.stopPhotos[0].visibleOnMap, true);
+  assert.equal(planAll.stopPhotos[1].visibleOnMap, true);
+  assert.equal(planAll.wayPhotos.length, 1);
+  assert.equal(planAll.wayPhotos[0].visibleOnMap, true);
+  assert.equal(planAll.wayPhotos[0].isPassing, true, 'En-route photo should pop when vehicle passes near routeProgress');
+
+  const planStops = planTripMapPhotos(sampleTrip, { photoDensity: 'stops', activeIdx: 0 });
+  assert.equal(planStops.stopPhotos[0].visibleOnMap, true);
+  assert.equal(planStops.stopPhotos[1].visibleOnMap, true);
+  assert.equal(planStops.wayPhotos[0].visibleOnMap, false, 'Stops-only density hides unpassed en-route postcards');
+
+  const planActive = planTripMapPhotos(sampleTrip, { photoDensity: 'active', activeIdx: 0 });
+  assert.equal(planActive.stopPhotos[0].visibleOnMap, true);
+  assert.equal(planActive.stopPhotos[1].visibleOnMap, false);
+
+  const planOff = planTripMapPhotos(sampleTrip, { photoDensity: 'off', activeIdx: 0 });
+  assert.equal(planOff.stopPhotos[0].visibleOnMap, false);
+  assert.equal(planOff.wayPhotos[0].visibleOnMap, false);
+
+  // SVG renderer supports moving vehicle, convergence vehicles, and photo medallions
+  const svgLeg = buildMapSvg(sampleTrip, 0, true, { photoDensity: 'all', animState: { kind: 'leg', fromIdx: 0, toIdx: 1, progress: 0.5 } });
+  assert.ok(svgLeg.includes('trip-svg-vehicle'), 'Moving vehicle group should render during leg animation');
+  assert.ok(svgLeg.includes('trip-svg-photo'), 'Along-the-way photo postcard should render on SVG map');
+  const svgConv = buildMapSvg(sampleTrip, 0, true, { photoDensity: 'all', animState: { kind: 'conv', progress: 0.6 } });
+  assert.ok(svgConv.includes('Converging → Dublin Arrival'));
+
+  const cardHtml = buildStoryCardHtml(sampleTrip.stops[1], sampleTrip, 1);
+  assert.ok(cardHtml.includes('Atlantic Cliffs') && cardHtml.includes('🛣️ Along route') && cardHtml.includes('📷 + Add Photo'));
+
+  // VaultRegistry preserves stop & en-route photos
+  const reg = new VaultRegistry();
+  reg.addLocalGedcom(REAL_WORLD_GED, 'sullivan.ged', 'Sullivan Vault');
+  reg.addDraftTrip(sampleTrip);
+  const savedTrip = reg.getActive().draft.trips[0];
+  assert.equal(savedTrip.stops[1].photos.length, 2);
+  assert.equal(savedTrip.stops[1].photos[1].alongWay, true);
+
+  // loadVaultFromBaseUrl resolves & inlines private vault trip stop photos through authenticated fetcher
+  const fakeVault = {
+    'https://bridge.example/vault/tree.manifest.json': JSON.stringify({
+      vaultId: 'demo-trip-vault',
+      title: 'Demo Trip Vault',
+      files: { gedcom: 'tree.ged', trips: ['trips/t1.json'] },
+    }),
+    'https://bridge.example/vault/tree.ged': REAL_WORLD_GED,
+    'https://bridge.example/vault/trips/t1.json': JSON.stringify([
+      {
+        id: 't1',
+        title: 'Test Trip',
+        stops: [{ id: 'st1', title: 'Dublin', lat: 53.35, lng: -6.26, photos: [{ caption: 'Castle', path: 'media/trips/castle.jpg' }] }],
+      },
+    ]),
+  };
+  const loaded = await loadVaultFromBaseUrl('https://bridge.example/vault', {
+    fetcher: async (url) => {
+      if (url.endsWith('/media/trips/castle.jpg')) {
+        return {
+          ok: true,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer,
+        };
+      }
+      const txt = fakeVault[url];
+      return txt ? { ok: true, text: async () => txt, json: async () => JSON.parse(txt) } : { ok: false, status: 404 };
+    },
+  });
+  assert.ok(loaded.tree.trips[0].stops[0].photos[0].previewUrl.startsWith('data:image/jpeg;base64,'));
+});
+
 

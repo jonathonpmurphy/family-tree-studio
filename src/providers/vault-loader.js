@@ -236,8 +236,24 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
       else sidecars.relations.push(d);
     }),
     loadList(files.trips, d => {
-      if (Array.isArray(d)) sidecars.trips.push(...d);
-      else sidecars.trips.push(d);
+      const rawList = Array.isArray(d) ? d : [d];
+      for (const tr of rawList) {
+        if (!tr || typeof tr !== 'object') continue;
+        const stops = Array.isArray(tr.stops)
+          ? tr.stops.map(st => {
+              if (!st || typeof st !== 'object') return st;
+              const photos = Array.isArray(st.photos)
+                ? st.photos.map(ph => {
+                    if (!ph || typeof ph !== 'object') return ph;
+                    const resolvedUrl = ph.previewUrl || ph.photoUrl || (ph.path ? joinUrl(base, ph.path) : '');
+                    return { ...ph, previewUrl: resolvedUrl };
+                  })
+                : undefined;
+              return photos ? { ...st, photos } : st;
+            })
+          : [];
+        sidecars.trips.push({ ...tr, stops });
+      }
     }),
     loadList(files.events, d => {
       if (Array.isArray(d)) sidecars.eventsCatalog.push(...d);
@@ -303,6 +319,40 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
         // Non-fatal fallback to paw badge
       }
     }));
+  }
+
+  // Inline trip stop & en-route photos via the authenticated vault fetcher so private Cloud Bridge vaults render <img> cleanly!
+  if (inlinePortraits && sidecars.trips.length > 0) {
+    const tripPhotosToInline = [];
+    for (const tr of sidecars.trips) {
+      for (const st of tr.stops || []) {
+        for (const ph of st.photos || []) {
+          if (ph?.previewUrl && !/^data:/i.test(ph.previewUrl)) {
+            tripPhotosToInline.push(ph);
+          }
+        }
+      }
+    }
+    if (tripPhotosToInline.length > 0) {
+      const CONCURRENCY = 6;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < tripPhotosToInline.length) {
+          const ph = tripPhotosToInline[cursor++];
+          const srcUrl = ph.previewUrl;
+          try {
+            const res = await fetcher(srcUrl);
+            if (!res || !res.ok) continue;
+            const buf = await res.arrayBuffer();
+            const mime = guessImageMime(ph.path || srcUrl, res.headers?.get?.('content-type') || '');
+            ph.previewUrl = `data:${mime};base64,${arrayBufferToBase64(buf)}`;
+          } catch {
+            // Keep original previewUrl on failure
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tripPhotosToInline.length) }, () => worker()));
+    }
   }
 
   return loadVaultFromBundle({ manifest, gedcom, sidecars, faviconDataUrl }, base);

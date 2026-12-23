@@ -1,14 +1,12 @@
 /**
  * trip-replay.js — Interactive Animated Trip & Travel Replay Studio + Automated Trip Generators.
  * Supports:
- * - True projected World & U.S. Geographic SVG Atlas for real-world journeys (via geo-atlas.js)
- * - Middle-earth parchment map for Shire Demo trips (Bilbo's canonical Hobbit quest)
- * - 4 Zero-JSON Automated Generators right inside the UI:
- *     1) Geotagged Photos (EXIF GPS + Date clustering + thumbnail galleries!)
- *     2) Calendar (.ics file OR live Google Calendar travel import!)
- *     3) Quick Itinerary Prompt ("Denver, CO (Jun 10) -> Moab, UT (Jun 12) -> Bryce Canyon, UT (Jun 14)")
- *     4) Family Event Home-to-Event Convergence Map
- * - Save any generated or edited trip cleanly into the Draft Basket (trips/<id>.json)!
+ * - Smooth Moving Vehicle tracking along geodesic routes (zero zoom-out/zoom-in bounce!)
+ * - Multi-Household Home-to-Destination Convergence Flight/Drive Animation into Stop 1
+ * - Stop Photo Pins + En-Route ("Along the Way") Photo Postcards with Photo Density & Camera Controls
+ * - Full-size Trip Photo Lightbox + 1-click "+ Add Photos" per stop (auto-resized for Vault Draft Basket)
+ * - Middle-earth parchment map for Shire Demo trips (Bilbo's canonical Hobbit quest) + SVG fallback
+ * - 6 Zero-JSON Automated Generators (Itinerary, Travel Emails, Google Maps, EXIF GPS Photos, Calendar, Events)
  */
 
 import { displayName } from '../core/gedcom-parser.js';
@@ -27,7 +25,11 @@ import {
   buildConvergenceHomesFromEvent,
 } from '../core/geo-atlas.js';
 import { renderMiddleEarthAtlasSvg } from '../renderers/middle-earth-atlas.js';
-import { ensureMapLibreLoaded, mountTripFlyoverMapLibre } from '../renderers/live-map-engine.js';
+import {
+  ensureMapLibreLoaded,
+  mountTripFlyoverMapLibre,
+  planTripMapPhotos,
+} from '../renderers/live-map-engine.js';
 import { parseExifFromJpegBuffer } from '../integrations/family-utilities.js';
 import { enhancePersonSelect } from './person-picker.js';
 
@@ -35,13 +37,64 @@ function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function buildMapSvg(trip, activeIdx, showConvergence) {
+function safeImg(url) {
+  const s = typeof url === 'string' ? url.trim() : '';
+  return /^(?:data:image\/|blob:|https?:\/\/|\.?\/|media\/)/i.test(s) ? s : '';
+}
+
+function quadBezierPoint(ax, ay, mx, my, bx, by, t) {
+  const u = 1 - t;
+  return {
+    x: u * u * ax + 2 * u * t * mx + t * t * bx,
+    y: u * u * ay + 2 * u * t * my + t * t * by,
+  };
+}
+
+function easeInOut(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+async function resizeImageFileToDataUrl(file, maxEdge = 720, quality = 0.84) {
+  const rawUrl = await new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result || ''));
+    fr.onerror = () => res('');
+    fr.readAsDataURL(file);
+  });
+  if (!rawUrl || typeof document === 'undefined' || typeof Image === 'undefined') return rawUrl;
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || maxEdge;
+        const h = img.naturalHeight || img.height || maxEdge;
+        const scale = Math.min(1, maxEdge / Math.max(w, h));
+        const tw = Math.max(1, Math.round(w * scale));
+        const th = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { resolve(rawUrl); return; }
+        ctx.drawImage(img, 0, 0, tw, th);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   const stops = trip.stops || [];
   const isME = trip.mapTheme === 'middle-earth';
   const showTransport = trip.showTransport !== false && trip.kind !== 'life_journey';
+  const photoDensity = opts.photoDensity || 'all';
+  const animState = opts.animState || null; // { kind: 'leg', fromIdx, toIdx, progress } | { kind: 'conv', progress }
   const W = 720, H = 330;
 
-  // Project stops cleanly: real lat/lng uses shared geographic bounds so landmasses & pins align 100%!
   const geoPts = [
     ...stops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number'),
     ...((showConvergence && trip.convergenceHomes) ? trip.convergenceHomes.filter(h => typeof h.lat === 'number' && typeof h.lng === 'number') : []),
@@ -56,7 +109,6 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
     return { x: ((pt.x ?? 50) / 100) * W, y: ((pt.y ?? 50) / 100) * H };
   };
 
-  // Illustrated Tolkien Middle-earth parchment OR True Natural Earth World/US Atlas
   const terrain = isME
     ? renderMiddleEarthAtlasSvg(W, H, { isDark: false, rx: 13 })
     : useRealAtlas
@@ -74,8 +126,9 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
           <line x1="360" y1="24" x2="360" y2="306" stroke-dasharray="3 5"/>
         </g>`;
 
-  // Optional Home-to-Event Convergence arcs
+  // Optional Home-to-Event Convergence arcs + animated converging vehicles
   let convSvg = '';
+  let convVehiclesSvg = '';
   if (showConvergence && trip.convergenceHomes?.length && stops[0]) {
     const dest = coordOf(stops[0]);
     trip.convergenceHomes.forEach((h, idx) => {
@@ -83,35 +136,107 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
       const mx = (s.x + dest.x) / 2, my = Math.min(s.y, dest.y) - 26;
       const labelDy = idx % 2 === 0 ? 16 : -10;
       const anchor = s.x < 90 ? 'start' : s.x > W - 90 ? 'end' : 'middle';
-      convSvg += `<path d="M ${s.x.toFixed(1)} ${s.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${dest.x.toFixed(1)} ${dest.y.toFixed(1)}" fill="none" stroke="#9B7A38" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.86"/>
+      const activeConv = animState?.kind === 'conv';
+      convSvg += `<path d="M ${s.x.toFixed(1)} ${s.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${dest.x.toFixed(1)} ${dest.y.toFixed(1)}" fill="none" stroke="${activeConv ? '#D4A847' : '#9B7A38'}" stroke-width="${activeConv ? '2.4' : '1.6'}" stroke-dasharray="${activeConv ? 'none' : '4 3'}" opacity="0.88"/>
       <circle cx="${s.x.toFixed(1)}" cy="${s.y.toFixed(1)}" r="4.2" fill="#9B7A38"/>
       <text x="${s.x.toFixed(1)}" y="${(s.y + labelDy).toFixed(1)}" text-anchor="${anchor}" font-size="9.5" font-weight="600" fill="#5A4216" font-family="Plus Jakarta Sans, sans-serif">${esc(h.name)}</text>`;
+
+      if (activeConv) {
+        const stagger = trip.convergenceHomes.length > 1 ? (idx / (trip.convergenceHomes.length - 1)) * 0.12 : 0;
+        const localT = easeInOut(Math.max(0, Math.min(1, ((animState.progress ?? 0) - stagger) / (1 - stagger))));
+        const vPt = quadBezierPoint(s.x, s.y, mx, my, dest.x, dest.y, localT);
+        const vEmoji = h.emoji || (isME ? '🐴' : '✈️');
+        convVehiclesSvg += `<g transform="translate(${vPt.x.toFixed(1)}, ${vPt.y.toFixed(1)})">
+          <circle r="11" fill="#1E4237" stroke="#F4CA64" stroke-width="2"/>
+          <text y="3.8" text-anchor="middle" font-size="11">${vEmoji}</text>
+        </g>`;
+      }
     });
   }
 
-  // Full route faint track + completed route solid emerald track
+  // Full route faint track + completed route solid emerald track + moving vehicle
   let fullPath = '';
   let activePath = '';
+  let movingVehicleSvg = '';
+  const legCurves = [];
+  const doneUpTo = animState?.kind === 'leg' ? animState.fromIdx : activeIdx;
+
   for (let i = 0; i < stops.length - 1; i++) {
     const a = coordOf(stops[i]), b = coordOf(stops[i + 1]);
     const isReturn = i === stops.length - 2 && Math.abs(b.x - coordOf(stops[0]).x) < 14 && a.x > b.x + 110;
     const mx = (a.x + b.x) / 2;
     const my = isReturn ? Math.max(a.y, b.y) + 64 : Math.min(a.y, b.y) - 22;
+    legCurves.push({ a, b, mx, my });
     const seg = `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)} `;
     fullPath += seg;
-    if (i < activeIdx) activePath += seg;
+    if (i < doneUpTo) {
+      activePath += seg;
+    } else if (animState?.kind === 'leg' && i === animState.fromIdx) {
+      const p = Math.max(0, Math.min(1, animState.progress ?? 0));
+      // Subdivide quadratic Bezier up to p using De Casteljau control point
+      const q1x = a.x + (mx - a.x) * p;
+      const q1y = a.y + (my - a.y) * p;
+      const vPt = quadBezierPoint(a.x, a.y, mx, my, b.x, b.y, p);
+      activePath += `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${q1x.toFixed(1)} ${q1y.toFixed(1)} ${vPt.x.toFixed(1)} ${vPt.y.toFixed(1)} `;
+      const vEmoji = showTransport ? (stops[i + 1]?.mode?.emoji || '🚗') : '📍';
+      movingVehicleSvg = `<g class="trip-svg-vehicle" transform="translate(${vPt.x.toFixed(1)}, ${vPt.y.toFixed(1)})">
+        <circle r="15" fill="rgba(244,202,100,0.28)"/>
+        <circle r="11.5" fill="#1E4237" stroke="#F4CA64" stroke-width="2.4"/>
+        <text y="4" text-anchor="middle" font-size="11.5">${vEmoji}</text>
+      </g>`;
+    }
   }
 
-  // Stop markers
+  const photoPlan = planTripMapPhotos(trip, {
+    photoDensity,
+    activeIdx,
+    passingLegToIdx: animState?.kind === 'leg' ? animState.toIdx : -1,
+    passingProgress: animState?.kind === 'leg' ? animState.progress : -1,
+  });
+
+  // Along-the-way route photo postcards + clip defs
+  let clipDefs = '';
+  let wayPhotosSvg = '';
+  photoPlan.wayPhotos.forEach((wp, wIdx) => {
+    if (!wp.visibleOnMap) return;
+    const imgHref = safeImg(wp.photo?.previewUrl || wp.photo?.photoUrl || wp.photo?.path || '');
+    if (!imgHref) return;
+    const curve = legCurves[wp.stopIdx - 1];
+    const pt = curve
+      ? quadBezierPoint(curve.a.x, curve.a.y, curve.mx, curve.my, curve.b.x, curve.b.y, wp.routeProgress)
+      : coordOf(wp);
+    const sz = wp.isPassing ? 38 : 26;
+    const half = sz / 2;
+    const cid = `tripWayClip_${wIdx}`;
+    clipDefs += `<clipPath id="${cid}"><rect x="${(-half).toFixed(1)}" y="${(-half).toFixed(1)}" width="${sz}" height="${sz}" rx="6"/></clipPath>`;
+    wayPhotosSvg += `<g class="trip-svg-photo" data-photo-stop="${wp.stopIdx}" style="cursor:pointer" transform="translate(${pt.x.toFixed(1)}, ${(pt.y - 12).toFixed(1)})">
+      <rect x="${(-half - 2).toFixed(1)}" y="${(-half - 2).toFixed(1)}" width="${sz + 4}" height="${sz + 4}" rx="7.5" fill="#FFFDF8" stroke="${wp.isPassing ? '#F4CA64' : '#1E4237'}" stroke-width="${wp.isPassing ? '2.4' : '1.4'}"/>
+      <image href="${esc(imgHref)}" x="${(-half).toFixed(1)}" y="${(-half).toFixed(1)}" width="${sz}" height="${sz}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+    </g>`;
+  });
+
+  // Stop markers (upgrade to circular framed photo medallions when visibleOnMap!)
   let dots = '';
   stops.forEach((st, idx) => {
     const pt = coordOf(st);
-    const isCur = idx === activeIdx;
-    const isDone = idx < activeIdx;
+    const isCur = !animState && idx === activeIdx;
+    const isDone = animState?.kind === 'leg' ? idx <= animState.fromIdx : idx < activeIdx;
     const dy = (idx === stops.length - 1 && stops.length > 2 && Math.abs(pt.y - coordOf(stops[0]).y) < 3 && Math.abs(pt.x - coordOf(stops[0]).x) < 3) ? 14 : 0;
     const cx = pt.x, cy = pt.y + dy;
 
-    if (isCur) {
+    const sp = photoPlan.stopPhotos[idx];
+    const imgHref = sp?.visibleOnMap ? safeImg(sp.primary?.previewUrl || sp.primary?.photoUrl || sp.primary?.path || '') : '';
+
+    if (imgHref) {
+      const r = isCur ? 18 : 13;
+      const cid = `tripStopClip_${idx}`;
+      clipDefs += `<clipPath id="${cid}"><circle cx="0" cy="0" r="${r}"/></clipPath>`;
+      dots += `<g class="trip-stop-dot trip-stop-photo-dot" data-stop-idx="${idx}" style="cursor:pointer" transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)})">
+        ${isCur ? `<circle cx="0" cy="0" r="${r + 5}" fill="rgba(244,202,100,0.32)"/>` : ''}
+        <circle cx="0" cy="0" r="${r + 2}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="${isCur ? '2.6' : '1.8'}"/>
+        <image href="${esc(imgHref)}" x="${-r}" y="${-r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+      </g>`;
+    } else if (isCur) {
       dots += `<g class="trip-stop-dot" data-stop-idx="${idx}" style="cursor:pointer">
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="rgba(30,66,55,0.18)"/>
         <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10.5" fill="#1E4237" stroke="#F9F6EE" stroke-width="2.2"/>
@@ -126,12 +251,16 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
 
   const cur = stops[activeIdx] || stops[0];
   const curPt = cur ? coordOf(cur) : { x: W / 2, y: H / 2 };
-  const shortTitle = cur ? (cur.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '';
-  const pillText = shortTitle.length > 34 ? `${shortTitle.slice(0, 33)}…` : shortTitle;
-  const pillW = Math.max(120, Math.min(264, pillText.length * 6.5 + 26));
+  const labelRaw = animState?.kind === 'conv'
+    ? `Converging → ${(stops[0]?.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim()}`
+    : animState?.kind === 'leg'
+      ? `${stops[animState.toIdx]?.mode?.emoji || '🚗'} → ${(stops[animState.toIdx]?.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim()}`
+      : (cur ? (cur.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '');
+  const pillText = labelRaw.length > 36 ? `${labelRaw.slice(0, 35)}…` : labelRaw;
+  const pillW = Math.max(120, Math.min(276, pillText.length * 6.5 + 26));
   const halfPill = pillW / 2;
   const badgeX = Math.max(halfPill + 10, Math.min(W - halfPill - 10, curPt.x));
-  const badgeY = Math.max(26, curPt.y - 24);
+  const badgeY = Math.max(26, curPt.y - 26);
 
   return `<svg viewBox="0 0 ${W} ${H}" class="trip-map-svg" role="img" aria-label="${esc(trip.title)} map">
     <defs>
@@ -139,28 +268,53 @@ function buildMapSvg(trip, activeIdx, showConvergence) {
         <stop offset="0%" stop-color="${isME ? '#F7F0DF' : '#DCE9F2'}"/>
         <stop offset="100%" stop-color="${isME ? '#EAE0C9' : '#CBE0EE'}"/>
       </linearGradient>
+      ${clipDefs}
     </defs>
     <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="url(#tripParchment)" stroke="rgba(155,122,56,0.34)" stroke-width="1.2"/>
     ${terrain}
     ${convSvg}
     <path d="${fullPath}" fill="none" stroke="#8C7F66" stroke-width="2.2" stroke-dasharray="5 5" opacity="0.72"/>
     ${activePath ? `<path d="${activePath}" fill="none" stroke="#1E4237" stroke-width="3.2" stroke-linecap="round"/>` : ''}
+    ${wayPhotosSvg}
     ${dots}
-    ${cur ? `<g transform="translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)})">
+    ${convVehiclesSvg}
+    ${movingVehicleSvg}
+    ${pillText ? `<g transform="translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)})">
       <rect x="${(-halfPill).toFixed(1)}" y="-14" width="${pillW.toFixed(1)}" height="22" rx="11" fill="#1E4237" fill-opacity="0.96"/>
       <text x="0" y="1" text-anchor="middle" font-size="10.5" font-weight="600" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${esc(pillText)}</text>
     </g>` : ''}
   </svg>`;
 }
 
-function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
+export function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
   if (!stop) return '';
   const isLife = trip?.kind === 'life_journey' || trip?.showTransport === false;
-  const photosStrip = stop?.photos?.length
-    ? `<div class="trip-photo-strip">${stop.photos.slice(0, 8).map(ph => ph.previewUrl
-        ? `<figure class="trip-thumb"><img src="${ph.previewUrl}" alt="${esc(ph.fileName)}" /><figcaption>${esc(ph.dateTaken || ph.fileName)}</figcaption></figure>`
-        : '').join('')}</div>`
+  const photos = Array.isArray(stop?.photos) ? stop.photos : [];
+  const validPhotos = photos
+    .map((ph, pIdx) => ({ ph, pIdx, src: safeImg(ph?.previewUrl || ph?.photoUrl || ph?.path || '') }))
+    .filter(item => Boolean(item.src));
+
+  const photosStrip = validPhotos.length
+    ? `<div class="trip-photo-strip" role="list" aria-label="Photos for ${esc(stop.title)}">
+        ${validPhotos.slice(0, 12).map(({ ph, pIdx, src }) => {
+          const cap = ph.caption || ph.title || ph.dateTaken || ph.fileName || stop.title;
+          const sub = (ph.caption || ph.title) && ph.dateTaken ? ph.dateTaken : '';
+          const isWay = activeIdx > 0 && (ph.alongWay === true || typeof ph.routeProgress === 'number');
+          return `<figure class="trip-thumb ${isWay ? 'is-way-photo' : ''}" role="listitem">
+            <button type="button" class="trip-thumb-open" data-open-stop-photo="${pIdx}" title="View full-size photo">
+              <img src="${esc(src)}" alt="${esc(cap)}" loading="lazy" />
+              ${isWay ? '<span class="trip-thumb-tag">🛣️ Along route</span>' : ''}
+            </button>
+            <figcaption>
+              <strong title="${esc(cap)}">${esc(cap)}</strong>
+              ${sub ? `<span>${esc(sub)}</span>` : ''}
+              ${activeIdx > 0 ? `<button type="button" class="trip-thumb-way-btn" data-toggle-way-photo="${pIdx}" title="Toggle whether this photo floats along the route leading to this stop">${isWay ? '🛣️ En route' : '📍 At stop'}</button>` : ''}
+            </figcaption>
+          </figure>`;
+        }).join('')}
+      </div>`
     : '';
+
   const eyebrowParts = [
     stop.date,
     stop.chapter || stop.subtitle,
@@ -170,6 +324,10 @@ function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
   const badgeHtml = isLife
     ? `<span class="sev-pill sev-info">${stop.mode?.emoji || '📍'} ${esc(stop.mode?.label || 'Life Chapter')}</span>`
     : `<span class="sev-pill sev-info">${stop.mode?.emoji || '🧭'} ${esc(stop.mode?.label || 'Journey')}</span>`;
+  const addPhotoBtnHtml = `<label class="btn-pill btn-pill-secondary trip-add-photo-btn" title="Attach one or more photos to this stop (or mark them along the route)">
+    📷 + Add Photo
+    <input type="file" accept="image/*" multiple class="sr-only" data-add-stop-photos="${activeIdx}" />
+  </label>`;
   const removeBtnHtml = (trip?.stops?.length || 0) > 1
     ? `<button type="button" class="aka-edit-link" data-remove-stop-idx="${activeIdx}" title="Remove this stop if inaccurate or unneeded">✕ Remove stop</button>`
     : '';
@@ -181,6 +339,7 @@ function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
         <h3 class="trip-stop-title">${esc(stop.title)}</h3>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+        ${addPhotoBtnHtml}
         ${badgeHtml}
         ${removeBtnHtml}
       </div>
@@ -214,18 +373,40 @@ export function renderTripReplayModal({
   let selectedTripIdx = 0;
   let activeStop = 0;
   let playing = false;
-  let speedMs = 2600;
+  let convergingNow = false;
+  let speedMult = 1; // 0.75 | 1 | 2
+  let photoDensity = 'all'; // 'all' | 'stops' | 'active' | 'off'
+  let cameraMode = 'follow'; // 'follow' | 'steady' | 'fly'
   let showConvergence = true;
+  let playConvergenceIntro = true;
   let showCreator = trips.length === 0;
   let creatorMode = 'itinerary';
-  let timer = null;
+  let lightboxState = null; // { flatIdx }
+
+  let playbackSeqToken = 0;
+  let dwellTimeout = null;
+  let svgRafId = 0;
 
   let activeTripMap = null;
   let tripMapMountToken = 0;
 
+  const stopSvgAnim = () => {
+    if (svgRafId) {
+      cancelAnimationFrame(svgRafId);
+      svgRafId = 0;
+    }
+  };
+
   const stopPlayback = () => {
+    playbackSeqToken++;
     playing = false;
-    if (timer) { clearInterval(timer); timer = null; }
+    convergingNow = false;
+    if (dwellTimeout) {
+      clearTimeout(dwellTimeout);
+      dwellTimeout = null;
+    }
+    stopSvgAnim();
+    activeTripMap?.stopAnimation?.();
   };
 
   const destroyTripMap = () => {
@@ -245,11 +426,310 @@ export function renderTripReplayModal({
 
   openModal(
     'Animated Trip & Journey Replay',
-    'Play life journeys with interactive 3D Globe flyovers — or auto-generate trips from GPS photos, calendars, itineraries, or family reunions.',
+    'Watch vehicles glide between stops, replay multi-home family convergence flights, and explore photos at stops and along the route.',
     '<div id="trip-replay-root"></div>'
   );
 
   const container = document.getElementById('trip-replay-root');
+
+  function collectTripFlatPhotos(trip) {
+    const list = [];
+    (trip?.stops || []).forEach((st, sIdx) => {
+      (st?.photos || []).forEach((ph, pIdx) => {
+        const src = safeImg(ph?.previewUrl || ph?.photoUrl || ph?.path || '');
+        if (src) {
+          list.push({ stopIdx: sIdx, photoIdx: pIdx, stop: st, photo: ph, src });
+        }
+      });
+    });
+    return list;
+  }
+
+  function renderLightboxOverlay() {
+    const slot = container.querySelector('#trip-lightbox-slot');
+    if (!slot) return;
+    const trip = trips[selectedTripIdx] || null;
+    if (!lightboxState || !trip) {
+      slot.innerHTML = '';
+      return;
+    }
+    const allPhotos = collectTripFlatPhotos(trip);
+    if (!allPhotos.length) {
+      lightboxState = null;
+      slot.innerHTML = '';
+      return;
+    }
+    const idx = ((lightboxState.flatIdx % allPhotos.length) + allPhotos.length) % allPhotos.length;
+    lightboxState.flatIdx = idx;
+    const cur = allPhotos[idx];
+    const cap = cur.photo.caption || cur.photo.title || cur.photo.fileName || cur.stop.title;
+    const isWay = cur.stopIdx > 0 && (cur.photo.alongWay === true || typeof cur.photo.routeProgress === 'number');
+
+    slot.innerHTML = `
+      <div class="trip-lightbox-backdrop" id="trip-lb-backdrop" role="dialog" aria-modal="true" aria-label="Trip photo viewer">
+        <div class="trip-lightbox-card">
+          <div class="trip-lightbox-head">
+            <div>
+              <div class="trip-eyebrow">Stop ${cur.stopIdx + 1} · ${esc(cur.stop.title)}${cur.photo.dateTaken ? ` · ${esc(cur.photo.dateTaken)}` : ''}${isWay ? ' · 🛣️ Along the route' : ''}</div>
+              <strong>${esc(cap)}</strong>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="font-size:11.5px;color:var(--ink-muted)">${idx + 1} / ${allPhotos.length}</span>
+              <button type="button" class="icon-close" id="trip-lb-close" aria-label="Close photo">✕</button>
+            </div>
+          </div>
+          <div class="trip-lightbox-stage">
+            ${allPhotos.length > 1 ? '<button type="button" class="trip-lb-nav is-prev" id="trip-lb-prev" aria-label="Previous photo">‹</button>' : ''}
+            <img src="${esc(cur.src)}" alt="${esc(cap)}" />
+            ${allPhotos.length > 1 ? '<button type="button" class="trip-lb-nav is-next" id="trip-lb-next" aria-label="Next photo">›</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    slot.querySelector('#trip-lb-close')?.addEventListener('click', () => {
+      lightboxState = null;
+      renderLightboxOverlay();
+    });
+    slot.querySelector('#trip-lb-backdrop')?.addEventListener('click', (e) => {
+      if (e.target.id === 'trip-lb-backdrop') {
+        lightboxState = null;
+        renderLightboxOverlay();
+      }
+    });
+    slot.querySelector('#trip-lb-prev')?.addEventListener('click', () => {
+      lightboxState = { flatIdx: idx - 1 };
+      renderLightboxOverlay();
+    });
+    slot.querySelector('#trip-lb-next')?.addEventListener('click', () => {
+      lightboxState = { flatIdx: idx + 1 };
+      renderLightboxOverlay();
+    });
+  }
+
+  function openPhotoInLightbox(photoObj, stopIdx = activeStop) {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip) return;
+    stopPlayback();
+    syncControlsAndStory(false);
+    const allPhotos = collectTripFlatPhotos(trip);
+    let foundIdx = allPhotos.findIndex(x => x.photo === photoObj);
+    if (foundIdx < 0) {
+      foundIdx = allPhotos.findIndex(x => x.stopIdx === stopIdx);
+    }
+    if (foundIdx >= 0) {
+      lightboxState = { flatIdx: foundIdx };
+      renderLightboxOverlay();
+    }
+  }
+
+  function wireSvgInteractivePins(mapWrap) {
+    if (!mapWrap) return;
+    const trip = trips[selectedTripIdx] || null;
+    mapWrap.querySelectorAll('[data-stop-idx]').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = parseInt(el.dataset.stopIdx, 10);
+        const plan = planTripMapPhotos(trip, { photoDensity, activeIdx: activeStop });
+        const sp = plan.stopPhotos[idx];
+        if (idx === activeStop && sp?.primary && sp.visibleOnMap) {
+          openPhotoInLightbox(sp.primary, idx);
+          return;
+        }
+        stopPlayback();
+        activeStop = idx;
+        syncControlsAndStory(true);
+      });
+    });
+    mapWrap.querySelectorAll('[data-photo-stop]').forEach(el => {
+      el.addEventListener('click', () => {
+        const sIdx = parseInt(el.dataset.photoStop, 10);
+        const plan = planTripMapPhotos(trip, { photoDensity: 'all', activeIdx: activeStop });
+        const wp = plan.wayPhotos.find(w => w.stopIdx === sIdx);
+        if (wp?.photo) openPhotoInLightbox(wp.photo, sIdx);
+      });
+    });
+  }
+
+  function renderSvgFrame(animState = null) {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip || activeTripMap) return;
+    const mapWrap = container.querySelector('#trip-map-wrap');
+    if (!mapWrap) return;
+    mapWrap.innerHTML = buildMapSvg(trip, activeStop, showConvergence, { photoDensity, animState });
+    if (!animState) wireSvgInteractivePins(mapWrap);
+  }
+
+  function syncControlsAndStory(focusCamera = false) {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip) return;
+    const stop = trip.stops?.[activeStop] || trip.stops?.[0] || null;
+
+    const prevBtn = container.querySelector('#trip-prev');
+    const nextBtn = container.querySelector('#trip-next');
+    const playBtn = container.querySelector('#trip-play');
+    const speedBtn = container.querySelector('#trip-speed');
+    if (prevBtn) prevBtn.disabled = !playing && activeStop === 0;
+    if (nextBtn) nextBtn.disabled = !playing && activeStop >= trip.stops.length - 1;
+    if (playBtn) playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+    if (speedBtn) speedBtn.textContent = `${speedMult}×`;
+
+    // Update scrubber pills (including 🛫 Converge pill!)
+    const convPill = container.querySelector('#trip-converge-pill');
+    if (convPill) convPill.classList.toggle('active', convergingNow);
+
+    container.querySelectorAll('.trip-scrubber-row [data-stop-idx]').forEach(btn => {
+      const idx = parseInt(btn.dataset.stopIdx, 10);
+      btn.classList.toggle('active', !convergingNow && idx === activeStop);
+      btn.classList.toggle('done', !convergingNow && idx < activeStop);
+    });
+
+    // Update option pills active state
+    container.querySelectorAll('[data-pdensity]').forEach(b => {
+      b.classList.toggle('active', b.dataset.pdensity === photoDensity);
+    });
+    container.querySelectorAll('[data-cammode]').forEach(b => {
+      b.classList.toggle('active', b.dataset.cammode === cameraMode);
+    });
+    container.querySelector('#trip-opt-conv-intro')?.classList.toggle('active', playConvergenceIntro);
+    container.querySelector('#trip-opt-conv-lines')?.classList.toggle('active', showConvergence);
+
+    // Update story card slot
+    const storySlot = container.querySelector('#trip-story-slot');
+    if (storySlot) storySlot.innerHTML = buildStoryCardHtml(stop, trip, activeStop);
+
+    if (focusCamera) {
+      if (activeTripMap) {
+        activeTripMap.focusStop(activeStop, true);
+      } else {
+        renderSvgFrame(null);
+      }
+    }
+  }
+
+  function runSvgTween(kind, extra, durationMs) {
+    return new Promise(resolve => {
+      stopSvgAnim();
+      const start = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const dur = Math.max(400, durationMs);
+      const tick = (nowTs) => {
+        const now = typeof nowTs === 'number' ? nowTs : Date.now();
+        const raw = Math.max(0, Math.min(1, (now - start) / dur));
+        renderSvgFrame({ kind, ...extra, progress: easeInOut(raw) });
+        if (raw < 1) {
+          svgRafId = requestAnimationFrame(tick);
+        } else {
+          svgRafId = 0;
+          renderSvgFrame(null);
+          resolve();
+        }
+      };
+      svgRafId = requestAnimationFrame(tick);
+    });
+  }
+
+  function runConvergenceStep(durationMs) {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip?.convergenceHomes?.length) return Promise.resolve();
+    if (activeTripMap?.animateConvergence) {
+      return new Promise(resolve => {
+        activeTripMap.animateConvergence({ durationMs, onComplete: resolve });
+      });
+    }
+    return runSvgTween('conv', {}, durationMs);
+  }
+
+  function runLegStep(fromIdx, toIdx, durationMs) {
+    if (activeTripMap?.animateLeg) {
+      return new Promise(resolve => {
+        activeTripMap.animateLeg(fromIdx, toIdx, { durationMs, onComplete: resolve });
+      });
+    }
+    return runSvgTween('leg', { fromIdx, toIdx }, durationMs);
+  }
+
+  function waitDwell(ms, token) {
+    return new Promise(resolve => {
+      dwellTimeout = setTimeout(() => {
+        dwellTimeout = null;
+        if (token === playbackSeqToken) resolve(true);
+        else resolve(false);
+      }, Math.max(250, ms));
+    });
+  }
+
+  async function startSequencedPlayback({ forceConvergenceOnly = false } = {}) {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip || !trip.stops?.length) return;
+
+    stopPlayback();
+    const myToken = ++playbackSeqToken;
+    playing = true;
+
+    if (!forceConvergenceOnly && activeStop >= trip.stops.length - 1) {
+      activeStop = 0;
+    }
+
+    const hasConv = Boolean(trip.convergenceHomes?.length && showConvergence);
+    if (forceConvergenceOnly || (activeStop === 0 && playConvergenceIntro && hasConv)) {
+      activeStop = 0;
+      convergingNow = true;
+      syncControlsAndStory(false);
+      await runConvergenceStep(Math.round(2800 / speedMult));
+      if (myToken !== playbackSeqToken) return;
+      convergingNow = false;
+      syncControlsAndStory(false);
+
+      if (forceConvergenceOnly) {
+        playing = false;
+        syncControlsAndStory(false);
+        return;
+      }
+
+      const ok = await waitDwell(Math.round(1350 / speedMult), myToken);
+      if (!ok || myToken !== playbackSeqToken) return;
+    } else {
+      syncControlsAndStory(true);
+      const ok = await waitDwell(Math.round(900 / speedMult), myToken);
+      if (!ok || myToken !== playbackSeqToken) return;
+    }
+
+    while (myToken === playbackSeqToken && activeStop < trip.stops.length - 1) {
+      const fromIdx = activeStop;
+      const toIdx = activeStop + 1;
+      const miles = trip.stops[toIdx]?.milesFromPrev || 140;
+      const baseLegMs = miles > 1500 ? 2900 : miles > 400 ? 2450 : miles > 80 ? 2100 : 1750;
+
+      await runLegStep(fromIdx, toIdx, Math.round(baseLegMs / speedMult));
+      if (myToken !== playbackSeqToken) return;
+
+      activeStop = toIdx;
+      syncControlsAndStory(false);
+
+      if (activeStop < trip.stops.length - 1) {
+        const ok = await waitDwell(Math.round(1550 / speedMult), myToken);
+        if (!ok || myToken !== playbackSeqToken) return;
+      }
+    }
+
+    if (myToken === playbackSeqToken) {
+      playing = false;
+      convergingNow = false;
+      syncControlsAndStory(false);
+    }
+  }
+
+  async function stepSingleLegForward() {
+    const trip = trips[selectedTripIdx] || null;
+    if (!trip || activeStop >= trip.stops.length - 1) return;
+    stopPlayback();
+    const myToken = ++playbackSeqToken;
+    const fromIdx = activeStop;
+    const toIdx = activeStop + 1;
+    await runLegStep(fromIdx, toIdx, Math.round(1550 / speedMult));
+    if (myToken !== playbackSeqToken) return;
+    activeStop = toIdx;
+    syncControlsAndStory(false);
+  }
 
   function activateNewTrip(newTrip) {
     stopPlayback();
@@ -258,50 +738,6 @@ export function renderTripReplayModal({
     activeStop = 0;
     showCreator = false;
     draw();
-  }
-
-  function syncActiveStopOnly(animateFly = true) {
-    const trip = trips[selectedTripIdx] || null;
-    if (!trip) return;
-    const stop = trip.stops?.[activeStop] || trip.stops?.[0] || null;
-
-    // Update topbar button states smoothly without tearing down the WebGL map!
-    const prevBtn = container.querySelector('#trip-prev');
-    const nextBtn = container.querySelector('#trip-next');
-    const playBtn = container.querySelector('#trip-play');
-    const speedBtn = container.querySelector('#trip-speed');
-    if (prevBtn) prevBtn.disabled = activeStop === 0;
-    if (nextBtn) nextBtn.disabled = activeStop >= trip.stops.length - 1;
-    if (playBtn) playBtn.textContent = playing ? 'Pause' : '▶ Play';
-    if (speedBtn) speedBtn.textContent = speedMs === 1400 ? '2×' : '1×';
-
-    // Update scrubber pills
-    container.querySelectorAll('.trip-scrubber-row [data-stop-idx]').forEach(btn => {
-      const idx = parseInt(btn.dataset.stopIdx, 10);
-      btn.classList.toggle('active', idx === activeStop);
-      btn.classList.toggle('done', idx < activeStop);
-    });
-
-    // Update story card slot
-    const storySlot = container.querySelector('#trip-story-slot');
-    if (storySlot) storySlot.innerHTML = buildStoryCardHtml(stop, trip, activeStop);
-
-    // Either fly the live 3D MapLibre camera OR re-render the SVG fallback / Middle-earth parchment
-    if (activeTripMap) {
-      activeTripMap.focusStop(activeStop, animateFly);
-    } else {
-      const mapWrap = container.querySelector('#trip-map-wrap');
-      if (mapWrap) {
-        mapWrap.innerHTML = buildMapSvg(trip, activeStop, showConvergence);
-        mapWrap.querySelectorAll('[data-stop-idx]').forEach(el => {
-          el.addEventListener('click', () => {
-            stopPlayback();
-            activeStop = parseInt(el.dataset.stopIdx, 10);
-            syncActiveStopOnly(true);
-          });
-        });
-      }
-    }
   }
 
   function mountRealWorldTripMap(trip) {
@@ -313,23 +749,26 @@ export function renderTripReplayModal({
     const myToken = ++tripMapMountToken;
     ensureMapLibreLoaded().then(gl => {
       if (myToken !== tripMapMountToken || !mapWrap.isConnected) return;
-      if (!gl) return; // Keeps the crisp Natural Earth SVG fallback cleanly!
+      if (!gl) return;
       const handle = mountTripFlyoverMapLibre(mapWrap, trip, {
         activeIdx: activeStop,
         showConvergence,
+        photoDensity,
+        cameraMode,
         useGlobe: true,
-        cinematicFly: true,
         onPickStop: (idx) => {
           stopPlayback();
           activeStop = idx;
-          syncActiveStopOnly(true);
+          syncControlsAndStory(true);
+        },
+        onOpenPhoto: (photo, sIdx) => {
+          openPhotoInLightbox(photo, sIdx);
         },
       });
       if (handle) {
         activeTripMap = handle;
       } else {
-        // Restore SVG fallback cleanly if WebGL context failed
-        mapWrap.innerHTML = buildMapSvg(trip, activeStop, showConvergence);
+        renderSvgFrame(null);
       }
     });
   }
@@ -340,6 +779,9 @@ export function renderTripReplayModal({
     const stop = trip?.stops?.[activeStop] || trip?.stops?.[0] || null;
     const eventsCatalog = tree.eventsCatalog || [];
     const isLife = trip?.kind === 'life_journey' || trip?.showTransport === false;
+    const isME = trip?.mapTheme === 'middle-earth';
+    const hasConvHomes = Boolean(trip?.convergenceHomes?.length);
+    const totalTripPhotos = trip ? collectTripFlatPhotos(trip).length : 0;
 
     const tripSelectHtml = trips.length > 0
       ? `<select id="trip-picker" class="studio-input" style="max-width:300px">
@@ -413,7 +855,6 @@ export function renderTripReplayModal({
       </div>
     ` : '';
 
-    // Tagged Family Travelers bar (so custom trips & journeys link directly to every traveler's profile!)
     const taggedIds = Array.isArray(trip?.participants) ? trip.participants : [];
     const taggedHtml = trip ? `
       <div class="util-card" style="padding:8px 11px;margin-top:2px">
@@ -435,13 +876,48 @@ export function renderTripReplayModal({
       </div>
     ` : '';
 
+    const optionsBarHtml = trip ? `
+      <div class="trip-options-bar" role="toolbar" aria-label="Journey animation and photo options">
+        <div class="trip-opt-group" role="group" aria-label="Map photo density">
+          <span class="trip-opt-label">📷 Photos${totalTripPhotos ? ` (${totalTripPhotos})` : ''}</span>
+          <div class="trip-opt-seg">
+            <button type="button" class="trip-opt-btn ${photoDensity === 'all' ? 'active' : ''}" data-pdensity="all" title="Show photos at every stop and along the route">All + Route</button>
+            <button type="button" class="trip-opt-btn ${photoDensity === 'stops' ? 'active' : ''}" data-pdensity="stops" title="Show photo badges at stops">Stops</button>
+            <button type="button" class="trip-opt-btn ${photoDensity === 'active' ? 'active' : ''}" data-pdensity="active" title="Show photo on active stop & passing waypoints">Active</button>
+            <button type="button" class="trip-opt-btn ${photoDensity === 'off' ? 'active' : ''}" data-pdensity="off" title="Hide map photo pins (keep stop gallery below)">Off</button>
+          </div>
+        </div>
+        ${!isME ? `
+          <div class="trip-opt-group" role="group" aria-label="Camera tracking style">
+            <span class="trip-opt-label">🎬 Motion</span>
+            <div class="trip-opt-seg">
+              <button type="button" class="trip-opt-btn ${cameraMode === 'follow' ? 'active' : ''}" data-cammode="follow" title="Smoothly glide with the vehicle without zoom-out/zoom-in jumps">🚗 Track Vehicle</button>
+              <button type="button" class="trip-opt-btn ${cameraMode === 'steady' ? 'active' : ''}" data-cammode="steady" title="Keep the map steady while the vehicle moves along the route">🗺️ Steady Map</button>
+              <button type="button" class="trip-opt-btn ${cameraMode === 'fly' ? 'active' : ''}" data-cammode="fly" title="Classic camera swoop between stops">🦅 Swoop</button>
+            </div>
+          </div>
+        ` : ''}
+        ${hasConvHomes ? `
+          <div class="trip-opt-group" role="group" aria-label="Multi-home convergence options">
+            <button type="button" id="trip-opt-conv-intro" class="trip-opt-toggle ${playConvergenceIntro ? 'active' : ''}" title="Start Play with everyone traveling from their homes and converging at Stop 1">🛫 Fly-In Intro</button>
+            <button type="button" id="trip-opt-conv-lines" class="trip-opt-toggle ${showConvergence ? 'active' : ''}" title="Show hometown origin pins and convergence flight paths">🏠 Origins (${trip.convergenceHomes.length})</button>
+          </div>
+        ` : ''}
+      </div>
+    ` : '';
+
     const viewerHtml = trip ? `
+      ${optionsBarHtml}
       <div id="trip-map-wrap" class="trip-map-wrap">
-        ${buildMapSvg(trip, activeStop, showConvergence)}
+        ${buildMapSvg(trip, activeStop, showConvergence, { photoDensity })}
       </div>
 
       <div class="trip-scrubber-row">
-        ${trip.stops.map((st, idx) => `<button class="trip-pill ${idx === activeStop ? 'active' : idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${isLife ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '•')} ${idx + 1}</button>`).join('')}
+        ${hasConvHomes ? `<button id="trip-converge-pill" class="trip-pill trip-pill-converge ${convergingNow ? 'active' : ''}" type="button" title="Replay everyone traveling from their homes and converging at Stop 1">🛫 Converge</button>` : ''}
+        ${trip.stops.map((st, idx) => {
+          const hasPh = (st.photos || []).some(p => Boolean(safeImg(p?.previewUrl || p?.photoUrl || p?.path || '')));
+          return `<button class="trip-pill ${!convergingNow && idx === activeStop ? 'active' : !convergingNow && idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${isLife ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '•')} ${idx + 1}${hasPh ? ' 📷' : ''}</button>`;
+        }).join('')}
       </div>
 
       <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop)}</div>
@@ -471,8 +947,9 @@ export function renderTripReplayModal({
             <button id="ts-add-btn" class="btn-pill btn-pill-primary" type="button">Add Stop to Replay</button>
           </div>
         </details>
-        ${registry ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
+        ${registry ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip & attached stop photos into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
       </div>
+      <div id="trip-lightbox-slot"></div>
     ` : '<p style="color:var(--ink-secondary)">Use the auto-generator above to turn travel emails, Google Maps routes, GPS photos, calendars, or a 1-line itinerary into an animated trip!</p>';
 
     container.innerHTML = `
@@ -481,10 +958,10 @@ export function renderTripReplayModal({
         <div class="trip-controls">
           <button id="trip-toggle-creator" class="btn-pill ${showCreator ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button">✨ New / Import Trip</button>
           ${trip ? `
-            <button id="trip-prev" class="btn-pill btn-pill-secondary" type="button" ${activeStop === 0 ? 'disabled' : ''}>←</button>
-            <button id="trip-play" class="btn-pill btn-pill-primary" type="button">${playing ? 'Pause' : '▶ Play'}</button>
-            <button id="trip-next" class="btn-pill btn-pill-secondary" type="button" ${activeStop >= trip.stops.length - 1 ? 'disabled' : ''}>→</button>
-            <button id="trip-speed" class="btn-pill btn-pill-secondary" type="button" title="Toggle playback speed">${speedMs === 1400 ? '2×' : '1×'}</button>
+            <button id="trip-prev" class="btn-pill btn-pill-secondary" type="button" ${activeStop === 0 ? 'disabled' : ''} title="Previous stop">←</button>
+            <button id="trip-play" class="btn-pill btn-pill-primary" type="button">${playing ? '⏸ Pause' : '▶ Play'}</button>
+            <button id="trip-next" class="btn-pill btn-pill-secondary" type="button" ${activeStop >= trip.stops.length - 1 ? 'disabled' : ''} title="Drive/fly vehicle to next stop">→</button>
+            <button id="trip-speed" class="btn-pill btn-pill-secondary" type="button" title="Cycle playback speed (0.75× / 1× / 2×)">${speedMult}×</button>
           ` : ''}
         </div>
       </div>
@@ -492,10 +969,10 @@ export function renderTripReplayModal({
       ${viewerHtml}
     `;
 
-    // Upgrade real-world trips to interactive 3D MapLibre GL flyovers!
+    wireSvgInteractivePins(container.querySelector('#trip-map-wrap'));
     if (trip) mountRealWorldTripMap(trip);
 
-    // Searchable Family Traveler Tagger!
+    // Searchable Family Traveler Tagger
     const tagSel = container.querySelector('#trip-tag-person');
     if (tagSel && trip && tree?.list?.length) {
       enhancePersonSelect(tagSel, tree.list, {
@@ -518,8 +995,39 @@ export function renderTripReplayModal({
       });
     });
 
-    // Remove inaccurate stop (delegated on #trip-story-slot so it works across syncActiveStopOnly updates too!)
-    container.querySelector('#trip-story-slot')?.addEventListener('click', e => {
+    // Story Card delegated handlers: Open photo lightbox, Toggle along-the-way, Add photo, Remove stop
+    const storySlot = container.querySelector('#trip-story-slot');
+    storySlot?.addEventListener('click', e => {
+      const openBtn = e.target.closest('[data-open-stop-photo]');
+      if (openBtn && trip) {
+        const pIdx = parseInt(openBtn.dataset.openStopPhoto, 10);
+        const curStop = trip.stops?.[activeStop];
+        const ph = curStop?.photos?.[pIdx];
+        if (ph) openPhotoInLightbox(ph, activeStop);
+        return;
+      }
+
+      const wayBtn = e.target.closest('[data-toggle-way-photo]');
+      if (wayBtn && trip && activeStop > 0) {
+        const pIdx = parseInt(wayBtn.dataset.toggleWayPhoto, 10);
+        const curStop = trip.stops?.[activeStop];
+        const ph = curStop?.photos?.[pIdx];
+        if (ph) {
+          const currentlyWay = ph.alongWay === true || typeof ph.routeProgress === 'number';
+          if (currentlyWay) {
+            ph.alongWay = false;
+            delete ph.routeProgress;
+          } else {
+            ph.alongWay = true;
+          }
+          activeTripMap?.setOptions?.({ photosMutated: true });
+          syncControlsAndStory(false);
+          if (!activeTripMap) renderSvgFrame(null);
+          showToast(ph.alongWay ? 'Placed photo along the route leading to this stop!' : 'Anchored photo at the stop.');
+        }
+        return;
+      }
+
       const rmBtn = e.target.closest('[data-remove-stop-idx]');
       if (!rmBtn || !trip || trip.stops.length <= 1) return;
       const idx = parseInt(rmBtn.dataset.removeStopIdx, 10);
@@ -528,6 +1036,75 @@ export function renderTripReplayModal({
       if (trip.mapTheme !== 'middle-earth') trip.geoBounds = computeGeoBounds(trip.stops);
       draw();
       showToast(`Removed "${removed?.title || 'stop'}" from this journey.`);
+    });
+
+    storySlot?.addEventListener('change', async e => {
+      const fileInp = e.target.closest('[data-add-stop-photos]');
+      if (!fileInp || !trip) return;
+      const sIdx = parseInt(fileInp.dataset.addStopPhotos, 10);
+      const targetStop = trip.stops?.[sIdx];
+      const files = Array.from(fileInp.files || []).slice(0, 12);
+      if (!targetStop || !files.length) return;
+      showToast(`Adding ${files.length} photo(s) to "${targetStop.title}"…`);
+      targetStop.photos = Array.isArray(targetStop.photos) ? targetStop.photos : [];
+      for (const f of files) {
+        let exif = null;
+        try {
+          const buf = await f.arrayBuffer();
+          exif = parseExifFromJpegBuffer(new Uint8Array(buf));
+        } catch {}
+        const previewUrl = await resizeImageFileToDataUrl(f, 720, 0.84);
+        const cleanTitle = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        targetStop.photos.push({
+          id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          fileName: f.name,
+          caption: cleanTitle,
+          dateTaken: exif?.dateTaken || targetStop.date || '',
+          ...(typeof exif?.lat === 'number' && typeof exif?.lng === 'number' ? { lat: exif.lat, lng: exif.lng } : {}),
+          previewUrl,
+        });
+      }
+      activeTripMap?.setOptions?.({ photosMutated: true });
+      syncControlsAndStory(false);
+      if (!activeTripMap) renderSvgFrame(null);
+      // Update 📷 badge on scrubber pill
+      const pill = container.querySelector(`.trip-scrubber-row [data-stop-idx="${sIdx}"]`);
+      if (pill && !pill.textContent.includes('📷')) pill.textContent += ' 📷';
+      showToast(`Added ${files.length} photo(s) to "${targetStop.title}"!`);
+    });
+
+    // Journey options bar handlers (Photo Density, Motion Mode, Convergence)
+    container.querySelectorAll('[data-pdensity]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        photoDensity = btn.dataset.pdensity;
+        activeTripMap?.setOptions?.({ photoDensity });
+        syncControlsAndStory(false);
+        if (!activeTripMap) renderSvgFrame(null);
+      });
+    });
+    container.querySelectorAll('[data-cammode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        cameraMode = btn.dataset.cammode;
+        activeTripMap?.setOptions?.({ cameraMode });
+        syncControlsAndStory(cameraMode !== 'steady');
+      });
+    });
+    container.querySelector('#trip-opt-conv-intro')?.addEventListener('click', () => {
+      playConvergenceIntro = !playConvergenceIntro;
+      syncControlsAndStory(false);
+    });
+    container.querySelector('#trip-opt-conv-lines')?.addEventListener('click', () => {
+      showConvergence = !showConvergence;
+      activeTripMap?.setOptions?.({ showConvergence });
+      syncControlsAndStory(false);
+      if (!activeTripMap) renderSvgFrame(null);
+    });
+    container.querySelector('#trip-converge-pill')?.addEventListener('click', () => {
+      if (!showConvergence) {
+        showConvergence = true;
+        activeTripMap?.setOptions?.({ showConvergence: true });
+      }
+      startSequencedPlayback({ forceConvergenceOnly: true });
     });
 
     // Topbar controls
@@ -618,11 +1195,7 @@ export function renderTripReplayModal({
       for (const f of files) {
         const buf = await f.arrayBuffer();
         const exif = parseExifFromJpegBuffer(new Uint8Array(buf));
-        const previewUrl = await new Promise(res => {
-          const fr = new FileReader();
-          fr.onload = () => res(String(fr.result || ''));
-          fr.readAsDataURL(f);
-        });
+        const previewUrl = await resizeImageFileToDataUrl(f, 720, 0.84);
         items.push({ fileName: f.name, exif, previewUrl });
       }
       const title = container.querySelector('#tc-exif-title')?.value || '';
@@ -670,7 +1243,7 @@ export function renderTripReplayModal({
       showToast(`Built convergence map (${built.convergenceHomes.length} origin cities → ${ev.location})!`);
     });
 
-    // Playback & interaction (uses syncActiveStopOnly for buttery 60 FPS camera flyovers!)
+    // Playback & Scrubber Controls
     container.querySelector('#trip-picker')?.addEventListener('change', e => {
       stopPlayback();
       selectedTripIdx = parseInt(e.target.value, 10);
@@ -680,37 +1253,28 @@ export function renderTripReplayModal({
     container.querySelector('#trip-prev')?.addEventListener('click', () => {
       stopPlayback();
       activeStop = Math.max(0, activeStop - 1);
-      syncActiveStopOnly(true);
+      syncControlsAndStory(true);
     });
     container.querySelector('#trip-next')?.addEventListener('click', () => {
-      stopPlayback();
-      activeStop = Math.min(trip.stops.length - 1, activeStop + 1);
-      syncActiveStopOnly(true);
+      stepSingleLegForward();
     });
     container.querySelector('#trip-speed')?.addEventListener('click', () => {
-      speedMs = speedMs === 2600 ? 1400 : 2600;
-      if (playing) {
-        clearInterval(timer);
-        timer = setInterval(advance, speedMs);
-      }
-      syncActiveStopOnly(false);
+      speedMult = speedMult === 1 ? 2 : speedMult === 2 ? 0.75 : 1;
+      syncControlsAndStory(false);
     });
     container.querySelector('#trip-play')?.addEventListener('click', () => {
       if (playing) {
         stopPlayback();
-        syncActiveStopOnly(false);
+        syncControlsAndStory(false);
       } else {
-        if (activeStop >= trip.stops.length - 1) activeStop = 0;
-        playing = true;
-        syncActiveStopOnly(true);
-        timer = setInterval(advance, speedMs);
+        startSequencedPlayback();
       }
     });
-    container.querySelectorAll('[data-stop-idx]').forEach(el => {
+    container.querySelectorAll('.trip-scrubber-row [data-stop-idx]').forEach(el => {
       el.addEventListener('click', () => {
         stopPlayback();
         activeStop = parseInt(el.dataset.stopIdx, 10);
-        syncActiveStopOnly(true);
+        syncControlsAndStory(true);
       });
     });
 
@@ -761,17 +1325,6 @@ export function renderTripReplayModal({
       onSavedDraft?.();
       showToast(`Saved "${trip.title}" to your Vault Draft Basket!`);
     });
-  }
-
-  function advance() {
-    const trip = trips[selectedTripIdx] || trips[0];
-    if (trip && activeStop < trip.stops.length - 1) {
-      activeStop++;
-      syncActiveStopOnly(true);
-    } else {
-      stopPlayback();
-      syncActiveStopOnly(false);
-    }
   }
 
   draw();
