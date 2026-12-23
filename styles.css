@@ -618,6 +618,7 @@ body[data-theme="emerald"] .btn-pill-primary {
 }
 
 .icon-action {
+  display: inline-flex;
   width: 36px;
   height: 36px;
   border-radius: 10px;
@@ -627,6 +628,10 @@ body[data-theme="emerald"] .btn-pill-primary {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.icon-action-link {
+  text-decoration: none;
 }
 
 .icon-action:hover {
@@ -2439,15 +2444,18 @@ body[data-theme="emerald"] .view-tab.active {
   }
   .btn-pill {
     height: 34px;
-    min-width: 28px;
-    padding: 0 6px;
+    min-width: 26px;
+    padding: 0 5px;
   }
   .icon-action {
-    width: 28px;
+    width: 26px;
     height: 34px;
   }
   .brand-title {
     font-size: 13px;
+    max-width: 106px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .view-tab {
     padding: 0 8px;
@@ -6130,7 +6138,7 @@ body[data-theme="midnight"] .live-map-badge {
   }
   .brand-title {
     font-size: 12px;
-    max-width: 82px;
+    max-width: 68px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -6145,11 +6153,11 @@ body[data-theme="midnight"] .live-map-badge {
   }
   .actions-island .btn-pill {
     height: 32px;
-    min-width: 26px;
-    padding: 0 4.5px;
+    min-width: 24px;
+    padding: 0 3.5px;
   }
   .actions-island .icon-action {
-    width: 26px;
+    width: 24px;
     height: 32px;
   }
   .hud-dock {

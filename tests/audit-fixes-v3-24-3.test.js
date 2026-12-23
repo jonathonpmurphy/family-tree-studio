@@ -262,6 +262,8 @@ test('HTML, CSS, and Service Worker accessibility & mobile layout invariants hol
   assert.match(css, /--z-modal:\s*\d+/);
   assert.match(css, /\.actions-island\s*\{[^}]*backdrop-filter:\s*none/s);
 
+  assert.match(html, /id="open-guide-btn"[^>]*href="\.\/guide\.html"/);
+
   // Service worker cache bumped
   assert.match(sw, /fts-shell-v3-24-[3-9]/);
 });

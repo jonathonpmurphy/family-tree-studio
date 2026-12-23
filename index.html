@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.24.4" />
+  <link rel="stylesheet" href="./styles.css?v=3.24.5" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -320,6 +320,12 @@
             </button>
           </div>
         </div>
+
+        <!-- 1-Tap Documentation & Feature Guide Button -->
+        <a id="open-guide-btn" class="btn-pill btn-pill-ghost icon-action-link" href="./guide.html" target="_blank" rel="noopener" title="Documentation &amp; Feature Guide — Visual walkthrough, screenshots &amp; searchable index" aria-label="Documentation &amp; Feature Guide">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span class="hide-sm">Docs</span>
+        </a>
 
         <!-- 1-Tap In-App Feedback & Auto-Screenshot Button -->
         <button id="open-feedback-btn" class="icon-action" type="button" title="Send Feedback or Report Issue (Shift+F) — Auto-captures screen & page context" aria-label="Send Feedback">
@@ -844,6 +850,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.24.4"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.24.5"></script>
 </body>
 </html>
