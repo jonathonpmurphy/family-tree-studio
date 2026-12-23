@@ -5085,7 +5085,11 @@ function bindEvents() {
     );
     if (isTextEditable) return;
     if (getGuidedTour().isActive()) return;
-    if (document.getElementById('ws-confirm-overlay') || document.getElementById('trip-lb-backdrop')) return;
+    if (document.getElementById('trip-lb-backdrop')) {
+      if (e.key === 'Escape') document.getElementById('trip-lb-close')?.click();
+      return;
+    }
+    if (document.getElementById('ws-confirm-overlay')) return;
     if (document.querySelector('.theater-overlay')) return;
     if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();

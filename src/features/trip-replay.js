@@ -485,6 +485,12 @@ export function renderTripReplayModal({
       renderLightboxOverlay();
     }
   };
+  openModal(
+    'Animated Trip & Journey Replay',
+    'Watch vehicles glide between stops, replay multi-home family convergence flights, and explore photos at stops and along the route.',
+    '<div id="trip-replay-root"></div>'
+  );
+
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onLightboxKeyDown, true);
   }
@@ -500,12 +506,6 @@ export function renderTripReplayModal({
       destroyTripMap();
     });
   }
-
-  openModal(
-    'Animated Trip & Journey Replay',
-    'Watch vehicles glide between stops, replay multi-home family convergence flights, and explore photos at stops and along the route.',
-    '<div id="trip-replay-root"></div>'
-  );
 
   const container = document.getElementById('trip-replay-root');
 
