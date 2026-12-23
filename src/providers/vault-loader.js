@@ -109,6 +109,11 @@ export function loadVaultFromBundle(bundle, sourceUrl = '') {
       }
     }
     for (const tr of tree.trips || []) {
+      if (tr?.keystonePhoto?.path && !tr.keystonePhoto.photoUrl && !tr.keystonePhoto.previewUrl) {
+        const resolvedKeystone = joinUrl(cleanBase, tr.keystonePhoto.path);
+        tr.keystonePhoto.photoUrl = resolvedKeystone;
+        tr.keystonePhoto.previewUrl = resolvedKeystone;
+      }
       for (const st of tr?.stops || []) {
         for (const ph of st?.photos || []) {
           if (ph?.path && !ph.photoUrl && !ph.previewUrl) {
@@ -258,6 +263,11 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
       const rawList = Array.isArray(d) ? d : [d];
       for (const tr of rawList) {
         if (!tr || typeof tr !== 'object') continue;
+        let keystonePhoto = tr.keystonePhoto;
+        if (keystonePhoto && typeof keystonePhoto === 'object') {
+          const resolvedKpUrl = keystonePhoto.previewUrl || keystonePhoto.photoUrl || (keystonePhoto.path ? joinUrl(base, keystonePhoto.path) : '');
+          keystonePhoto = { ...keystonePhoto, previewUrl: resolvedKpUrl };
+        }
         const stops = Array.isArray(tr.stops)
           ? tr.stops.map(st => {
               if (!st || typeof st !== 'object') return st;
@@ -271,7 +281,11 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
               return photos ? { ...st, photos } : st;
             })
           : [];
-        sidecars.trips.push({ ...tr, stops });
+        sidecars.trips.push({
+          ...tr,
+          ...(keystonePhoto ? { keystonePhoto } : {}),
+          stops,
+        });
       }
     }),
     loadList(files.events, d => {
@@ -340,10 +354,13 @@ export async function loadVaultFromBaseUrl(rawBaseUrl, options = {}) {
     }));
   }
 
-  // Inline trip stop & en-route photos via the authenticated vault fetcher so private Cloud Bridge vaults render <img> cleanly!
+  // Inline trip keystone, stop & en-route photos via the authenticated vault fetcher so private Cloud Bridge vaults render <img> cleanly!
   if (inlinePortraits && sidecars.trips.length > 0) {
     const tripPhotosToInline = [];
     for (const tr of sidecars.trips) {
+      if (tr?.keystonePhoto?.previewUrl && !/^data:/i.test(tr.keystonePhoto.previewUrl)) {
+        tripPhotosToInline.push(tr.keystonePhoto);
+      }
       for (const st of tr.stops || []) {
         for (const ph of st.photos || []) {
           if (ph?.previewUrl && !/^data:/i.test(ph.previewUrl)) {

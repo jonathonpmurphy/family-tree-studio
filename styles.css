@@ -7103,6 +7103,189 @@ body.tm-open .photo-wall-layer {
   transform: translateY(-2px);
 }
 
+.trip-thumb.is-keystone-photo {
+  border-color: rgba(212, 168, 71, 0.9);
+}
+
+.trip-thumb-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.trip-thumb-actions .trip-thumb-way-btn {
+  margin-top: 0;
+}
+
+.trip-thumb-way-btn.is-active-keystone {
+  background: rgba(212, 168, 71, 0.22);
+  border-color: rgba(196, 152, 58, 0.82);
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.trip-photo-more-btn {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--glass-border-strong);
+  background: var(--glass-bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.trip-photo-more-btn:hover {
+  background: var(--glass-bg-solid);
+  border-color: #c4983a;
+  color: var(--ink-primary);
+}
+
+/* Optional Journey Keystone Centerpiece Card & Playback Spotlight */
+.trip-keystone-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(212, 168, 71, 0.14), rgba(30, 66, 55, 0.08));
+  border: 1.5px solid rgba(196, 152, 58, 0.62);
+  box-shadow: 0 4px 14px rgba(18, 28, 24, 0.08);
+  transition: box-shadow 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.trip-keystone-card.is-spotlight {
+  border-color: #f4ca64;
+  box-shadow: 0 0 0 4px rgba(244, 202, 100, 0.36), 0 10px 26px rgba(18, 28, 24, 0.18);
+}
+
+.trip-keystone-thumb {
+  position: relative;
+  flex-shrink: 0;
+  width: 116px;
+  height: 78px;
+  padding: 0;
+  border-radius: 10px;
+  border: 2px solid #f4ca64;
+  background: #1b2a24;
+  overflow: hidden;
+  cursor: zoom-in;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+
+.trip-keystone-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.trip-keystone-star {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(20, 42, 34, 0.9);
+  border: 1px solid rgba(244, 202, 100, 0.75);
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.trip-keystone-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trip-keystone-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.3;
+}
+
+.trip-keystone-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.trip-keystone-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.2px;
+  cursor: pointer;
+}
+
+.trip-map-wrap {
+  position: relative;
+}
+
+.trip-keystone-stage-spotlight {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 25;
+  width: min(296px, 82%);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #162821;
+  border: 3px solid #f4ca64;
+  box-shadow: 0 0 0 7px rgba(244, 202, 100, 0.34), 0 18px 42px rgba(0, 0, 0, 0.62);
+  pointer-events: none;
+  animation: tripKeystonePop 200ms ease-out;
+}
+
+.trip-keystone-stage-spotlight img {
+  width: 100%;
+  height: 184px;
+  object-fit: cover;
+  display: block;
+}
+
+.trip-keystone-stage-caption {
+  padding: 7px 11px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: #fffdf7;
+}
+
+.trip-keystone-stage-caption span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #f4ca64;
+}
+
+.trip-keystone-stage-caption strong {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.28;
+}
+
+@keyframes tripKeystonePop {
+  0% { opacity: 0; transform: translate(-50%, -47%) scale(0.92); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
 @media (max-width: 768px) {
   .shire-map-toolbar {
     top: 104px;
@@ -7120,6 +7303,22 @@ body.tm-open .photo-wall-layer {
   }
   .trip-thumb-open img {
     height: 126px;
+  }
+  .trip-keystone-card {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 9px;
+  }
+  .trip-keystone-thumb {
+    width: 92px;
+    height: 64px;
+  }
+  .trip-keystone-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .trip-keystone-stage-spotlight img {
+    height: 146px;
   }
 }
 

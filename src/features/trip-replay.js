@@ -30,6 +30,8 @@ import {
   ensureMapLibreLoaded,
   mountTripFlyoverMapLibre,
   planTripMapPhotos,
+  normalizePhotosPerStop,
+  normalizePhotoPauseMs,
 } from '../renderers/live-map-engine.js';
 import { parseExifFromJpegBuffer } from '../integrations/family-utilities.js';
 import { enhancePersonSelect } from './person-picker.js';
@@ -88,6 +90,41 @@ async function resizeImageFileToDataUrl(file, maxEdge = 720, quality = 0.84) {
   });
 }
 
+export function buildKeystoneCardHtml(trip, { isDemo = false, isSpotlight = false } = {}) {
+  const kp = trip?.keystonePhoto;
+  if (!kp || typeof kp !== 'object') return '';
+  const src = safeImg(kp.previewUrl || kp.photoUrl || kp.path || '');
+  if (!src) return '';
+  const cap = kp.caption || kp.title || kp.fileName || trip?.title || 'Journey Keystone';
+  const eyebrowParts = [
+    `🌟 ${kp.badge || 'Journey Keystone'}`,
+    kp.dateTaken || '',
+    kp.location || '',
+  ].filter(Boolean);
+
+  return `<div class="trip-keystone-card ${isSpotlight ? 'is-spotlight' : ''}" id="trip-keystone-card" role="region" aria-label="Journey keystone photo">
+    <button type="button" class="trip-keystone-thumb" data-open-keystone-photo="1" title="View full-size keystone photo">
+      <img src="${esc(src)}" alt="${esc(cap)}" loading="lazy" />
+      <span class="trip-keystone-star" aria-hidden="true">🌟</span>
+    </button>
+    <div class="trip-keystone-meta">
+      <div class="trip-eyebrow">${esc(eyebrowParts.join(' · '))}</div>
+      <strong class="trip-keystone-title">${esc(cap)}</strong>
+    </div>
+    <div class="trip-keystone-actions">
+      <button type="button" class="btn-pill btn-pill-secondary trip-keystone-btn" data-open-keystone-photo="1">🔍 View</button>
+      ${!isDemo ? `
+        <button type="button" class="btn-pill btn-pill-secondary trip-keystone-btn" data-edit-keystone-caption="1" title="Edit keystone photo caption">✏️ Caption</button>
+        <label class="btn-pill btn-pill-secondary trip-keystone-btn" title="Upload a replacement keystone photo">
+          📷 Change
+          <input type="file" accept="image/*" class="sr-only" data-upload-keystone-photo="1" />
+        </label>
+        <button type="button" class="aka-edit-link" data-clear-keystone-photo="1" title="Clear keystone photo">✕</button>
+      ` : ''}
+    </div>
+  </div>`;
+}
+
 export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   const stops = trip.stops || [];
   const isME = trip.mapTheme === 'middle-earth';
@@ -96,7 +133,9 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   );
   const showTransport = trip.showTransport !== false && trip.kind !== 'life_journey';
   const photoDensity = opts.photoDensity || 'all';
+  const photosPerStop = opts.photosPerStop;
   const photoSpotlight = Boolean(opts.photoSpotlight);
+  const spotlightPhoto = opts.spotlightPhoto || null;
   const animState = opts.animState || null; // { kind: 'leg', fromIdx, toIdx, progress, pausedAtPhoto? } | { kind: 'conv', progress }
   const pausedWayPhoto = Boolean(animState?.pausedAtPhoto);
   const W = 720, H = 380;
@@ -202,6 +241,7 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
 
   const photoPlan = planTripMapPhotos(trip, {
     photoDensity,
+    photosPerStop,
     activeIdx,
     passingLegToIdx: animState?.kind === 'leg' ? animState.toIdx : -1,
     passingProgress: animState?.kind === 'leg' ? animState.progress : -1,
@@ -256,11 +296,12 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
     const cx = pt.x, cy = pt.y + dy;
 
     const sp = photoPlan.stopPhotos[idx];
-    const imgHref = sp?.visibleOnMap ? safeImg(sp.primary?.previewUrl || sp.primary?.photoUrl || sp.primary?.path || '') : '';
+    const isSpot = isCur && photoSpotlight;
+    const chosenPh = (isSpot && spotlightPhoto) ? spotlightPhoto : sp?.primary;
+    const imgHref = sp?.visibleOnMap ? safeImg(chosenPh?.previewUrl || chosenPh?.photoUrl || chosenPh?.path || '') : '';
 
     let nodeSvg = '';
     if (imgHref) {
-      const isSpot = isCur && photoSpotlight;
       const pw = isSpot ? 172 : (isCur ? 104 : 62);
       const ph = isSpot ? 114 : (isCur ? 68 : 42);
       const hw = pw / 2, hh = ph / 2;
@@ -341,32 +382,47 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   </svg>`;
 }
 
-export function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
+export function buildStoryCardHtml(stop, trip = null, activeIdx = 0, opts = {}) {
   if (!stop) return '';
   const isLife = trip?.kind === 'life_journey' || trip?.showTransport === false;
+  const isDemo = Boolean(opts.isDemo);
+  const cap = opts.expanded ? 'all' : normalizePhotosPerStop(opts.photosPerStop ?? trip?.playbackOptions?.photosPerStop, 'all');
+  const limit = cap === 'all' ? 12 : Math.min(12, cap);
   const photos = Array.isArray(stop?.photos) ? stop.photos : [];
   const validPhotos = photos
     .map((ph, pIdx) => ({ ph, pIdx, src: safeImg(ph?.previewUrl || ph?.photoUrl || ph?.path || '') }))
     .filter(item => Boolean(item.src));
+  const shownPhotos = validPhotos.slice(0, limit);
+  const hiddenCount = Math.max(0, validPhotos.length - shownPhotos.length);
+  const kpSrc = trip?.keystonePhoto ? safeImg(trip.keystonePhoto.previewUrl || trip.keystonePhoto.photoUrl || trip.keystonePhoto.path || '') : '';
 
-  const photosStrip = validPhotos.length
+  const photosStrip = shownPhotos.length
     ? `<div class="trip-photo-strip" role="list" aria-label="Photos for ${esc(stop.title)}">
-        ${validPhotos.slice(0, 12).map(({ ph, pIdx, src }) => {
-          const cap = ph.caption || ph.title || ph.dateTaken || ph.fileName || stop.title;
+        ${shownPhotos.map(({ ph, pIdx, src }) => {
+          const capText = ph.caption || ph.title || ph.dateTaken || ph.fileName || stop.title;
           const sub = (ph.caption || ph.title) && ph.dateTaken ? ph.dateTaken : '';
           const isWay = activeIdx > 0 && (ph.alongWay === true || typeof ph.routeProgress === 'number');
-          return `<figure class="trip-thumb ${isWay ? 'is-way-photo' : ''}" role="listitem">
+          const isKeystone = Boolean(trip?.keystonePhoto && (
+            (ph.id && trip.keystonePhoto.id === ph.id)
+            || (ph.path && trip.keystonePhoto.path === ph.path)
+            || (kpSrc && kpSrc === src)
+          ));
+          return `<figure class="trip-thumb ${isWay ? 'is-way-photo' : ''} ${isKeystone ? 'is-keystone-photo' : ''}" data-stop-photo-idx="${pIdx}" role="listitem">
             <button type="button" class="trip-thumb-open" data-open-stop-photo="${pIdx}" title="View full-size photo">
-              <img src="${esc(src)}" alt="${esc(cap)}" loading="lazy" />
-              ${isWay ? '<span class="trip-thumb-tag">🛣️ Along route</span>' : ''}
+              <img src="${esc(src)}" alt="${esc(capText)}" loading="lazy" />
+              ${isWay ? '<span class="trip-thumb-tag">🛣️ Along route</span>' : (isKeystone ? '<span class="trip-thumb-tag">🌟 Keystone</span>' : '')}
             </button>
             <figcaption>
-              <strong title="${esc(cap)}">${esc(cap)}</strong>
+              <strong title="${esc(capText)}">${esc(capText)}</strong>
               ${sub ? `<span>${esc(sub)}</span>` : ''}
-              ${activeIdx > 0 ? `<button type="button" class="trip-thumb-way-btn" data-toggle-way-photo="${pIdx}" title="Toggle whether this photo floats along the route leading to this stop">${isWay ? '🛣️ En route' : '📍 At stop'}</button>` : ''}
+              ${!isDemo ? `<div class="trip-thumb-actions">
+                ${activeIdx > 0 ? `<button type="button" class="trip-thumb-way-btn" data-toggle-way-photo="${pIdx}" title="Toggle whether this photo floats along the route leading to this stop">${isWay ? '🛣️ En route' : '📍 At stop'}</button>` : ''}
+                <button type="button" class="trip-thumb-way-btn ${isKeystone ? 'is-active-keystone' : ''}" data-set-keystone-photo="${pIdx}" title="${isKeystone ? 'Current journey keystone centerpiece' : 'Feature this photo as the journey keystone centerpiece'}">${isKeystone ? '🌟 Keystone ✓' : '🌟 Keystone'}</button>
+              </div>` : ''}
             </figcaption>
           </figure>`;
         }).join('')}
+        ${hiddenCount > 0 ? `<button type="button" class="trip-photo-more-btn" data-expand-stop-photos="1" title="Show all ${validPhotos.length} photos attached to this stop">+${hiddenCount} more ${hiddenCount === 1 ? 'photo' : 'photos'}</button>` : ''}
       </div>`
     : '';
 
@@ -379,11 +435,11 @@ export function buildStoryCardHtml(stop, trip = null, activeIdx = 0) {
   const badgeHtml = isLife
     ? `<span class="sev-pill sev-info">${stop.mode?.emoji || '📍'} ${esc(stop.mode?.label || 'Life Chapter')}</span>`
     : `<span class="sev-pill sev-info">${stop.mode?.emoji || '🧭'} ${esc(stop.mode?.label || 'Journey')}</span>`;
-  const addPhotoBtnHtml = `<label class="btn-pill btn-pill-secondary trip-add-photo-btn" title="Attach one or more photos to this stop (or mark them along the route)">
+  const addPhotoBtnHtml = !isDemo ? `<label class="btn-pill btn-pill-secondary trip-add-photo-btn" title="Attach one or more photos to this stop (or mark them along the route)">
     📷 + Add Photo
     <input type="file" accept="image/*" multiple class="sr-only" data-add-stop-photos="${activeIdx}" />
-  </label>`;
-  const removeBtnHtml = (trip?.stops?.length || 0) > 1
+  </label>` : '';
+  const removeBtnHtml = (!isDemo && (trip?.stops?.length || 0) > 1)
     ? `<button type="button" class="aka-edit-link" data-remove-stop-idx="${activeIdx}" title="Remove this stop if inaccurate or unneeded">✕ Remove stop</button>`
     : '';
 
@@ -425,18 +481,41 @@ export function renderTripReplayModal({
     trips.unshift(initialTrip);
   }
 
+  const isDemoTree = Boolean(tree?.meta?.isDemo || registry?.getActive?.()?.kind === 'demo');
   let selectedTripIdx = 0;
   let activeStop = 0;
   let playing = false;
   let convergingNow = false;
   let speedMult = 1; // 0.75 | 1 | 2
   let photoDensity = 'all'; // 'all' | 'stops' | 'active' | 'off'
+  let photosPerStop = 3; // 1 | 2 | 3 | 'all'
+  let photoPauseMs = 1000; // 0 | 500 | 1000 | 2000 | 3000
   let cameraMode = 'follow'; // 'follow' | 'steady' | 'fly'
   let showConvergence = true;
   let playConvergenceIntro = true;
   let showCreator = trips.length === 0;
   let creatorMode = 'itinerary';
   let lightboxState = null; // { flatIdx }
+  const expandedStopIdxs = new Set();
+
+  function applyTripPlaybackDefaults(trip) {
+    expandedStopIdxs.clear();
+    const po = trip?.playbackOptions;
+    photoDensity = ['all', 'stops', 'active', 'off'].includes(po?.photoDensity) ? po.photoDensity : 'all';
+    photosPerStop = normalizePhotosPerStop(po?.photosPerStop, 3);
+    photoPauseMs = normalizePhotoPauseMs(po?.photoPauseMs, 1000);
+  }
+  applyTripPlaybackDefaults(trips[0] || null);
+
+  function syncTripPlaybackOptions(trip) {
+    if (!trip || isDemoTree) return;
+    trip.playbackOptions = {
+      ...(trip.playbackOptions || {}),
+      photoDensity,
+      photosPerStop,
+      photoPauseMs,
+    };
+  }
 
   let playbackSeqToken = 0;
   let dwellTimeout = null;
@@ -452,6 +531,11 @@ export function renderTripReplayModal({
     }
   };
 
+  const clearKeystoneStageOverlay = () => {
+    container?.querySelector('#trip-keystone-stage-overlay')?.remove();
+    container?.querySelector('#trip-keystone-card')?.classList.remove('is-spotlight');
+  };
+
   const stopPlayback = () => {
     playbackSeqToken++;
     playing = false;
@@ -460,6 +544,7 @@ export function renderTripReplayModal({
       clearTimeout(dwellTimeout);
       dwellTimeout = null;
     }
+    clearKeystoneStageOverlay();
     stopSvgAnim();
     activeTripMap?.stopAnimation?.();
   };
@@ -517,10 +602,25 @@ export function renderTripReplayModal({
 
   function collectTripFlatPhotos(trip) {
     const list = [];
+    const kp = trip?.keystonePhoto;
+    const kpSrc = kp ? safeImg(kp.previewUrl || kp.photoUrl || kp.path || '') : '';
+    if (kpSrc) {
+      list.push({
+        isKeystone: true,
+        stopIdx: typeof kp.stopIdx === 'number' ? kp.stopIdx : -1,
+        photoIdx: -1,
+        stop: (typeof kp.stopIdx === 'number' ? trip?.stops?.[kp.stopIdx] : null) || { title: trip?.title || 'Journey Keystone' },
+        photo: kp,
+        src: kpSrc,
+      });
+    }
     (trip?.stops || []).forEach((st, sIdx) => {
       (st?.photos || []).forEach((ph, pIdx) => {
         const src = safeImg(ph?.previewUrl || ph?.photoUrl || ph?.path || '');
         if (src) {
+          if (kpSrc && ((ph.id && kp.id && ph.id === kp.id) || (ph.path && kp.path && ph.path === kp.path) || src === kpSrc)) {
+            return;
+          }
           list.push({ stopIdx: sIdx, photoIdx: pIdx, stop: st, photo: ph, src });
         }
       });
@@ -545,15 +645,22 @@ export function renderTripReplayModal({
     const idx = ((lightboxState.flatIdx % allPhotos.length) + allPhotos.length) % allPhotos.length;
     lightboxState.flatIdx = idx;
     const cur = allPhotos[idx];
-    const cap = cur.photo.caption || cur.photo.title || cur.photo.fileName || cur.stop.title;
-    const isWay = cur.stopIdx > 0 && (cur.photo.alongWay === true || typeof cur.photo.routeProgress === 'number');
+    const cap = cur.photo.caption || cur.photo.title || cur.photo.fileName || cur.stop?.title || trip.title;
+    const isWay = !cur.isKeystone && cur.stopIdx > 0 && (cur.photo.alongWay === true || typeof cur.photo.routeProgress === 'number');
+    const eyebrowText = cur.isKeystone
+      ? [
+          `🌟 ${cur.photo.badge || 'Journey Keystone'}`,
+          cur.photo.dateTaken || '',
+          cur.photo.location || '',
+        ].filter(Boolean).join(' · ')
+      : `Stop ${cur.stopIdx + 1} · ${cur.stop.title}${cur.photo.dateTaken ? ` · ${cur.photo.dateTaken}` : ''}${isWay ? ' · 🛣️ Along the route' : ''}`;
 
     slot.innerHTML = `
       <div class="trip-lightbox-backdrop" id="trip-lb-backdrop" role="dialog" aria-modal="true" aria-label="Trip photo viewer">
         <div class="trip-lightbox-card">
           <div class="trip-lightbox-head">
             <div>
-              <div class="trip-eyebrow">Stop ${cur.stopIdx + 1} · ${esc(cur.stop.title)}${cur.photo.dateTaken ? ` · ${esc(cur.photo.dateTaken)}` : ''}${isWay ? ' · 🛣️ Along the route' : ''}</div>
+              <div class="trip-eyebrow">${esc(eyebrowText)}</div>
               <strong>${esc(cap)}</strong>
             </div>
             <div style="display:flex;align-items:center;gap:6px">
@@ -596,7 +703,8 @@ export function renderTripReplayModal({
     stopPlayback();
     syncControlsAndStory(false);
     const allPhotos = collectTripFlatPhotos(trip);
-    let foundIdx = allPhotos.findIndex(x => x.photo === photoObj);
+    const targetSrc = safeImg(photoObj?.previewUrl || photoObj?.photoUrl || photoObj?.path || '');
+    let foundIdx = allPhotos.findIndex(x => x.photo === photoObj || (photoObj?.id && x.photo?.id === photoObj.id) || (targetSrc && x.src === targetSrc));
     if (foundIdx < 0) {
       foundIdx = allPhotos.findIndex(x => x.stopIdx === stopIdx);
     }
@@ -612,7 +720,7 @@ export function renderTripReplayModal({
     mapWrap.querySelectorAll('[data-stop-idx]').forEach(el => {
       el.addEventListener('click', () => {
         const idx = parseInt(el.dataset.stopIdx, 10);
-        const plan = planTripMapPhotos(trip, { photoDensity, activeIdx: activeStop });
+        const plan = planTripMapPhotos(trip, { photoDensity, photosPerStop, activeIdx: activeStop });
         const sp = plan.stopPhotos[idx];
         if (idx === activeStop && sp?.primary && sp.visibleOnMap) {
           openPhotoInLightbox(sp.primary, idx);
@@ -626,7 +734,7 @@ export function renderTripReplayModal({
     mapWrap.querySelectorAll('[data-photo-stop]').forEach(el => {
       el.addEventListener('click', () => {
         const sIdx = parseInt(el.dataset.photoStop, 10);
-        const plan = planTripMapPhotos(trip, { photoDensity: 'all', activeIdx: activeStop });
+        const plan = planTripMapPhotos(trip, { photoDensity: 'all', photosPerStop, activeIdx: activeStop });
         const wp = plan.wayPhotos.find(w => w.stopIdx === sIdx);
         if (wp?.photo) openPhotoInLightbox(wp.photo, sIdx);
       });
@@ -638,7 +746,12 @@ export function renderTripReplayModal({
     if (!trip || activeTripMap) return;
     const mapWrap = container.querySelector('#trip-map-wrap');
     if (!mapWrap) return;
-    mapWrap.innerHTML = buildMapSvg(trip, activeStop, showConvergence, { photoDensity, animState, ...extraOpts });
+    mapWrap.innerHTML = buildMapSvg(trip, activeStop, showConvergence, {
+      photoDensity,
+      photosPerStop,
+      animState,
+      ...extraOpts,
+    });
     if (!animState) wireSvgInteractivePins(mapWrap);
   }
 
@@ -676,15 +789,31 @@ export function renderTripReplayModal({
     container.querySelectorAll('[data-pdensity]').forEach(b => {
       b.classList.toggle('active', b.dataset.pdensity === photoDensity);
     });
+    container.querySelectorAll('[data-pperstop]').forEach(b => {
+      b.classList.toggle('active', String(b.dataset.pperstop) === String(photosPerStop));
+    });
+    container.querySelectorAll('[data-ppause]').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.ppause) === photoPauseMs);
+    });
     container.querySelectorAll('[data-cammode]').forEach(b => {
       b.classList.toggle('active', b.dataset.cammode === cameraMode);
     });
     container.querySelector('#trip-opt-conv-intro')?.classList.toggle('active', playConvergenceIntro);
     container.querySelector('#trip-opt-conv-lines')?.classList.toggle('active', showConvergence);
 
+    // Update keystone card slot
+    const keystoneSlot = container.querySelector('#trip-keystone-slot');
+    if (keystoneSlot) keystoneSlot.innerHTML = buildKeystoneCardHtml(trip, { isDemo: isDemoTree });
+
     // Update story card slot
     const storySlot = container.querySelector('#trip-story-slot');
-    if (storySlot) storySlot.innerHTML = buildStoryCardHtml(stop, trip, activeStop);
+    if (storySlot) {
+      storySlot.innerHTML = buildStoryCardHtml(stop, trip, activeStop, {
+        photosPerStop,
+        expanded: expandedStopIdxs.has(activeStop),
+        isDemo: isDemoTree,
+      });
+    }
 
     if (focusCamera) {
       if (activeTripMap) {
@@ -743,16 +872,27 @@ export function renderTripReplayModal({
     });
   }
 
+  function waitPhotoPause(ms, token) {
+    if (ms <= 0) return Promise.resolve(token === playbackSeqToken);
+    return new Promise(resolve => {
+      dwellTimeout = setTimeout(() => {
+        dwellTimeout = null;
+        if (token === playbackSeqToken) resolve(true);
+        else resolve(false);
+      }, ms);
+    });
+  }
+
   async function runLegStep(fromIdx, toIdx, durationMs, token = playbackSeqToken) {
     if (activeTripMap?.animateLeg) {
       return new Promise(resolve => {
-        activeTripMap.animateLeg(fromIdx, toIdx, { durationMs, photoPauseMs: 1000, onComplete: resolve });
+        activeTripMap.animateLeg(fromIdx, toIdx, { durationMs, photoPauseMs, onComplete: resolve });
       });
     }
     const trip = trips[selectedTripIdx] || null;
-    const legWayPhotos = (!trip || photoDensity === 'off' || photoDensity === 'stops')
+    const legWayPhotos = (!trip || photoPauseMs <= 0 || photoDensity === 'off' || photoDensity === 'stops')
       ? []
-      : planTripMapPhotos(trip, { photoDensity: 'all', activeIdx: fromIdx }).wayPhotos
+      : planTripMapPhotos(trip, { photoDensity: 'all', photosPerStop, activeIdx: fromIdx }).wayPhotos
           .filter(w => w.stopIdx === toIdx)
           .sort((a, b) => a.routeProgress - b.routeProgress);
     if (legWayPhotos.length === 0) {
@@ -767,9 +907,9 @@ export function renderTripReplayModal({
       const segDur = Math.max(220, Math.round(durationMs * Math.max(0.12, nextP - prevP)));
       await runSvgSegmentTween('leg', { fromIdx, toIdx }, prevP, nextP, segDur);
       if (token !== playbackSeqToken) return;
-      if (i < legWayPhotos.length) {
+      if (i < legWayPhotos.length && photoPauseMs > 0) {
         renderSvgFrame({ kind: 'leg', fromIdx, toIdx, progress: nextP, pausedAtPhoto: true });
-        const ok = await waitDwell(1000, token);
+        const ok = await waitPhotoPause(photoPauseMs, token);
         if (!ok || token !== playbackSeqToken) return;
       }
       prevP = nextP;
@@ -779,24 +919,85 @@ export function renderTripReplayModal({
   function stopHasVisibleMapPhoto(stopIdx) {
     const trip = trips[selectedTripIdx] || null;
     if (!trip || photoDensity === 'off') return false;
-    const sp = planTripMapPhotos(trip, { photoDensity, activeIdx: stopIdx }).stopPhotos[stopIdx];
+    const sp = planTripMapPhotos(trip, { photoDensity, photosPerStop, activeIdx: stopIdx }).stopPhotos[stopIdx];
     return Boolean(sp?.visibleOnMap && safeImg(sp.primary?.previewUrl || sp.primary?.photoUrl || sp.primary?.path || ''));
   }
 
-  async function pauseForStopPhoto(stopIdx, token) {
-    if (!stopHasVisibleMapPhoto(stopIdx)) return true;
-    const firstThumb = container.querySelector('#trip-story-slot .trip-photo-strip .trip-thumb');
-    firstThumb?.classList.add('is-spotlight');
-    if (activeTripMap?.pulseStopPhoto) {
-      activeTripMap.pulseStopPhoto(stopIdx, 1000);
-    } else {
-      renderSvgFrame(null, { photoSpotlight: true });
+  async function pauseForKeystonePhoto(token) {
+    const trip = trips[selectedTripIdx] || null;
+    const kp = trip?.keystonePhoto;
+    if (!kp || photoDensity === 'off' || photoPauseMs <= 0) return true;
+    const src = safeImg(kp.previewUrl || kp.photoUrl || kp.path || '');
+    if (!src) return true;
+
+    const kpCard = container.querySelector('#trip-keystone-card');
+    kpCard?.classList.add('is-spotlight');
+
+    const mapWrap = container.querySelector('#trip-map-wrap');
+    let overlayEl = null;
+    if (mapWrap) {
+      mapWrap.querySelector('#trip-keystone-stage-overlay')?.remove();
+      overlayEl = document.createElement('div');
+      overlayEl.id = 'trip-keystone-stage-overlay';
+      overlayEl.className = 'trip-keystone-stage-spotlight';
+      const cap = kp.caption || kp.title || trip.title || 'Journey Keystone';
+      overlayEl.innerHTML = `
+        <img src="${esc(src)}" alt="${esc(cap)}" />
+        <div class="trip-keystone-stage-caption">
+          <span>🌟 ${esc(kp.badge || 'Journey Keystone')}</span>
+          <strong>${esc(cap)}</strong>
+        </div>
+      `;
+      mapWrap.appendChild(overlayEl);
     }
+
     try {
-      const ok = await waitDwell(1000, token);
-      return ok;
+      return await waitPhotoPause(photoPauseMs, token);
     } finally {
-      firstThumb?.classList.remove('is-spotlight');
+      overlayEl?.remove();
+      kpCard?.classList.remove('is-spotlight');
+    }
+  }
+
+  async function pauseForStopPhoto(stopIdx, token) {
+    if (photoPauseMs <= 0 || !stopHasVisibleMapPhoto(stopIdx)) return true;
+    const trip = trips[selectedTripIdx] || null;
+    const sp = planTripMapPhotos(trip, { photoDensity, photosPerStop, activeIdx: stopIdx }).stopPhotos[stopIdx];
+    const showcase = Array.isArray(sp?.showcasedPhotos) && sp.showcasedPhotos.length > 0
+      ? sp.showcasedPhotos
+      : (sp?.primary ? [sp.primary] : []);
+    if (showcase.length === 0) return true;
+
+    const stopPhotosArr = trip?.stops?.[stopIdx]?.photos || [];
+    try {
+      for (let k = 0; k < showcase.length; k++) {
+        if (token !== playbackSeqToken) return false;
+        const ph = showcase[k];
+        const origIdx = stopPhotosArr.indexOf(ph);
+        const thumbEl = origIdx >= 0
+          ? container.querySelector(`#trip-story-slot .trip-photo-strip [data-stop-photo-idx="${origIdx}"]`)
+          : container.querySelector('#trip-story-slot .trip-photo-strip .trip-thumb');
+        thumbEl?.classList.add('is-spotlight');
+        try {
+          thumbEl?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+        } catch {}
+
+        const stepLabel = showcase.length > 1
+          ? `Photo ${k + 1} of ${showcase.length}${ph?.caption ? ` · ${ph.caption}` : ''}`
+          : (ph?.caption || 'Viewing stop photo');
+        if (activeTripMap?.pulseStopPhoto) {
+          activeTripMap.pulseStopPhoto(stopIdx, photoPauseMs, ph, stepLabel);
+        } else {
+          renderSvgFrame(null, { photoSpotlight: true, spotlightPhoto: ph });
+        }
+        const ok = await waitPhotoPause(photoPauseMs, token);
+        thumbEl?.classList.remove('is-spotlight');
+        if (!ok || token !== playbackSeqToken) return false;
+      }
+      return true;
+    } finally {
+      container.querySelectorAll('#trip-story-slot .trip-photo-strip .trip-thumb.is-spotlight')
+        .forEach(el => el.classList.remove('is-spotlight'));
       if (!activeTripMap && token === playbackSeqToken) {
         renderSvgFrame(null);
       }
@@ -831,7 +1032,12 @@ export function renderTripReplayModal({
         return;
       }
 
-      const startHadPhoto = stopHasVisibleMapPhoto(0);
+      if (trip.keystonePhoto) {
+        const okKp = await pauseForKeystonePhoto(myToken);
+        if (!okKp || myToken !== playbackSeqToken) return;
+      }
+
+      const startHadPhoto = stopHasVisibleMapPhoto(0) && photoPauseMs > 0;
       if (startHadPhoto) {
         const okPhoto = await pauseForStopPhoto(0, myToken);
         if (!okPhoto || myToken !== playbackSeqToken) return;
@@ -840,7 +1046,11 @@ export function renderTripReplayModal({
       if (!ok || myToken !== playbackSeqToken) return;
     } else {
       syncControlsAndStory(true);
-      const startHadPhoto = stopHasVisibleMapPhoto(activeStop);
+      if (activeStop === 0 && trip.keystonePhoto) {
+        const okKp = await pauseForKeystonePhoto(myToken);
+        if (!okKp || myToken !== playbackSeqToken) return;
+      }
+      const startHadPhoto = stopHasVisibleMapPhoto(activeStop) && photoPauseMs > 0;
       if (startHadPhoto) {
         const okPhoto = await pauseForStopPhoto(activeStop, myToken);
         if (!okPhoto || myToken !== playbackSeqToken) return;
@@ -861,7 +1071,7 @@ export function renderTripReplayModal({
       activeStop = toIdx;
       syncControlsAndStory(false);
 
-      const arrivedWithPhoto = stopHasVisibleMapPhoto(activeStop);
+      const arrivedWithPhoto = stopHasVisibleMapPhoto(activeStop) && photoPauseMs > 0;
       if (arrivedWithPhoto) {
         const okPhoto = await pauseForStopPhoto(activeStop, myToken);
         if (!okPhoto || myToken !== playbackSeqToken) return;
@@ -904,6 +1114,7 @@ export function renderTripReplayModal({
     trips.unshift(newTrip);
     selectedTripIdx = 0;
     activeStop = 0;
+    applyTripPlaybackDefaults(newTrip);
     showCreator = false;
     draw();
   }
@@ -922,6 +1133,8 @@ export function renderTripReplayModal({
         activeIdx: activeStop,
         showConvergence,
         photoDensity,
+        photosPerStop,
+        photoPauseMs,
         cameraMode,
         useGlobe: true,
         isDark: typeof document !== 'undefined' && ['emerald', 'midnight'].includes(document.documentElement?.dataset?.theme),
@@ -1056,10 +1269,12 @@ export function renderTripReplayModal({
       </div>
     ` : '';
 
+    const hasKeystonePhoto = Boolean(trip?.keystonePhoto && safeImg(trip.keystonePhoto.previewUrl || trip.keystonePhoto.photoUrl || trip.keystonePhoto.path || ''));
+
     const optionsBarHtml = trip ? `
       <div class="trip-options-bar" role="toolbar" aria-label="Journey animation and photo options">
         <div class="trip-opt-group" role="group" aria-label="Map photo density">
-          <span class="trip-opt-label">📷 Photos${totalTripPhotos ? ` (${totalTripPhotos})` : ''}</span>
+          <span class="trip-opt-label">📷 Density${totalTripPhotos ? ` (${totalTripPhotos})` : ''}</span>
           <div class="trip-opt-seg">
             <button type="button" class="trip-opt-btn ${photoDensity === 'all' ? 'active' : ''}" data-pdensity="all" title="Show photos at every stop and along the route">All + Route</button>
             <button type="button" class="trip-opt-btn ${photoDensity === 'stops' ? 'active' : ''}" data-pdensity="stops" title="Show photo badges at stops">Stops</button>
@@ -1067,29 +1282,55 @@ export function renderTripReplayModal({
             <button type="button" class="trip-opt-btn ${photoDensity === 'off' ? 'active' : ''}" data-pdensity="off" title="Hide map photo pins (keep stop gallery below)">Off</button>
           </div>
         </div>
+        <div class="trip-opt-group" role="group" aria-label="Pictures per stop">
+          <span class="trip-opt-label">🖼️ Per Stop</span>
+          <div class="trip-opt-seg">
+            <button type="button" class="trip-opt-btn ${photosPerStop === 1 ? 'active' : ''}" data-pperstop="1" title="Show at most 1 picture per stop">1</button>
+            <button type="button" class="trip-opt-btn ${photosPerStop === 2 ? 'active' : ''}" data-pperstop="2" title="Show up to 2 pictures per stop">2</button>
+            <button type="button" class="trip-opt-btn ${photosPerStop === 3 ? 'active' : ''}" data-pperstop="3" title="Show up to 3 pictures per stop">3</button>
+            <button type="button" class="trip-opt-btn ${photosPerStop === 'all' ? 'active' : ''}" data-pperstop="all" title="Show all pictures attached to each stop">All</button>
+          </div>
+        </div>
+        <div class="trip-opt-group" role="group" aria-label="Photo viewing pause duration">
+          <span class="trip-opt-label">⏱️ Pause</span>
+          <div class="trip-opt-seg">
+            <button type="button" class="trip-opt-btn ${photoPauseMs === 0 ? 'active' : ''}" data-ppause="0" title="Do not pause on photos during animation">Off</button>
+            <button type="button" class="trip-opt-btn ${photoPauseMs === 500 ? 'active' : ''}" data-ppause="500" title="Pause 0.5 seconds to view each photo">0.5s</button>
+            <button type="button" class="trip-opt-btn ${photoPauseMs === 1000 ? 'active' : ''}" data-ppause="1000" title="Pause 1 second to view each photo">1s</button>
+            <button type="button" class="trip-opt-btn ${photoPauseMs === 2000 ? 'active' : ''}" data-ppause="2000" title="Pause 2 seconds to view each photo">2s</button>
+            <button type="button" class="trip-opt-btn ${photoPauseMs === 3000 ? 'active' : ''}" data-ppause="3000" title="Pause 3 seconds to view each photo">3s</button>
+          </div>
+        </div>
         ${!isME ? `
           <div class="trip-opt-group" role="group" aria-label="Camera tracking style">
             <span class="trip-opt-label">🎬 Motion</span>
             <div class="trip-opt-seg">
-              <button type="button" class="trip-opt-btn ${cameraMode === 'follow' ? 'active' : ''}" data-cammode="follow" title="Smoothly glide with the vehicle without zoom-out/zoom-in jumps">🚗 Track Vehicle</button>
-              <button type="button" class="trip-opt-btn ${cameraMode === 'steady' ? 'active' : ''}" data-cammode="steady" title="Keep the map steady while the vehicle moves along the route">🗺️ Steady Map</button>
+              <button type="button" class="trip-opt-btn ${cameraMode === 'follow' ? 'active' : ''}" data-cammode="follow" title="Smoothly glide with the vehicle without zoom-out/zoom-in jumps">🚗 Track</button>
+              <button type="button" class="trip-opt-btn ${cameraMode === 'steady' ? 'active' : ''}" data-cammode="steady" title="Keep the map steady while the vehicle moves along the route">🗺️ Steady</button>
               <button type="button" class="trip-opt-btn ${cameraMode === 'fly' ? 'active' : ''}" data-cammode="fly" title="Classic camera swoop between stops">🦅 Swoop</button>
             </div>
           </div>
         ` : ''}
-        ${hasConvHomes ? `
-          <div class="trip-opt-group" role="group" aria-label="Multi-home convergence options">
+        <div class="trip-opt-group" role="group" aria-label="Keystone and convergence options">
+          ${hasConvHomes ? `
             <button type="button" id="trip-opt-conv-intro" class="trip-opt-toggle ${playConvergenceIntro ? 'active' : ''}" title="Start Play with everyone traveling from their homes and converging at Stop 1">🛫 Fly-In Intro</button>
             <button type="button" id="trip-opt-conv-lines" class="trip-opt-toggle ${showConvergence ? 'active' : ''}" title="Show hometown origin pins and convergence flight paths">🏠 Origins (${trip.convergenceHomes.length})</button>
-          </div>
-        ` : ''}
+          ` : ''}
+          ${(!hasKeystonePhoto && !isDemoTree) ? `
+            <label class="trip-opt-toggle" style="cursor:pointer" title="Upload an optional centerpiece keystone photo for this journey">
+              🌟 + Keystone Photo
+              <input type="file" accept="image/*" class="sr-only" data-upload-keystone-photo="1" />
+            </label>
+          ` : ''}
+        </div>
       </div>
     ` : '';
 
     const viewerHtml = trip ? `
       ${optionsBarHtml}
+      <div id="trip-keystone-slot">${buildKeystoneCardHtml(trip, { isDemo: isDemoTree })}</div>
       <div id="trip-map-wrap" class="trip-map-wrap">
-        ${buildMapSvg(trip, activeStop, showConvergence, { photoDensity })}
+        ${buildMapSvg(trip, activeStop, showConvergence, { photoDensity, photosPerStop })}
       </div>
 
       <div class="trip-scrubber-row">
@@ -1100,11 +1341,15 @@ export function renderTripReplayModal({
         }).join('')}
       </div>
 
-      <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop)}</div>
+      <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop, {
+        photosPerStop,
+        expanded: expandedStopIdxs.has(activeStop),
+        isDemo: isDemoTree,
+      })}</div>
       ${taggedHtml}
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:4px">
-        <details class="trip-add-details" style="flex:1;min-width:240px">
+        ${!isDemoTree ? `<details class="trip-add-details" style="flex:1;min-width:240px">
           <summary>+ Add a custom memory or travel stop to this trip</summary>
           <div class="trip-add-form">
             <div class="kinship-grid">
@@ -1126,8 +1371,8 @@ export function renderTripReplayModal({
             </div>
             <button id="ts-add-btn" class="btn-pill btn-pill-primary" type="button">Add Stop to Replay</button>
           </div>
-        </details>
-        ${registry ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip & attached stop photos into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
+        </details>` : '<div></div>'}
+        ${(registry && !isDemoTree) ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip, keystone photo, and stop photos into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
       </div>
       <div id="trip-lightbox-slot"></div>
     ` : '<p style="color:var(--ink-secondary)">Use the auto-generator above to turn travel emails, Google Maps routes, GPS photos, calendars, or a 1-line itinerary into an animated trip!</p>';
@@ -1218,7 +1463,80 @@ export function renderTripReplayModal({
       }
     });
 
-    // Story Card delegated handlers: Open photo lightbox, Toggle along-the-way, Add photo, Remove stop
+    // Keystone Photo Showcase delegated handlers (View lightbox, Inline caption edit, Upload, Clear)
+    const keystoneSlotEl = container.querySelector('#trip-keystone-slot');
+    keystoneSlotEl?.addEventListener('click', e => {
+      const openKp = e.target.closest('[data-open-keystone-photo]');
+      if (openKp && trip?.keystonePhoto) {
+        openPhotoInLightbox(trip.keystonePhoto, -1);
+        return;
+      }
+      const editKp = e.target.closest('[data-edit-keystone-caption]');
+      if (editKp && trip?.keystonePhoto && !isDemoTree) {
+        const metaEl = container.querySelector('#trip-keystone-card .trip-keystone-meta');
+        if (!metaEl || metaEl.querySelector('#trip-kp-caption-inp')) return;
+        const curCap = trip.keystonePhoto.caption || trip.keystonePhoto.title || '';
+        const curBadge = trip.keystonePhoto.badge || 'Journey Keystone';
+        metaEl.innerHTML = `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <input id="trip-kp-badge-inp" class="studio-input" type="text" value="${esc(curBadge)}" placeholder="Label (e.g. Wedding Keystone)" style="max-width:170px;height:30px;font-size:11.5px;padding:3px 8px" />
+            <input id="trip-kp-caption-inp" class="studio-input" type="text" value="${esc(curCap)}" placeholder="Keystone caption…" style="flex:1;min-width:180px;height:30px;font-size:12px;padding:3px 8px" />
+            <button type="button" class="btn-pill btn-pill-primary" id="trip-kp-caption-save" style="height:28px;font-size:11.5px;padding:0 10px">Save</button>
+          </div>
+        `;
+        const capInp = metaEl.querySelector('#trip-kp-caption-inp');
+        capInp?.focus();
+        const commitKpEdit = () => {
+          const nextBadge = (metaEl.querySelector('#trip-kp-badge-inp')?.value || '').trim() || 'Journey Keystone';
+          const nextCap = (capInp?.value || '').trim() || curCap || trip.title;
+          trip.keystonePhoto.badge = nextBadge;
+          trip.keystonePhoto.caption = nextCap;
+          syncControlsAndStory(false);
+          showToast('Updated keystone photo caption.');
+        };
+        metaEl.querySelector('#trip-kp-caption-save')?.addEventListener('click', commitKpEdit);
+        capInp?.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter') { ev.preventDefault(); commitKpEdit(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); syncControlsAndStory(false); }
+        });
+        return;
+      }
+      const clearKp = e.target.closest('[data-clear-keystone-photo]');
+      if (clearKp && trip && !isDemoTree) {
+        delete trip.keystonePhoto;
+        draw();
+        showToast('Cleared keystone photo from this journey.');
+      }
+    });
+
+    const onKeystoneFileSelected = async e => {
+      const kpInp = e.target.closest('[data-upload-keystone-photo]');
+      if (!kpInp || !trip || isDemoTree) return;
+      const f = kpInp.files?.[0];
+      if (!f) return;
+      showToast('Preparing keystone photo…');
+      let exif = null;
+      try {
+        const buf = await f.arrayBuffer();
+        exif = parseExifFromJpegBuffer(new Uint8Array(buf));
+      } catch {}
+      const previewUrl = await resizeImageFileToDataUrl(f, 960, 0.86);
+      const cleanTitle = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      trip.keystonePhoto = {
+        id: `kp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        badge: trip.keystonePhoto?.badge || 'Journey Keystone',
+        fileName: f.name,
+        caption: trip.keystonePhoto?.caption || cleanTitle || trip.title,
+        dateTaken: exif?.dateTaken || '',
+        previewUrl,
+      };
+      draw();
+      showToast(`Set keystone photo for "${trip.title}"!`);
+    };
+    keystoneSlotEl?.addEventListener('change', onKeystoneFileSelected);
+    container.querySelector('.trip-options-bar')?.addEventListener('change', onKeystoneFileSelected);
+
+    // Story Card delegated handlers: Open photo lightbox, Toggle along-the-way, Promote to Keystone, Expand photos, Add photo, Remove stop
     const storySlot = container.querySelector('#trip-story-slot');
     storySlot?.addEventListener('click', e => {
       const openBtn = e.target.closest('[data-open-stop-photo]');
@@ -1230,8 +1548,51 @@ export function renderTripReplayModal({
         return;
       }
 
+      const expandBtn = e.target.closest('[data-expand-stop-photos]');
+      if (expandBtn && trip) {
+        expandedStopIdxs.add(activeStop);
+        syncControlsAndStory(false);
+        return;
+      }
+
+      const keystoneBtn = e.target.closest('[data-set-keystone-photo]');
+      if (keystoneBtn && trip && !isDemoTree) {
+        const pIdx = parseInt(keystoneBtn.dataset.setKeystonePhoto, 10);
+        const curStop = trip.stops?.[activeStop];
+        const ph = curStop?.photos?.[pIdx];
+        if (ph) {
+          const phSrc = safeImg(ph.previewUrl || ph.photoUrl || ph.path || '');
+          const kpSrc = trip.keystonePhoto ? safeImg(trip.keystonePhoto.previewUrl || trip.keystonePhoto.photoUrl || trip.keystonePhoto.path || '') : '';
+          const alreadyKp = Boolean(trip.keystonePhoto && (
+            (ph.id && trip.keystonePhoto.id === ph.id)
+            || (ph.path && trip.keystonePhoto.path === ph.path)
+            || (phSrc && kpSrc === phSrc)
+          ));
+          if (alreadyKp) {
+            delete trip.keystonePhoto;
+            draw();
+            showToast('Cleared keystone photo.');
+          } else {
+            trip.keystonePhoto = {
+              id: ph.id || `kp_${Date.now()}`,
+              badge: trip.keystonePhoto?.badge || 'Journey Keystone',
+              caption: ph.caption || ph.title || curStop?.title || trip.title,
+              dateTaken: ph.dateTaken || curStop?.date || '',
+              location: curStop?.title || '',
+              stopIdx: activeStop,
+              ...(ph.path ? { path: ph.path } : {}),
+              ...(ph.previewUrl ? { previewUrl: ph.previewUrl } : {}),
+              ...(ph.photoUrl ? { photoUrl: ph.photoUrl } : {}),
+            };
+            draw();
+            showToast(`Featured "${trip.keystonePhoto.caption}" as the journey keystone photo!`);
+          }
+        }
+        return;
+      }
+
       const wayBtn = e.target.closest('[data-toggle-way-photo]');
-      if (wayBtn && trip && activeStop > 0) {
+      if (wayBtn && trip && activeStop > 0 && !isDemoTree) {
         const pIdx = parseInt(wayBtn.dataset.toggleWayPhoto, 10);
         const curStop = trip.stops?.[activeStop];
         const ph = curStop?.photos?.[pIdx];
@@ -1252,7 +1613,7 @@ export function renderTripReplayModal({
       }
 
       const rmBtn = e.target.closest('[data-remove-stop-idx]');
-      if (!rmBtn || !trip || trip.stops.length <= 1) return;
+      if (!rmBtn || !trip || isDemoTree || trip.stops.length <= 1) return;
       const idx = parseInt(rmBtn.dataset.removeStopIdx, 10);
       const removed = trip.stops.splice(idx, 1)[0];
       activeStop = Math.max(0, Math.min(activeStop, trip.stops.length - 1));
@@ -1263,7 +1624,7 @@ export function renderTripReplayModal({
 
     storySlot?.addEventListener('change', async e => {
       const fileInp = e.target.closest('[data-add-stop-photos]');
-      if (!fileInp || !trip) return;
+      if (!fileInp || !trip || isDemoTree) return;
       const sIdx = parseInt(fileInp.dataset.addStopPhotos, 10);
       const targetStop = trip.stops?.[sIdx];
       const files = Array.from(fileInp.files || []).slice(0, 12);
@@ -1296,13 +1657,32 @@ export function renderTripReplayModal({
       showToast(`Added ${files.length} photo(s) to "${targetStop.title}"!`);
     });
 
-    // Journey options bar handlers (Photo Density, Motion Mode, Convergence)
+    // Journey options bar handlers (Photo Density, Per-Stop Limit, Photo Pause, Motion Mode, Convergence)
     container.querySelectorAll('[data-pdensity]').forEach(btn => {
       btn.addEventListener('click', () => {
         photoDensity = btn.dataset.pdensity;
+        syncTripPlaybackOptions(trip);
         activeTripMap?.setOptions?.({ photoDensity });
         syncControlsAndStory(false);
         if (!activeTripMap) renderSvgFrame(null);
+      });
+    });
+    container.querySelectorAll('[data-pperstop]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        photosPerStop = normalizePhotosPerStop(btn.dataset.pperstop, 3);
+        expandedStopIdxs.clear();
+        syncTripPlaybackOptions(trip);
+        activeTripMap?.setOptions?.({ photosPerStop });
+        syncControlsAndStory(false);
+        if (!activeTripMap) renderSvgFrame(null);
+      });
+    });
+    container.querySelectorAll('[data-ppause]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        photoPauseMs = normalizePhotoPauseMs(btn.dataset.ppause, 1000);
+        syncTripPlaybackOptions(trip);
+        activeTripMap?.setOptions?.({ photoPauseMs });
+        syncControlsAndStory(false);
       });
     });
     container.querySelectorAll('[data-cammode]').forEach(btn => {
@@ -1471,6 +1851,7 @@ export function renderTripReplayModal({
       stopPlayback();
       selectedTripIdx = parseInt(e.target.value, 10);
       activeStop = 0;
+      applyTripPlaybackDefaults(trips[selectedTripIdx] || null);
       draw();
     });
     container.querySelector('#trip-prev')?.addEventListener('click', () => {
@@ -1549,6 +1930,7 @@ export function renderTripReplayModal({
         showToast('The Shire public demo is read-only. Start or open your own tree to save custom trips.');
         return;
       }
+      syncTripPlaybackOptions(trip);
       const cleanTrip = { ...trip };
       delete cleanTrip._autoConvergence;
       delete cleanTrip._optOutAutoConv;

@@ -13,9 +13,11 @@ import {
   interpolateArcPoint,
   sliceArcCoords,
   planTripMapPhotos,
+  normalizePhotosPerStop,
+  normalizePhotoPauseMs,
 } from '../src/renderers/live-map-engine.js';
-import { buildMapSvg, buildStoryCardHtml } from '../src/features/trip-replay.js';
-import { loadVaultFromBaseUrl } from '../src/providers/vault-loader.js';
+import { buildMapSvg, buildStoryCardHtml, buildKeystoneCardHtml } from '../src/features/trip-replay.js';
+import { loadVaultFromBaseUrl, loadVaultFromBundle } from '../src/providers/vault-loader.js';
 import { parseStudioShareUrl } from '../src/core/share-link.js';
 import {
   geocodePlace,
@@ -727,5 +729,146 @@ test('Animated Trip Journey v2: geodesic vehicle interpolation, progressive trai
   });
   assert.ok(loaded.tree.trips[0].stops[0].photos[0].previewUrl.startsWith('data:image/jpeg;base64,'));
 });
+
+test('Trip Replay v3.30.0: configurable photosPerStop, photoPauseMs, and optional keystonePhoto work end-to-end', async () => {
+  assert.equal(normalizePhotosPerStop('1', 3), 1);
+  assert.equal(normalizePhotosPerStop(2, 3), 2);
+  assert.equal(normalizePhotosPerStop('all', 3), 'all');
+  assert.equal(normalizePhotosPerStop(undefined, 3), 3);
+
+  assert.equal(normalizePhotoPauseMs(0, 1000), 0);
+  assert.equal(normalizePhotoPauseMs('500', 1000), 500);
+  assert.equal(normalizePhotoPauseMs(2000, 1000), 2000);
+  assert.equal(normalizePhotoPauseMs(undefined, 1000), 1000);
+
+  const multiPhotoTrip = {
+    id: 'harbor-reunion-trip',
+    title: 'Coastal Reunion & Wedding',
+    playbackOptions: { photoDensity: 'all', photosPerStop: 2, photoPauseMs: 2000 },
+    keystonePhoto: {
+      id: 'kp_wedding_1',
+      badge: 'Wedding Keystone',
+      caption: 'Garden Gazebo Ceremony',
+      dateTaken: '17 Jul 2025',
+      location: 'County Kerry',
+      path: 'media/trips/gazebo-ceremony.jpg',
+      previewUrl: 'data:image/jpeg;base64,AAAA',
+    },
+    stops: [
+      {
+        id: 'st-a',
+        title: 'Harbor Arrival',
+        lat: 53.3498,
+        lng: -6.2603,
+        photos: [
+          { id: 'a1', caption: 'Arrival Portrait', previewUrl: 'data:image/jpeg;base64,BBBB' },
+          { id: 'a2', caption: 'Evening Dinner', previewUrl: 'data:image/jpeg;base64,CCCC' },
+          { id: 'a3', caption: 'Morning Walk', previewUrl: 'data:image/jpeg;base64,DDDD' },
+        ],
+      },
+      {
+        id: 'st-b',
+        title: 'Castle Celebration',
+        lat: 52.2566,
+        lng: -9.6469,
+        photos: [
+          { id: 'b1', caption: 'Garden Family Portrait', previewUrl: 'data:image/jpeg;base64,EEEE' },
+          { id: 'b2', caption: 'Coastal Cliff Overlook', previewUrl: 'data:image/jpeg;base64,FFFF', alongWay: true, routeProgress: 0.45 },
+          { id: 'b3', caption: 'Flower Girl Bouquet', previewUrl: 'data:image/jpeg;base64,GGGG' },
+          { id: 'b4', caption: 'Candlelight Reception', previewUrl: 'data:image/jpeg;base64,HHHH' },
+        ],
+      },
+    ],
+  };
+
+  // photosPerStop = 1 strictly limits each stop to 1 primary photo and 0 route wayPhotos
+  const planCap1 = planTripMapPhotos(multiPhotoTrip, { photoDensity: 'all', photosPerStop: 1, activeIdx: 1 });
+  assert.equal(planCap1.stopPhotos[0].showcasedPhotos.length, 1);
+  assert.equal(planCap1.stopPhotos[1].showcasedPhotos.length, 1);
+  assert.equal(planCap1.wayPhotos.length, 0);
+
+  // photosPerStop = 2 allows 1 primary + 1 route wayPhoto on Stop 2 (and 2 showcased stop photos on Stop 1)
+  const planCap2 = planTripMapPhotos(multiPhotoTrip, { photoDensity: 'all', photosPerStop: 2, activeIdx: 1 });
+  assert.equal(planCap2.stopPhotos[0].showcasedPhotos.length, 2);
+  assert.equal(planCap2.wayPhotos.length, 1);
+  assert.equal(planCap2.stopPhotos[1].showcasedPhotos.length, 1);
+  assert.equal(planCap2.stopPhotos[1].shownCount, 2);
+
+  // photosPerStop = 'all' showcases every stop & route photo
+  const planCapAll = planTripMapPhotos(multiPhotoTrip, { photoDensity: 'all', photosPerStop: 'all', activeIdx: 1 });
+  assert.equal(planCapAll.wayPhotos.length, 1);
+  assert.equal(planCapAll.stopPhotos[1].showcasedPhotos.length, 3);
+  assert.equal(planCapAll.stopPhotos[1].shownCount, 4);
+
+  // Story card caps visible thumbnails to photosPerStop with '+N more' expander and keystone promote control
+  const cardCapped = buildStoryCardHtml(multiPhotoTrip.stops[1], multiPhotoTrip, 1, { photosPerStop: 2 });
+  assert.ok(cardCapped.includes('+2 more photos'), 'Story card should show +2 more photos expander when capped at 2');
+  assert.ok(cardCapped.includes('data-set-keystone-photo='), 'Non-demo story card should expose 1-click Keystone promotion');
+
+  const cardExpanded = buildStoryCardHtml(multiPhotoTrip.stops[1], multiPhotoTrip, 1, { photosPerStop: 2, expanded: true });
+  assert.ok(!cardExpanded.includes('data-expand-stop-photos') && cardExpanded.includes('Candlelight Reception'), 'Expanded story card should reveal all stop photos');
+
+  // Keystone banner renders centerpiece details and hides edit controls in read-only demo mode
+  const kpHtml = buildKeystoneCardHtml(multiPhotoTrip, { isDemo: false, isSpotlight: true });
+  assert.ok(kpHtml.includes('Wedding Keystone') && kpHtml.includes('Garden Gazebo Ceremony') && kpHtml.includes('is-spotlight'));
+  assert.ok(kpHtml.includes('data-edit-keystone-caption="1"'));
+  const kpDemoHtml = buildKeystoneCardHtml(multiPhotoTrip, { isDemo: true });
+  assert.ok(!kpDemoHtml.includes('data-clear-keystone-photo'));
+
+  // VaultRegistry preserves keystonePhoto and playbackOptions
+  const reg = new VaultRegistry();
+  reg.addLocalGedcom(REAL_WORLD_GED, 'sullivan.ged', 'Sullivan Vault');
+  reg.addDraftTrip(multiPhotoTrip);
+  const staged = reg.getActive().draft.trips[0];
+  assert.equal(staged.keystonePhoto.badge, 'Wedding Keystone');
+  assert.equal(staged.keystonePhoto.caption, 'Garden Gazebo Ceremony');
+  assert.equal(staged.playbackOptions.photosPerStop, 2);
+  assert.equal(staged.playbackOptions.photoPauseMs, 2000);
+
+  // loadVaultFromBundle and loadVaultFromBaseUrl resolve & inline keystonePhoto.path
+  const bundled = loadVaultFromBundle({
+    manifest: { vaultId: 'kp-bundle', title: 'KP Bundle' },
+    gedcom: REAL_WORLD_GED,
+    sidecars: {
+      trips: [{
+        id: 't-kp',
+        title: 'Keystone Bundle Trip',
+        keystonePhoto: { caption: 'Hero', path: 'media/trips/hero.jpg' },
+        stops: [{ id: 's1', title: 'Stop 1', lat: 40, lng: -105 }],
+      }],
+    },
+  }, 'https://cdn.example/vault');
+  assert.equal(bundled.tree.trips[0].keystonePhoto.previewUrl, 'https://cdn.example/vault/media/trips/hero.jpg');
+
+  const remoteFake = {
+    'https://bridge.example/kp/tree.manifest.json': JSON.stringify({
+      vaultId: 'kp-remote',
+      title: 'KP Remote',
+      files: { gedcom: 'tree.ged', trips: ['trips/t1.json'] },
+    }),
+    'https://bridge.example/kp/tree.ged': REAL_WORLD_GED,
+    'https://bridge.example/kp/trips/t1.json': JSON.stringify([{
+      id: 't1',
+      title: 'Remote Keystone Trip',
+      keystonePhoto: { badge: 'Wedding Keystone', caption: 'Castle Ceremony', path: 'media/trips/keystone.jpg' },
+      stops: [{ id: 'st1', title: 'Dublin', lat: 53.35, lng: -6.26 }],
+    }]),
+  };
+  const remoteLoaded = await loadVaultFromBaseUrl('https://bridge.example/kp', {
+    fetcher: async (url) => {
+      if (url.endsWith('/media/trips/keystone.jpg')) {
+        return {
+          ok: true,
+          headers: { get: () => 'image/jpeg' },
+          arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer,
+        };
+      }
+      const txt = remoteFake[url];
+      return txt ? { ok: true, text: async () => txt, json: async () => JSON.parse(txt) } : { ok: false, status: 404 };
+    },
+  });
+  assert.ok(remoteLoaded.tree.trips[0].keystonePhoto.previewUrl.startsWith('data:image/jpeg;base64,'));
+});
+
 
 

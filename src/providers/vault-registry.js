@@ -497,29 +497,35 @@ export class VaultRegistry {
     const cur = this.getActive();
     if (!cur || !trip) return 0;
     cur.draft.trips = cur.draft.trips || [];
+    const sanitizeTripPhoto = (ph, maxDataLen = 220000) => {
+      if (!ph || typeof ph !== 'object') return null;
+      const entry = {};
+      if (ph.id) entry.id = ph.id;
+      if (ph.badge) entry.badge = ph.badge;
+      if (ph.title) entry.title = ph.title;
+      if (ph.caption) entry.caption = ph.caption;
+      if (ph.fileName) entry.fileName = ph.fileName;
+      if (ph.dateTaken) entry.dateTaken = ph.dateTaken;
+      if (ph.location) entry.location = ph.location;
+      if (typeof ph.stopIdx === 'number') entry.stopIdx = ph.stopIdx;
+      if (ph.path) entry.path = ph.path;
+      if (typeof ph.alongWay === 'boolean') entry.alongWay = ph.alongWay;
+      if (typeof ph.routeProgress === 'number') entry.routeProgress = ph.routeProgress;
+      if (typeof ph.lat === 'number') entry.lat = ph.lat;
+      if (typeof ph.lng === 'number') entry.lng = ph.lng;
+      if (!ph.path && typeof ph.previewUrl === 'string' && ph.previewUrl.length <= maxDataLen) {
+        entry.previewUrl = ph.previewUrl;
+      }
+      return Object.keys(entry).length > 0 ? entry : null;
+    };
+    const cleanKeystone = sanitizeTripPhoto(trip.keystonePhoto, 280000);
     const cleaned = {
       ...trip,
       id: trip.id || `trip_${Date.now()}`,
+      ...(cleanKeystone ? { keystonePhoto: cleanKeystone } : {}),
       stops: (trip.stops || []).map(({ photos, ...rest }) => {
         const keptPhotos = Array.isArray(photos)
-          ? photos.map(ph => {
-              if (!ph || typeof ph !== 'object') return null;
-              const entry = {};
-              if (ph.id) entry.id = ph.id;
-              if (ph.title) entry.title = ph.title;
-              if (ph.caption) entry.caption = ph.caption;
-              if (ph.fileName) entry.fileName = ph.fileName;
-              if (ph.dateTaken) entry.dateTaken = ph.dateTaken;
-              if (ph.path) entry.path = ph.path;
-              if (typeof ph.alongWay === 'boolean') entry.alongWay = ph.alongWay;
-              if (typeof ph.routeProgress === 'number') entry.routeProgress = ph.routeProgress;
-              if (typeof ph.lat === 'number') entry.lat = ph.lat;
-              if (typeof ph.lng === 'number') entry.lng = ph.lng;
-              if (!ph.path && typeof ph.previewUrl === 'string' && ph.previewUrl.length <= 220000) {
-                entry.previewUrl = ph.previewUrl;
-              }
-              return Object.keys(entry).length > 0 ? entry : null;
-            }).filter(Boolean)
+          ? photos.map(ph => sanitizeTripPhoto(ph, 220000)).filter(Boolean)
           : [];
         return {
           ...rest,
@@ -528,6 +534,7 @@ export class VaultRegistry {
         };
       }),
     };
+    if (!cleanKeystone) delete cleaned.keystonePhoto;
     cur.draft.trips = [...cur.draft.trips.filter(t => t.id !== cleaned.id), cleaned];
     cur.tree.trips = [...(cur.tree.trips || []).filter(t => t.id !== cleaned.id), trip];
     this._persistLocalIfNeeded(cur);

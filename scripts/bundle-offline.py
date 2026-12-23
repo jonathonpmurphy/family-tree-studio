@@ -228,6 +228,14 @@ def serialize_vault_dir(vault_dir: str) -> dict:
     for tr in sidecars["trips"]:
         if not isinstance(tr, dict):
             continue
+        kp = tr.get("keystonePhoto")
+        if isinstance(kp, dict) and kp.get("path") and not kp.get("previewUrl"):
+            kpp = os.path.join(vault_dir, kp["path"])
+            if os.path.exists(kpp):
+                mime = mimetypes.guess_type(kpp)[0] or "image/jpeg"
+                with open(kpp, "rb") as img_f:
+                    b64 = base64.b64encode(img_f.read()).decode("ascii")
+                kp["previewUrl"] = f"data:{mime};base64,{b64}"
         for st in tr.get("stops", []) or []:
             for ph in (st.get("photos") or []):
                 rel_ph = ph.get("path")
