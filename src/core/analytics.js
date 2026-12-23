@@ -481,7 +481,7 @@ export function auditTreeHealth(tree, rootId, maskLiving = false) {
   }
 
   for (const p of tree.individuals.values()) {
-    const isShire = p.origin.countryCode === 'SHIRE' || p.origin.countryCode === 'GONDOR';
+    const isShire = p.origin?.countryCode === 'SHIRE' || p.origin?.countryCode === 'GONDOR';
     if (p.citationCount > 0) sourcedCount++;
     if (p.birth?.date?.year || p.death?.date?.year) datedCount++;
 
@@ -699,14 +699,14 @@ export function computeAncestralOrigins(tree, rootId, maxGen = 8, maskLiving = f
       visited.add(id);
       const p = tree.individuals.get(id);
       if (gen > 0) {
-        const code = p.origin.countryCode || 'UNKNOWN';
-        const name = p.origin.countryName || 'Unrecorded / Other';
+        const code = p.origin?.countryCode || 'UNKNOWN';
+        const name = p.origin?.countryName || 'Unrecorded / Other';
         if (!countries.has(code)) countries.set(code, { code, name, count: 0, people: [] });
         const entry = countries.get(code);
         entry.count++;
         entry.people.push({ id: p.id, name: displayName(p, maskLiving), gen });
 
-        if (p.origin.state) {
+        if (p.origin?.state) {
           usStates.set(p.origin.state, (usStates.get(p.origin.state) || 0) + 1);
         }
       }
@@ -730,7 +730,7 @@ export function computeAncestralOrigins(tree, rootId, maxGen = 8, maskLiving = f
 export function buildGroupStoryTimeline(tree, personIds, opts = {}) {
   const maskLiving = Boolean(opts.maskLiving);
   const currentYear = new Date().getFullYear();
-  const isShireTree = tree.list.some(p => p.origin.countryCode === 'SHIRE');
+  const isShireTree = tree.list.some(p => p.origin?.countryCode === 'SHIRE');
   const maxDefaultEnd = isShireTree ? 1422 : currentYear;
 
   const palette = ['#1E4237', '#2D5A70', '#9F5456', '#9B7A38', '#5B4B8A', '#2B7A78', '#B85D3B', '#3E6B48'];
@@ -848,7 +848,7 @@ export function buildGroupStoryTimeline(tree, personIds, opts = {}) {
 export function computeTimeMachineSnapshot(tree, year) {
   const byId = new Map();
   let aliveCount = 0;
-  const isShireTree = tree.list.some(p => p.origin.countryCode === 'SHIRE');
+  const isShireTree = tree.list.some(p => p.origin?.countryCode === 'SHIRE');
   const maxLifespan = isShireTree ? 131 : 102;
 
   for (const p of tree.individuals.values()) {
@@ -1163,7 +1163,7 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
     });
   }
 
-  const isShire = person.origin.countryCode === 'SHIRE' || rawStops.every(s => s.fx !== null);
+  const isShire = person.origin?.countryCode === 'SHIRE' || rawStops.every(s => s.fx !== null);
   const geoPts = rawStops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
   const bounds = !isShire && geoPts.length > 0 && geoHelpers?.computeGeoBounds
     ? geoHelpers.computeGeoBounds(geoPts)

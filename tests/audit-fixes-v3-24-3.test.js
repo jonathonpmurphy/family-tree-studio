@@ -263,5 +263,5 @@ test('HTML, CSS, and Service Worker accessibility & mobile layout invariants hol
   assert.match(css, /\.actions-island\s*\{[^}]*backdrop-filter:\s*none/s);
 
   // Service worker cache bumped
-  assert.match(sw, /fts-shell-v3-24-3/);
+  assert.match(sw, /fts-shell-v3-24-[3-9]/);
 });

@@ -14,7 +14,7 @@ function esc(s) {
 
 export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, onJumpPerson }) {
   const root = tree.individuals.get(rootId) || tree.list[0];
-  const isShire = tree.list.some(p => p.origin.countryCode === 'SHIRE');
+  const isShire = tree.list.some(p => p.origin?.countryCode === 'SHIRE');
 
   // Smart default group: on Shire demo -> Bilbo + Frodo + Samwise; otherwise Focus + Parents!
   const defaultIds = [];

@@ -588,7 +588,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
 
   const masked = opts.maskLiving && person.isLiving;
   const name = chartDisplayName(person, opts);
-  const showFlag = opts.showFlags && !masked && Boolean(person.origin.countryCode);
+  const showFlag = opts.showFlags && !masked && Boolean(person.origin?.countryCode);
   const hasPhoto = !masked && Boolean(person.photoDataUrl);
   const flagInAvatar = showFlag && !hasPhoto && !ultraCompact;
   const inlinePlaceFlag = showFlag && !flagInAvatar;
@@ -629,7 +629,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     content += `<rect x="${x + 1.5}" y="${y + 5}" width="3.2" height="${h - 10}" rx="1.6" fill="${useLens ? lensInfo.accent : accent}"/>`;
     content += `<text x="${textLeft}" y="${y + h / 2 + 3.6}" class="poster-ui" font-size="10.5" font-weight="600" fill="${theme.textPrimary}">${esc(line)}</text>`;
     if (showFlag) {
-      content += renderSvgFlag(person.origin.countryCode, x + w - flagW - 7, y + (h - flagH) / 2, flagW, flagH);
+      content += renderSvgFlag(person.origin?.countryCode, x + w - flagW - 7, y + (h - flagH) / 2, flagW, flagH);
     }
   } else if (compact) {
     const avR = 13;
@@ -647,7 +647,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     if (sub) {
       let sx = textLeft;
       if (inlinePlaceFlag) {
-        content += renderSvgFlag(person.origin.countryCode, sx, y + 26.5, 14, 9.5);
+        content += renderSvgFlag(person.origin?.countryCode, sx, y + 26.5, 14, 9.5);
         sx += 18;
       }
       content += `<text x="${sx}" y="${y + 34.5}" class="poster-ui" font-size="10" fill="${theme.textSecondary}">${esc(truncate(sub, Math.floor((w - (sx - x) - 8) / 5.5)))}</text>`;
@@ -674,10 +674,10 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     if (opts.showPlaces && !masked) {
       const pl = compactPlace(person.birth?.place || person.death?.place || '', Math.max(18, Math.floor(maxTextW / 5.7)));
       if (pl) rows.push({ type: 'place', text: pl, flag: inlinePlaceFlag });
-      else if (showFlag && person.origin.countryName) {
+      else if (showFlag && person.origin?.countryName) {
         rows.push({ type: 'place', text: person.origin.countryName, flag: inlinePlaceFlag });
       }
-    } else if (showFlag && person.origin.countryName) {
+    } else if (showFlag && person.origin?.countryName) {
       rows.push({ type: 'place', text: person.origin.countryName, flag: inlinePlaceFlag });
     }
 
@@ -694,7 +694,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
       } else if (r.type === 'place') {
         let px = textLeft;
         if (r.flag) {
-          content += renderSvgFlag(person.origin.countryCode, px, curY - 9, 15, 10);
+          content += renderSvgFlag(person.origin?.countryCode, px, curY - 9, 15, 10);
           px += 19;
         }
         content += `<text x="${px}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.5" fill="${theme.textMuted}">${esc(truncate(r.text, Math.max(14, Math.floor((w - (px - x) - 10) / 5.6))))}</text>`;

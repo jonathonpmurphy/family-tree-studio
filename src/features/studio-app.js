@@ -2203,7 +2203,7 @@ function openInspector(personId) {
   let flagHtml;
   if (masked) {
     flagHtml = `<span>Living · Privacy Mode</span>`;
-  } else if (person.origin.countryCode) {
+  } else if (person.origin?.countryCode) {
     const originText = person.origin.state
       ? `${person.origin.state}, ${person.origin.countryName}`
       : person.origin.countryName;
@@ -3646,7 +3646,7 @@ function runSearch(query) {
       const legalHint = (!state.maskLiving && p.name && p.name !== shownName) ? `Born: ${p.name}` : '';
       const life = formatLifespan(p, state.maskLiving);
       const pl = p.birth?.place || '';
-      const flag = p.origin.countryCode ? renderInlineFlagHtml(p.origin.countryCode, 18, 12) : '';
+      const flag = p.origin?.countryCode ? renderInlineFlagHtml(p.origin.countryCode, 18, 12) : '';
       const avBg = p.sex === 'F' ? 'rgba(159,84,86,0.14)' : 'rgba(45,90,112,0.14)';
       const avFg = p.sex === 'F' ? '#9F5456' : '#2D5A70';
       const avatarInner = (!state.maskLiving && p.photoDataUrl)

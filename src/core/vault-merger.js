@@ -7,10 +7,26 @@
  */
 
 import { parseGedcomDate, normalizeNicknameList, rebuildPersonSearch } from './gedcom-parser.js';
+import { detectPlaceOrigin } from './places.js';
+
+function computePersonOrigin(person) {
+  let origin = detectPlaceOrigin(person?.birth?.place || '');
+  if (!origin.countryCode) {
+    for (const ev of person?.events || []) {
+      if (ev?.place) {
+        const cand = detectPlaceOrigin(ev.place);
+        if (cand.countryCode) { origin = cand; break; }
+      }
+    }
+  }
+  return origin;
+}
 
 export function applyVaultSidecars(tree, sidecars = {}) {
   if (!tree || !sidecars) return tree;
   if (sidecars.manifest) tree.manifest = sidecars.manifest;
+
+  let addedPeopleOrFamilies = false;
 
   // 0. Newly added individuals & families from Studio Add-Person sidecars
   for (const np of sidecars.newPeople || []) {
@@ -32,25 +48,34 @@ export function applyVaultSidecars(tree, sidecars = {}) {
     if (np.occupation) {
       events.push({ tag: 'OCCU', label: 'Occupation', value: np.occupation, date: null, place: '', notes: [], sources: [], _fromPatch: true });
     }
+    const vaultId = tree.vaultId || '';
     const created = {
       id: np.id,
+      vaultId,
+      uid: vaultId ? `${vaultId}:${np.id}` : np.id,
       name: `${given} ${surname}`.trim() || np.name || np.id,
       given,
       surname,
       nameSuffix: '',
       preferredName: String(np.preferredName || '').trim(),
       nicknames: normalizeNicknameList(np.nicknames || []),
+      altNames: [],
       sex: np.sex || 'U',
       birth,
       death,
       burial: null,
+      causeOfDeath: '',
       events,
       notes: np.note ? [np.note] : [],
+      mediaIds: [],
+      inlineMedia: [],
       media: [],
       externalLinks: [],
+      ancestryApids: [],
       ancestryRecords: [],
       ancestryUrl: null,
-      sourceIds: [],
+      sourceIds: new Set(),
+      citationCount: 0,
       famc: [],
       fams: [],
       stories: [],
@@ -59,30 +84,40 @@ export function applyVaultSidecars(tree, sidecars = {}) {
       heirlooms: [],
       relations: [],
       dna: null,
+      origin: computePersonOrigin({ birth, events }),
       isLiving: death ? false : (np.isLiving !== false),
       photoDataUrl: null,
     };
     rebuildPersonSearch(created);
     tree.individuals.set(created.id, created);
+    addedPeopleOrFamilies = true;
   }
   for (const nf of sidecars.newFamilies || []) {
     if (!nf || !nf.id) continue;
     let fam = tree.families.get(nf.id);
     if (!fam) {
+      const famEvents = (nf.events || []).map(ev => ({
+        tag: ev.tag || 'MARR',
+        label: ev.tag === 'MARR' ? 'Marriage' : (ev.tag || 'Event'),
+        date: ev.date ? parseGedcomDate(ev.date) : null,
+        place: ev.place || '',
+      }));
+      const vaultId = tree.vaultId || '';
       fam = {
         id: nf.id,
+        vaultId,
+        uid: vaultId ? `${vaultId}:${nf.id}` : nf.id,
         husb: nf.husb || null,
         wife: nf.wife || null,
         children: [...(nf.children || [])],
-        events: (nf.events || []).map(ev => ({
-          tag: ev.tag || 'MARR',
-          label: ev.tag === 'MARR' ? 'Marriage' : (ev.tag || 'Event'),
-          date: ev.date ? parseGedcomDate(ev.date) : null,
-          place: ev.place || '',
-        })),
+        marriage: famEvents.find(e => e.tag === 'MARR') || null,
+        divorce: famEvents.find(e => e.tag === 'DIV') || null,
+        events: famEvents,
         notes: [],
+        citationCount: 0,
       };
       tree.families.set(fam.id, fam);
+      addedPeopleOrFamilies = true;
     } else {
       if (nf.husb && !fam.husb) fam.husb = nf.husb;
       if (nf.wife && !fam.wife) fam.wife = nf.wife;
@@ -101,6 +136,13 @@ export function applyVaultSidecars(tree, sidecars = {}) {
     for (const cid of fam.children || []) {
       const c = tree.individuals.get(cid);
       if (c && !c.famc.includes(fam.id)) c.famc.push(fam.id);
+    }
+  }
+  if (addedPeopleOrFamilies) {
+    tree.list = Array.from(tree.individuals.values());
+    if (tree.stats) {
+      tree.stats.people = tree.individuals.size;
+      tree.stats.families = tree.families.size;
     }
   }
 
@@ -134,6 +176,7 @@ export function applyVaultSidecars(tree, sidecars = {}) {
       if (patch.birth.place !== undefined) bEv.place = patch.birth.place;
       if (!person.events.includes(bEv)) person.events.push(bEv);
       person.birth = bEv;
+      person.origin = computePersonOrigin(person);
     }
     if (patch.death && typeof patch.death === 'object') {
       const dEv = (person.events || []).find(e => e.tag === 'DEAT') || { tag: 'DEAT', label: 'Death', value: '', date: null, place: '', notes: [], sources: [], _fromPatch: true };
@@ -184,6 +227,9 @@ export function applyVaultSidecars(tree, sidecars = {}) {
         }
       }
       person.events.sort((a, b) => (a.date?.sortKey ?? 50000000) - (b.date?.sortKey ?? 50000000));
+      if (!person.origin?.countryCode) {
+        person.origin = computePersonOrigin(person);
+      }
     }
     if (touchedIdentity) {
       rebuildPersonSearch(person);
@@ -599,6 +645,7 @@ export function federateVaults(trees, bridges = []) {
           fams: [...mappedFams],
           birth: p.birth ? { ...p.birth } : null,
           death: p.death ? { ...p.death } : null,
+          origin: p.origin ? { ...p.origin } : computePersonOrigin(p),
           events: [...(p.events || [])],
           notes: [...(p.notes || [])],
           stories: [...(p.stories || [])],

@@ -6,6 +6,20 @@
  */
 
 import { parseGedcomDate, normalizeNicknameList, rebuildPersonSearch } from './gedcom-parser.js';
+import { detectPlaceOrigin } from './places.js';
+
+function computePersonOrigin(person) {
+  let origin = detectPlaceOrigin(person?.birth?.place || '');
+  if (!origin.countryCode) {
+    for (const ev of person?.events || []) {
+      if (ev?.place) {
+        const cand = detectPlaceOrigin(ev.place);
+        if (cand.countryCode) { origin = cand; break; }
+      }
+    }
+  }
+  return origin;
+}
 
 export function generateNextId(map, prefix = 'I') {
   let maxNum = 100000;
@@ -170,6 +184,9 @@ export function editPersonInTree(tree, personId, updates = {}) {
   }
 
   if (patchEvents.length > 0) patch.events = patchEvents;
+  if (updates.birthPlace !== undefined || updates.currentResidence !== undefined || !person.origin?.countryCode) {
+    person.origin = computePersonOrigin(person);
+  }
   rebuildPersonSearch(person);
   return { person, patchEntry: patch };
 }
@@ -206,25 +223,34 @@ export function createPersonInTree(tree, spec = {}, relationSpec = {}) {
   if (occu) events.push(occu);
 
   const isLiving = death ? false : (spec.isLiving !== undefined ? Boolean(spec.isLiving) : true);
+  const vaultId = tree.vaultId || '';
   const person = {
     id,
+    vaultId,
+    uid: vaultId ? `${vaultId}:${id}` : id,
     name: fullName,
     given,
     surname,
     nameSuffix: '',
     preferredName,
     nicknames,
+    altNames: [],
     sex,
     birth: birth || null,
     death: death || null,
     burial: null,
+    causeOfDeath: '',
     events,
     notes: spec.note ? [String(spec.note).trim()] : [],
+    mediaIds: [],
+    inlineMedia: [],
     media: [],
     externalLinks: [],
+    ancestryApids: [],
     ancestryRecords: [],
     ancestryUrl: null,
-    sourceIds: [],
+    sourceIds: new Set(),
+    citationCount: 0,
     famc: [],
     fams: [],
     stories: [],
@@ -233,12 +259,15 @@ export function createPersonInTree(tree, spec = {}, relationSpec = {}) {
     heirlooms: [],
     relations: [],
     dna: null,
+    origin: computePersonOrigin({ birth, events }),
     isLiving,
     photoDataUrl: spec.photoDataUrl || null,
     _createdInStudio: true,
   };
   rebuildPersonSearch(person);
   tree.individuals.set(id, person);
+  tree.list = Array.from(tree.individuals.values());
+  if (tree.stats) tree.stats.people = tree.individuals.size;
 
   const relType = relationSpec?.type || 'standalone';
   const anchorId = relationSpec?.anchorId || null;
@@ -249,8 +278,23 @@ export function createPersonInTree(tree, spec = {}, relationSpec = {}) {
     let fam = famId ? tree.families.get(famId) : null;
     if (!fam) {
       const nextFid = generateNextId(tree.families, 'F');
-      fam = { id: nextFid, husb: null, wife: null, children: [], events: [], notes: [], ...init };
+      const famEvents = init?.events || [];
+      fam = {
+        id: nextFid,
+        vaultId,
+        uid: vaultId ? `${vaultId}:${nextFid}` : nextFid,
+        husb: null,
+        wife: null,
+        children: [],
+        marriage: famEvents.find(e => e.tag === 'MARR') || null,
+        divorce: famEvents.find(e => e.tag === 'DIV') || null,
+        events: [],
+        notes: [],
+        citationCount: 0,
+        ...init,
+      };
       tree.families.set(nextFid, fam);
+      if (tree.stats) tree.stats.families = tree.families.size;
     }
     return fam;
   };
