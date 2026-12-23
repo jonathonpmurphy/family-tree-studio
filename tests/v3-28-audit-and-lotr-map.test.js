@@ -12,6 +12,10 @@ import {
   projectMiddleEarthPoint,
   renderMiddleEarthAtlasSvg,
 } from '../src/renderers/middle-earth-atlas.js';
+import {
+  buildTripFromItineraryText,
+  syncTripConvergenceFromParticipants,
+} from '../src/core/geo-atlas.js';
 import { renderChart } from '../src/renderers/chart-renderer.js';
 import { buildMapSvg } from '../src/features/trip-replay.js';
 
@@ -220,4 +224,82 @@ test('Deep audit regressions: primary occupation edit, story reload deduplicatio
   });
   assert.match(ext.svg, /Walter Hayes/);
   assert.match(ext.svg, /Margaret Cole/);
+});
+
+test('v3.29: Multi-stop trips auto-build grouped household hometown convergence from tagged travelers and GitHub Pages splits build/deploy jobs', () => {
+  const familyGed = [
+    '0 HEAD',
+    '1 GEDC',
+    '2 VERS 5.5.1',
+    '0 @I1@ INDI',
+    '1 NAME Clara /Bennett/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1990',
+    '1 RESI',
+    '2 DATE 2024',
+    '2 PLAC Seattle, WA',
+    '0 @I2@ INDI',
+    '1 NAME Arthur /Bennett/',
+    '1 SEX M',
+    '1 BIRT',
+    '2 DATE 1988',
+    '1 RESI',
+    '2 DATE 2023',
+    '2 PLAC Boston, MA',
+    '0 @I3@ INDI',
+    '1 NAME Eleanor /Hayes/',
+    '1 SEX F',
+    '1 BIRT',
+    '2 DATE 1989',
+    '1 RESI',
+    '2 DATE 2023',
+    '2 PLAC Boston, MA',
+    '0 @I4@ INDI',
+    '1 NAME Liam /Walsh/',
+    '1 SEX M',
+    '1 BIRT',
+    '2 DATE 1985',
+    '1 RESI',
+    '2 DATE 2022',
+    '2 PLAC Dublin, Ireland',
+    '0 TRLR',
+  ].join('\n');
+
+  const tree = parseGedcom(familyGed);
+  const trip = buildTripFromItineraryText(
+    'Dublin, Ireland (Jun 10, 2025): Arrival -> Galway, Ireland (Jun 13, 2025): Coast drive -> Killarney, Ireland (Jun 16, 2025)',
+    {
+      title: 'Ireland Summer Gathering',
+      participantIds: ['@I1@', '@I2@', '@I3@', '@I4@'],
+    }
+  );
+  assert.ok(trip && trip.stops.length === 3);
+
+  const syncRes = syncTripConvergenceFromParticipants(tree, trip, { maskLiving: false });
+  assert.equal(syncRes.updated, true);
+  assert.equal(syncRes.skippedLocalCount, 1, 'Dublin local host should not get a 0-mile flight');
+  assert.equal(trip.convergenceHomes.length, 2, 'Seattle solo + Boston couple grouped into 2 origin cities');
+
+  const bostonHome = trip.convergenceHomes.find(h => h.from.includes('Boston'));
+  assert.ok(bostonHome, 'Boston household origin present');
+  assert.match(bostonHome.name, /Arthur & Eleanor/);
+  assert.deepEqual(bostonHome.travelerIds, ['@I2@', '@I3@']);
+  assert.equal(bostonHome.emoji, '✈️');
+
+  // SVG map expands geoBounds dynamically when convergence origins are visible
+  const svgWithConv = buildMapSvg(trip, 0, true, { photoDensity: 'all' });
+  assert.match(svgWithConv, /Arthur &amp; Eleanor/);
+  assert.match(svgWithConv, /Clara Bennett/);
+
+  // Privacy Mode (maskLiving: true) hides living travelers' current home cities
+  const maskedTrip = { ...trip, convergenceHomes: [], _autoConvergence: false };
+  const maskedRes = syncTripConvergenceFromParticipants(tree, maskedTrip, { maskLiving: true, force: true });
+  assert.equal(maskedRes.homes.length, 0);
+
+  // GitHub Pages workflow splits build and deploy jobs on Node-24-native action versions
+  const pagesYml = fs.readFileSync(path.join(ROOT, '.github/workflows/pages.yml'), 'utf8');
+  assert.match(pagesYml, /needs:\s*build/);
+  assert.match(pagesYml, /actions\/upload-pages-artifact@v5/);
+  assert.match(pagesYml, /actions\/deploy-pages@v5/);
 });

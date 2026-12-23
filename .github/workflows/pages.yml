@@ -15,20 +15,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    name: Stage Static Web App Artifact
+    runs-on: ubuntu-latest
+    outputs:
+      pages_enabled: ${{ steps.check_pages.outputs.enabled }}
+    steps:
+      - name: Check whether GitHub Pages is enabled on this repository
+        id: check_pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled on ${GITHUB_REPOSITORY} yet. Enable Settings -> Pages -> GitHub Actions to publish."
+          fi
+
+      - name: Checkout
+        if: steps.check_pages.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+
+      - name: Setup Pages
+        if: steps.check_pages.outputs.enabled == 'true'
+        uses: actions/configure-pages@v6
+
+      - name: Assemble clean static site bundle
+        if: steps.check_pages.outputs.enabled == 'true'
+        run: |
+          mkdir -p _site
+          cp index.html guide.html styles.css sw.js manifest.webmanifest _site/
+          cp -R src styles vaults templates docs _site/
+
+      - name: Upload static site artifact
+        if: steps.check_pages.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: '_site'
+
   deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: needs.build.outputs.pages_enabled == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-      - name: Upload static site artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: '.'
+      - name: Wait for github-pages artifact metadata indexing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            COUNT=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length' 2>/dev/null || echo "0")
+            if [ "${COUNT:-0}" -ge 1 ]; then
+              echo "Verified github-pages artifact indexed (count=${COUNT})."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Proceeding to deploy-pages after artifact index check."
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

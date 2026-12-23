@@ -23,6 +23,7 @@ import {
   buildTripFromEmailText,
   buildTripFromGoogleMapsInput,
   buildConvergenceHomesFromEvent,
+  syncTripConvergenceFromParticipants,
 } from '../core/geo-atlas.js';
 import { renderMiddleEarthAtlasSvg } from '../renderers/middle-earth-atlas.js';
 import {
@@ -100,12 +101,17 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   const pausedWayPhoto = Boolean(animState?.pausedAtPhoto);
   const W = 720, H = 380;
 
+  const activeConvGeoPts = (showConvergence && trip.convergenceHomes)
+    ? trip.convergenceHomes.filter(h => typeof h.lat === 'number' && typeof h.lng === 'number')
+    : [];
   const geoPts = [
     ...stops.filter(s => typeof s.lat === 'number' && typeof s.lng === 'number'),
-    ...((showConvergence && trip.convergenceHomes) ? trip.convergenceHomes.filter(h => typeof h.lat === 'number' && typeof h.lng === 'number') : []),
+    ...activeConvGeoPts,
   ];
   const useRealAtlas = !isME && geoPts.length > 0;
-  const bounds = useRealAtlas ? (trip.geoBounds || computeGeoBounds(geoPts)) : null;
+  const bounds = useRealAtlas
+    ? (activeConvGeoPts.length > 0 ? computeGeoBounds(geoPts) : (trip.geoBounds || computeGeoBounds(geoPts)))
+    : null;
 
   const coordOf = (pt) => {
     if (useRealAtlas && typeof pt.lat === 'number' && typeof pt.lng === 'number') {
@@ -890,6 +896,11 @@ export function renderTripReplayModal({
 
   function activateNewTrip(newTrip) {
     stopPlayback();
+    if (newTrip && !newTrip._optOutAutoConv && (!Array.isArray(newTrip.convergenceHomes) || newTrip.convergenceHomes.length === 0)) {
+      syncTripConvergenceFromParticipants(tree, newTrip, { maskLiving });
+    }
+    showConvergence = true;
+    playConvergenceIntro = true;
     trips.unshift(newTrip);
     selectedTripIdx = 0;
     activeStop = 0;
@@ -1014,11 +1025,22 @@ export function renderTripReplayModal({
     ` : '';
 
     const taggedIds = Array.isArray(trip?.participants) ? trip.participants : [];
+    const autoConvBtnHtml = (trip && !isLife)
+      ? (trip._autoConvergence && hasConvHomes
+          ? `<button type="button" id="trip-auto-conv-btn" class="trip-opt-toggle active" title="Hometown fly-in paths are auto-synced from tagged travelers' recorded residences. Click to turn off.">🛫 Hometown Fly-In (${trip.convergenceHomes.length}) ✓</button>`
+          : (hasConvHomes
+              ? (!tree?.meta?.isDemo && taggedIds.length > 0
+                  ? `<button type="button" id="trip-auto-conv-btn" class="trip-opt-toggle" title="Rebuild convergence fly-in paths from the tagged travelers' recorded residences in your tree">🛫 Sync Fly-In from Tagged</button>`
+                  : '')
+              : `<button type="button" id="trip-auto-conv-btn" class="trip-opt-toggle" title="Automatically plot tagged travelers flying or driving from their recorded hometowns in the tree to Stop 1">🛫 Auto-Add Hometown Fly-In</button>`))
+      : '';
+
     const taggedHtml = trip ? `
       <div class="util-card" style="padding:8px 11px;margin-top:2px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span style="font-size:11.5px;font-weight:700;color:var(--ink-secondary)">👥 Tagged Family Travelers (${taggedIds.length})</span>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:210px;flex:1;justify-content:flex-end">
+            ${autoConvBtnHtml}
             <select id="trip-tag-person" class="studio-input" style="max-width:230px;padding:4px 8px;font-size:12px">
               <option value="">+ Tag family traveler…</option>
             </select>
@@ -1029,7 +1051,7 @@ export function renderTripReplayModal({
             const p = tree.individuals.get(pid);
             const nm = p ? displayName(p, maskLiving) : pid;
             return `<span class="rel-chip">${esc(nm)} <button type="button" data-untag-pid="${esc(pid)}" style="border:none;background:none;color:inherit;cursor:pointer;padding:0 0 0 4px;font-weight:700" title="Remove traveler tag">×</button></span>`;
-          }).join('') || '<span style="font-size:11.5px;color:var(--ink-muted)">Tag family members so this journey appears on each person’s profile.</span>'}
+          }).join('') || '<span style="font-size:11.5px;color:var(--ink-muted)">Tag family members so this journey appears on their profiles and auto-plots hometown fly-in paths to Stop 1.</span>'}
         </div>
       </div>
     ` : '';
@@ -1130,7 +1152,7 @@ export function renderTripReplayModal({
     wireSvgInteractivePins(container.querySelector('#trip-map-wrap'));
     if (trip) mountRealWorldTripMap(trip);
 
-    // Searchable Family Traveler Tagger
+    // Searchable Family Traveler Tagger + Automatic Hometown Convergence Sync
     const tagSel = container.querySelector('#trip-tag-person');
     if (tagSel && trip && tree?.list?.length) {
       enhancePersonSelect(tagSel, tree.list, {
@@ -1139,9 +1161,23 @@ export function renderTripReplayModal({
         onSelect: (pid) => {
           if (!pid) return;
           trip.participants = Array.from(new Set([...(trip.participants || []), pid]));
+          const prevOriginCount = trip.convergenceHomes?.length || 0;
+          if (!isLife && !trip._optOutAutoConv && (!prevOriginCount || trip._autoConvergence)) {
+            const syncRes = syncTripConvergenceFromParticipants(tree, trip, { maskLiving, force: true });
+            if (syncRes.homes.length > 0) {
+              showConvergence = true;
+              playConvergenceIntro = true;
+            }
+          }
           draw();
           const p = tree.individuals.get(pid);
-          showToast(`Tagged ${p ? displayName(p, maskLiving) : pid} on "${trip.title}"!`);
+          const nm = p ? displayName(p, maskLiving) : pid;
+          const nextOriginCount = trip.convergenceHomes?.length || 0;
+          if (nextOriginCount > prevOriginCount && trip._autoConvergence) {
+            showToast(`Tagged ${nm} — ${nextOriginCount} hometown ${nextOriginCount === 1 ? 'origin' : 'origins'} converging on ${trip.stops[0]?.title || 'Stop 1'}!`);
+          } else {
+            showToast(`Tagged ${nm} on "${trip.title}"!`);
+          }
         },
       });
     }
@@ -1149,8 +1185,37 @@ export function renderTripReplayModal({
       btn.addEventListener('click', () => {
         if (!trip) return;
         trip.participants = (trip.participants || []).filter(id => id !== btn.dataset.untagPid);
+        if (!isLife && !trip._optOutAutoConv && trip._autoConvergence) {
+          syncTripConvergenceFromParticipants(tree, trip, { maskLiving, force: true });
+        }
         draw();
       });
+    });
+    container.querySelector('#trip-auto-conv-btn')?.addEventListener('click', () => {
+      if (!trip) return;
+      if (trip._autoConvergence && trip.convergenceHomes?.length > 0) {
+        trip._optOutAutoConv = true;
+        trip._autoConvergence = false;
+        trip.convergenceHomes = [];
+        draw();
+        showToast('Turned off automatic hometown fly-in for this trip.');
+        return;
+      }
+      trip._optOutAutoConv = false;
+      const syncRes = syncTripConvergenceFromParticipants(tree, trip, { maskLiving, force: true });
+      if (syncRes.homes.length > 0) {
+        showConvergence = true;
+        playConvergenceIntro = true;
+        activeStop = 0;
+        draw();
+        showToast(`Added hometown fly-in from ${syncRes.homes.length} ${syncRes.homes.length === 1 ? 'city' : 'cities'} → ${trip.stops[0]?.title || 'Stop 1'}!`);
+      } else if (!trip.participants?.length) {
+        showToast('Tag one or more family travelers first so the map can look up their hometowns in your tree.');
+      } else if (syncRes.skippedLocalCount > 0) {
+        showToast(`Tagged travelers already live near ${trip.stops[0]?.title || 'Stop 1'} — tag out-of-town relatives to add fly-in paths!`);
+      } else {
+        showToast('Add a Residence or Birthplace city on the tagged travelers’ profiles so their hometowns can be mapped.');
+      }
     });
 
     // Story Card delegated handlers: Open photo lightbox, Toggle along-the-way, Add photo, Remove stop
@@ -1484,7 +1549,10 @@ export function renderTripReplayModal({
         showToast('The Shire public demo is read-only. Start or open your own tree to save custom trips.');
         return;
       }
-      registry.addDraftTrip(trip);
+      const cleanTrip = { ...trip };
+      delete cleanTrip._autoConvergence;
+      delete cleanTrip._optOutAutoConv;
+      registry.addDraftTrip(cleanTrip);
       onSavedDraft?.();
       showToast(`Saved "${trip.title}" to your Vault Draft Basket!`);
     });

@@ -274,7 +274,7 @@ export function createBridgeHandler({
     }
 
     if (method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.28.0' }, corsOrigin);
+      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.29.0' }, corsOrigin);
       return;
     }
 

@@ -1194,54 +1194,196 @@ export function buildTripFromItineraryText(text, opts = {}) {
   };
 }
 
-/* ---------- Auto-Generator 4: Family Event Home-to-Event Convergence ---------- */
+/* ---------- Auto-Generator 4: Family Event & Multi-Stop Trip Hometown Convergence ---------- */
 
-export function buildConvergenceHomesFromEvent(tree, eventObj) {
-  if (!tree || !eventObj) return null;
-  const destGeo = geocodePlace(eventObj.location || '');
-  if (!destGeo) return null;
+/**
+ * Computes grouped household hometown convergence arcs for an array of tagged `participantIds`
+ * traveling to `destInput` (Stop 1 of any multi-stop trip, or a Family Event location).
+ * Groups family members living in the same origin city onto a single shared flight/drive pin.
+ */
+export function computeConvergenceHomesForParticipants(tree, participantIds = [], destInput = null, opts = {}) {
+  if (!tree || !destInput) {
+    return { destGeo: null, homes: [], bounds: null, skippedLocalCount: 0 };
+  }
 
-  const homes = [];
-  const seenKey = new Set();
-  const guestIds = eventObj.guestIds || [];
+  const maskLiving = Boolean(opts.maskLiving);
+  const minMiles = typeof opts.minMiles === 'number' ? opts.minMiles : 15;
+  let destGeo = null;
 
-  for (const pid of guestIds) {
-    const p = tree.individuals.get(pid);
+  if (typeof destInput === 'string') {
+    destGeo = geocodePlace(destInput);
+  } else if (typeof destInput === 'object') {
+    if (opts.isMiddleEarth || destInput.fictional) {
+      destGeo = geocodePlace(destInput.title || destInput.region || '')
+        || (typeof destInput.x === 'number' && typeof destInput.y === 'number'
+          ? { fictional: true, x: destInput.x, y: destInput.y, label: destInput.title || 'Stop 1' }
+          : null);
+    } else if (typeof destInput.lat === 'number' && typeof destInput.lng === 'number') {
+      destGeo = { fictional: false, lat: destInput.lat, lng: destInput.lng, label: destInput.title || 'Stop 1' };
+    } else {
+      destGeo = geocodePlace(destInput.title || destInput.region || '');
+    }
+  }
+
+  if (!destGeo) {
+    return { destGeo: null, homes: [], bounds: null, skippedLocalCount: 0 };
+  }
+
+  const yearMatch = String(opts.tripDate || destInput?.date || '').match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+  const targetYear = typeof opts.tripYear === 'number'
+    ? opts.tripYear
+    : (yearMatch ? parseInt(yearMatch[1], 10) : null);
+
+  const uniquePids = Array.from(new Set((Array.isArray(participantIds) ? participantIds : []).filter(Boolean)));
+  const buckets = new Map();
+  let skippedLocalCount = 0;
+
+  for (const pid of uniquePids) {
+    const p = tree.individuals?.get?.(pid);
     if (!p) continue;
-    const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
-    const place = resis.length ? resis[resis.length - 1].place : (p.birth?.place || '');
-    const g = geocodePlace(place);
-    if (!g || g.fictional !== destGeo.fictional) continue;
-    const key = g.fictional ? `${g.x},${g.y}` : `${g.lat.toFixed(1)},${g.lng.toFixed(1)}`;
-    if (seenKey.has(key)) continue;
-    seenKey.add(key);
+    if (maskLiving && p.isLiving) continue;
 
-    const miles = (!g.fictional && !destGeo.fictional)
-      ? Math.round(haversineMiles(g.lat, g.lng, destGeo.lat, destGeo.lng))
-      : 0;
-    homes.push({
-      personId: p.id,
-      name: `${displayName(p, false)} (${g.label.split(',')[0]})`,
+    const resis = (p.events || []).filter(e => e.tag === 'RESI' && e.place);
+    let chosenPlace = '';
+    if (resis.length > 0) {
+      if (targetYear) {
+        const datedOnOrBefore = resis.filter(e => typeof e.date?.year === 'number' && e.date.year <= targetYear);
+        if (datedOnOrBefore.length > 0) {
+          datedOnOrBefore.sort((a, b) => (a.date?.year || 0) - (b.date?.year || 0));
+          chosenPlace = datedOnOrBefore[datedOnOrBefore.length - 1].place;
+        }
+      }
+      if (!chosenPlace) chosenPlace = resis[resis.length - 1].place;
+    }
+    if (!chosenPlace) chosenPlace = p.birth?.place || '';
+    if (!chosenPlace) continue;
+
+    const g = geocodePlace(chosenPlace);
+    if (!g || Boolean(g.fictional) !== Boolean(destGeo.fictional)) continue;
+
+    let miles = 0;
+    if (!g.fictional && !destGeo.fictional) {
+      miles = Math.round(haversineMiles(g.lat, g.lng, destGeo.lat, destGeo.lng));
+      if (miles < minMiles) {
+        skippedLocalCount++;
+        continue;
+      }
+    } else {
+      const distPct = Math.hypot((g.x ?? 50) - (destGeo.x ?? 50), (g.y ?? 50) - (destGeo.y ?? 50));
+      if (distPct < 2.2) {
+        skippedLocalCount++;
+        continue;
+      }
+      miles = Math.max(25, Math.round(distPct * 18));
+    }
+
+    const key = g.fictional
+      ? `${Math.round(g.x)},${Math.round(g.y)}`
+      : `${g.lat.toFixed(1)},${g.lng.toFixed(1)}`;
+    const fullName = displayName(p, maskLiving);
+    const shortName = String(p.preferredName || p.given || fullName).trim().split(/\s+/)[0] || fullName;
+
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        geo: g,
+        rawPlace: chosenPlace,
+        miles,
+        travelers: [],
+      });
+    }
+    buckets.get(key).travelers.push({ id: p.id, fullName, shortName });
+  }
+
+  const rawHomes = [];
+  for (const bucket of buckets.values()) {
+    const { geo: g, rawPlace, miles, travelers } = bucket;
+    const cityShort = ((g.label || rawPlace || 'Home').split(',')[0] || 'Home').trim();
+    const whoLabel = travelers.length === 1
+      ? travelers[0].fullName
+      : travelers.length === 2
+        ? `${travelers[0].shortName} & ${travelers[1].shortName}`
+        : `${travelers[0].shortName}, ${travelers[1].shortName} +${travelers.length - 2}`;
+    const mode = g.fictional
+      ? { id: 'pony', label: 'By Pony', emoji: '🐴' }
+      : inferTransportMode(miles);
+
+    rawHomes.push({
+      personId: travelers[0].id,
+      travelerIds: travelers.map(t => t.id),
+      from: g.label || rawPlace,
+      name: `${whoLabel} (${cityShort})`,
       lat: g.lat,
       lng: g.lng,
       x: g.x,
       y: g.y,
       miles,
-      mode: inferTransportMode(miles),
+      mode,
+      emoji: mode.emoji,
     });
   }
 
-  const allPts = destGeo.fictional ? [] : [destGeo, ...homes];
+  const extraPts = Array.isArray(opts.includeAllPointsForBounds)
+    ? opts.includeAllPointsForBounds.filter(pt => typeof pt?.lat === 'number' && typeof pt?.lng === 'number')
+    : [];
+  const allPts = destGeo.fictional ? [] : [destGeo, ...extraPts, ...rawHomes];
   const bounds = destGeo.fictional ? null : computeGeoBounds(allPts);
 
-  const projectStop = (g) => {
-    if (g.fictional) return { x: g.x, y: g.y };
-    const p = projectLatLng(g.lat, g.lng, 100, 100, bounds, 10);
+  const projectPt = (pt) => {
+    if (destGeo.fictional) return { x: pt.x ?? 50, y: pt.y ?? 50 };
+    const p = projectLatLng(pt.lat, pt.lng, 100, 100, bounds, 10);
     return { x: Number(Math.max(8, Math.min(92, p.x)).toFixed(2)), y: Number(Math.max(12, Math.min(88, p.y)).toFixed(2)) };
   };
 
-  const destXY = projectStop(destGeo);
-  const projectedHomes = homes.map(h => ({ ...h, ...projectStop(h) }));
+  const homes = rawHomes.map(h => ({ ...h, ...projectPt(h) }));
+  return { destGeo, homes, bounds, skippedLocalCount, projectPt };
+}
+
+/**
+ * Synchronizes `trip.convergenceHomes` on any multi-stop or single-stop trip from `trip.participants`
+ * using each tagged family member's recorded residence / hometown in `tree`.
+ * Preserves hand-curated `convergenceHomes` unless `force: true` or `trip._autoConvergence` is set.
+ */
+export function syncTripConvergenceFromParticipants(tree, trip, { maskLiving = false, force = false } = {}) {
+  if (!tree || !trip || !Array.isArray(trip.stops) || trip.stops.length === 0) {
+    return { updated: false, homes: [], skippedLocalCount: 0 };
+  }
+  if (trip.kind === 'life_journey' && !force) {
+    return { updated: false, homes: trip.convergenceHomes || [], skippedLocalCount: 0 };
+  }
+  const hasExistingManual = Array.isArray(trip.convergenceHomes) && trip.convergenceHomes.length > 0 && !trip._autoConvergence;
+  if (hasExistingManual && !force) {
+    return { updated: false, homes: trip.convergenceHomes, skippedLocalCount: 0 };
+  }
+
+  const firstStop = trip.stops[0];
+  const res = computeConvergenceHomesForParticipants(tree, trip.participants || [], firstStop, {
+    maskLiving,
+    isMiddleEarth: trip.mapTheme === 'middle-earth',
+    tripDate: firstStop?.date || trip.date || trip.subtitle || trip.title || '',
+    includeAllPointsForBounds: trip.stops,
+  });
+
+  trip.convergenceHomes = res.homes;
+  trip._autoConvergence = res.homes.length > 0;
+  return {
+    updated: true,
+    homes: res.homes,
+    skippedLocalCount: res.skippedLocalCount,
+    destGeo: res.destGeo,
+  };
+}
+
+export function buildConvergenceHomesFromEvent(tree, eventObj) {
+  if (!tree || !eventObj) return null;
+  const guestIds = eventObj.guestIds || [];
+  const res = computeConvergenceHomesForParticipants(tree, guestIds, eventObj.location || '', {
+    tripDate: eventObj.date || '',
+    minMiles: 10,
+  });
+  if (!res.destGeo) return null;
+
+  const { destGeo, homes: projectedHomes, bounds, projectPt } = res;
+  const destXY = projectPt(destGeo);
 
   return {
     id: `event-conv-${eventObj.id || Date.now()}`,
@@ -1250,6 +1392,7 @@ export function buildConvergenceHomesFromEvent(tree, eventObj) {
     mapTheme: destGeo.fictional ? 'middle-earth' : 'atlas',
     geoBounds: bounds,
     convergenceHomes: projectedHomes,
+    _autoConvergence: true,
     participants: guestIds,
     stops: [
       {
