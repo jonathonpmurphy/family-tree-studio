@@ -41,6 +41,10 @@ jobs:
         if: steps.check_pages.outputs.enabled == 'true'
         uses: actions/configure-pages@v6
 
+      - name: Verify static asset & workflow integrity
+        if: steps.check_pages.outputs.enabled == 'true'
+        run: node scripts/verify-release-integrity.mjs
+
       - name: Assemble clean static site bundle
         if: steps.check_pages.outputs.enabled == 'true'
         run: |

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "[pre-push] Verifying full deterministic release gate (integrity + self-service audit + unit tests + offline bundle)..."
+node scripts/verify-release-integrity.mjs --full-gate
+echo "[pre-push] ✓ Full release gate verified."

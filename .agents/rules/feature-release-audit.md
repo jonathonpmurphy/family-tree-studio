@@ -27,11 +27,11 @@ Ask and verify: **"If someone didn't know the original author at all and wasn't 
 - Keep [guide.html](guide.html) (both the narrative guide sections and the searchable `FEATURES` index), [README.md](README.md), and `templates/` up to date with every user-facing feature change.
 - Keep service worker / asset cache-busters (`sw.js` and `index.html`) in sync when shipping releases.
 
-## 4. Mandatory Verification Gate Before Commit / Deploy
-Always run all three checks and extend `tests/self-service-audit.test.js` when adding new storage, auth, or multi-tree capabilities:
+## 4. Mandatory Deterministic Verification Gate (Enforced by Git & Agent Hooks)
+Both Git hooks (`scripts/git-hooks/pre-commit`, `scripts/git-hooks/pre-push`) and Antigravity workspace hooks (`.agents/hooks.json`) deterministically enforce the full release gate before any `git push` or Cloud Run deployment (`--no-verify` is blocked):
 
 ```bash
-npm run audit:self-service
-npm test
-npm run bundle
+npm run verify:gate
 ```
+
+(`verify:gate` runs `scripts/verify-release-integrity.mjs`, `npm run audit:self-service`, `npm test`, and `npm run bundle`, caching the passing result against the exact SHA-256 workspace fingerprint.)

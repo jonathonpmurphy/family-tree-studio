@@ -8,13 +8,15 @@ on:
 
 jobs:
   test:
-    name: Self-Service Audit, Privacy Guard, Unit Tests & Offline Bundle
+    name: Release Integrity, Self-Service Audit, Privacy Guard, Unit Tests & Offline Bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Verify release, workflow, asset, version & import integrity
+        run: npm run verify:integrity
       - name: Run zero-tie stranger self-service & privacy audit
         run: npm run audit:self-service
       - name: Run full unit, security & accessibility test suite

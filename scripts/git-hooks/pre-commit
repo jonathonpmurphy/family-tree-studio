@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "[pre-commit] Running deterministic release integrity & zero-tie privacy/self-service checks..."
+node scripts/verify-release-integrity.mjs
+npm run --silent audit:self-service
+echo "[pre-commit] ✓ All pre-commit checks passed."
