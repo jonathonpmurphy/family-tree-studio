@@ -19,6 +19,7 @@ import {
 } from '../integrations/family-utilities.js';
 import { buildTripFromExifPhotos } from '../core/geo-atlas.js';
 import { buildVCardSuggestions, parseLinkedInResumeText } from '../core/profile-importers.js';
+import { normalizeContactsInputFiles, collectFilesFromDataTransfer } from '../core/abbu-parser.js';
 import { displayName } from '../core/gedcom-parser.js';
 import { enhancePersonSelect } from './person-picker.js';
 
@@ -51,6 +52,7 @@ export function renderUtilitiesModal({
 }) {
   let activeTab = initialTab || 'exports';
   let lastAudit = null;
+  let lastConvertedAbbuVcf = '';
   let lastExifResults = [];
   let lastVcfSuggestions = null;
   let lastLinkedInParsed = null;
@@ -58,7 +60,7 @@ export function renderUtilitiesModal({
 
   openModal(
     'Family Utilities, Contacts & Importers',
-    '100% browser-local contact cards, birthday calendars, .vcf & LinkedIn importers, contact audits, EXIF scanner & keepsake books.',
+    '100% browser-local contact cards, birthday calendars, Apple .vcf & .abbu importers, contact audits, EXIF scanner & keepsake books.',
     '<div id="util-modal-root"></div>'
   );
 
@@ -109,10 +111,16 @@ export function renderUtilitiesModal({
       const personOpts = sortedPeople.slice(0, 180).map(p => `<option value="${esc(p.id)}">${esc(displayName(p, false))}</option>`).join('');
       const vcfList = lastVcfSuggestions?.suggestions || [];
       body = `
-        <div class="util-card">
-          <h3>📇 Import Missing Facts from Apple / Google Contacts (.vcf)</h3>
-          <p>Drop a <code>.vcf</code> vCard file — matches relatives locally and stages missing birthdays, cities, and career roles into your Draft Basket.</p>
-          <input id="u-vcf-import-file" type="file" accept=".vcf,text/vcard" class="studio-input" />
+        <div class="util-card" id="u-vcf-dropzone" style="border-style:dashed">
+          <h3>📇 Import Missing Facts from Apple Contacts (<code>.vcf</code> or <code>.abbu</code>) &amp; Google Contacts</h3>
+          <p>Drag &amp; drop a macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> straight from Finder onto this card, or choose a <code>.vcf</code>, <code>.abbu</code> package, or <code>.abbu.zip</code> below — 100% browser-local!</p>
+          <input id="u-vcf-import-file" type="file" accept=".vcf,.abbu,.abcdp,.abcddb,.zip,text/vcard" multiple class="sr-only" />
+          <input id="u-abbu-import-dir" type="file" webkitdirectory directory multiple class="sr-only" />
+          <div class="util-actions" style="margin-top:6px">
+            <button id="u-pick-vcf-btn" class="btn-pill btn-pill-primary" type="button">📄 Choose .VCF / .ZIP File</button>
+            <button id="u-pick-abbu-btn" class="btn-pill btn-pill-secondary" type="button">📦 Choose macOS .ABBU Archive</button>
+            ${lastConvertedAbbuVcf ? `<button id="u-dl-converted-vcf" class="btn-pill btn-pill-secondary" type="button">⬇ Save Converted .VCF</button>` : ''}
+          </div>
           ${lastVcfSuggestions ? `
             <div style="margin-top:10px">
               <div style="font-size:12px;font-weight:600;color:var(--accent);margin-bottom:6px">Scanned ${lastVcfSuggestions.contacts?.length || 0} contact(s) · Matched ${vcfList.length} relative(s) with new details:</div>
@@ -166,10 +174,16 @@ export function renderUtilitiesModal({
       const missingInTreeCount = lastAudit ? (lastAudit.missingBirthdaysInTree?.length || 0) : 0;
 
       body = `
-        <div class="util-card">
-          <h3>🔍 Audit Apple or Google Contacts Locally</h3>
-          <p>Export your contacts as <code>.vcf</code> (iPhone/Mac/iCloud) or <code>.csv</code> (Google Contacts) and drop it below. Nothing ever leaves your browser.</p>
-          <input id="u-audit-file" type="file" accept=".vcf,.csv,text/vcard,text/csv" class="studio-input" />
+        <div class="util-card" id="u-audit-dropzone" style="border-style:dashed">
+          <h3>🔍 Audit Apple (<code>.abbu</code> / <code>.vcf</code>) or Google (<code>.csv</code>) Contacts Locally</h3>
+          <p>Drag &amp; drop your macOS <strong>Contacts Archive (<code>.abbu</code>)</strong> straight from Finder onto this card, or select a <code>.vcf</code>, <code>.abbu</code>, or Google Contacts <code>.csv</code>. Nothing ever leaves your browser.</p>
+          <input id="u-audit-file" type="file" accept=".vcf,.csv,.abbu,.abcdp,.abcddb,.zip,text/vcard,text/csv" multiple class="sr-only" />
+          <input id="u-audit-abbu-dir" type="file" webkitdirectory directory multiple class="sr-only" />
+          <div class="util-actions" style="margin-top:6px">
+            <button id="u-audit-pick-file" class="btn-pill btn-pill-primary" type="button">📄 Choose .VCF / .CSV / .ZIP</button>
+            <button id="u-audit-pick-abbu" class="btn-pill btn-pill-secondary" type="button">📦 Choose macOS .ABBU Archive</button>
+            ${lastConvertedAbbuVcf ? `<button id="u-audit-dl-vcf" class="btn-pill btn-pill-secondary" type="button">⬇ Save Converted .VCF</button>` : ''}
+          </div>
         </div>
         ${lastAudit ? `
           <div class="stat-row">
@@ -229,7 +243,7 @@ export function renderUtilitiesModal({
     root.innerHTML = `
       <div class="seg-control" style="margin-bottom:4px;grid-template-columns:repeat(4, minmax(0, 1fr))">
         <button class="seg-btn ${activeTab === 'exports' ? 'active' : ''}" data-utab="exports" type="button">Exports &amp; Book</button>
-        <button class="seg-btn ${activeTab === 'importers' ? 'active' : ''}" data-utab="importers" type="button">Import .vcf / LinkedIn</button>
+        <button class="seg-btn ${activeTab === 'importers' ? 'active' : ''}" data-utab="importers" type="button">Import .vcf / .abbu</button>
         <button class="seg-btn ${activeTab === 'audit' ? 'active' : ''}" data-utab="audit" type="button">Contacts Auditor</button>
         <button class="seg-btn ${activeTab === 'exif' ? 'active' : ''}" data-utab="exif" type="button">EXIF Scanner</button>
       </div>
@@ -267,14 +281,78 @@ export function renderUtilitiesModal({
       if (win) { win.document.open(); win.document.write(html); win.document.close(); }
       else { downloadBlob(html, `${slug}-faces-and-names-book.html`, 'text/html;charset=utf-8'); showToast('Downloaded Printable Keepsake Book HTML!'); }
     });
-    root.querySelector('#u-audit-file')?.addEventListener('change', async e => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const txt = await f.text();
-      lastAudit = auditContactsAgainstTree(tree, txt, f.name);
-      draw();
-      showToast(`Audited ${lastAudit.totalContactsParsed} contacts locally!`);
+    const runContactsAuditFiles = async (files) => {
+      if (!files || files.length === 0) return;
+      try {
+        const norm = await normalizeContactsInputFiles(files);
+        if (!norm.text.trim()) {
+          showToast('No contacts found in selected archive or file.');
+          return;
+        }
+        lastConvertedAbbuVcf = norm.format === 'abbu' ? norm.text : '';
+        lastAudit = auditContactsAgainstTree(tree, norm.text, norm.fileName || 'contacts.vcf');
+        draw();
+        showToast(
+          norm.format === 'abbu'
+            ? `Parsed macOS .abbu archive (${lastAudit.totalContactsParsed} contacts) 100% locally!`
+            : `Audited ${lastAudit.totalContactsParsed} contacts locally!`
+        );
+      } catch (err) {
+        showToast(err?.message || 'Could not parse contacts archive.');
+      }
+    };
+
+    const runContactsImportFiles = async (files) => {
+      if (!files || files.length === 0) return;
+      try {
+        const norm = await normalizeContactsInputFiles(files);
+        if (!norm.text.trim()) {
+          showToast('No contacts found in selected archive or file.');
+          return;
+        }
+        lastConvertedAbbuVcf = norm.format === 'abbu' ? norm.text : '';
+        lastVcfSuggestions = buildVCardSuggestions(tree, norm.text);
+        draw();
+        const cnt = lastVcfSuggestions?.suggestions?.length || 0;
+        showToast(
+          norm.format === 'abbu'
+            ? `Imported macOS .abbu (${norm.contactCount} contacts) — ${cnt} relative(s) matched!`
+            : `Found ${cnt} relative(s) with enrichable contact details!`
+        );
+      } catch (err) {
+        showToast(err?.message || 'Could not read contacts file.');
+      }
+    };
+
+    const wireContactsDropzone = (selector, onFiles) => {
+      const dz = root.querySelector(selector);
+      if (!dz) return;
+      dz.addEventListener('dragover', e => {
+        e.preventDefault();
+        dz.style.borderColor = 'var(--forest)';
+      });
+      dz.addEventListener('dragleave', () => {
+        dz.style.borderColor = '';
+      });
+      dz.addEventListener('drop', async e => {
+        e.preventDefault();
+        dz.style.borderColor = '';
+        const collected = await collectFilesFromDataTransfer(e.dataTransfer);
+        await onFiles(collected);
+      });
+    };
+
+    root.querySelector('#u-audit-pick-file')?.addEventListener('click', () => root.querySelector('#u-audit-file')?.click());
+    root.querySelector('#u-audit-pick-abbu')?.addEventListener('click', () => root.querySelector('#u-audit-abbu-dir')?.click());
+    root.querySelector('#u-audit-file')?.addEventListener('change', e => runContactsAuditFiles(Array.from(e.target.files || [])));
+    root.querySelector('#u-audit-abbu-dir')?.addEventListener('change', e => runContactsAuditFiles(Array.from(e.target.files || [])));
+    root.querySelector('#u-audit-dl-vcf')?.addEventListener('click', () => {
+      if (!lastConvertedAbbuVcf) return;
+      downloadBlob(lastConvertedAbbuVcf, `${slug}-converted-from-abbu.vcf`, 'text/vcard;charset=utf-8');
+      showToast('Downloaded standard .vcf converted from your macOS .abbu archive!');
     });
+    wireContactsDropzone('#u-audit-dropzone', runContactsAuditFiles);
+
     root.querySelector('#u-audit-enrich-vcf')?.addEventListener('click', () => {
       const vcf = buildEnrichedVCardFromAudit(tree, lastAudit, { referenceRootId: rootId, includeMissingRelatives: false });
       if (!vcf) return;
@@ -300,15 +378,16 @@ export function renderUtilitiesModal({
         allowClear: true,
       });
     }
-    root.querySelector('#u-vcf-import-file')?.addEventListener('change', async e => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      const txt = await f.text();
-      lastVcfSuggestions = buildVCardSuggestions(tree, txt);
-      draw();
-      const cnt = lastVcfSuggestions?.suggestions?.length || 0;
-      showToast(`Found ${cnt} relative(s) with enrichable contact details!`);
+    root.querySelector('#u-pick-vcf-btn')?.addEventListener('click', () => root.querySelector('#u-vcf-import-file')?.click());
+    root.querySelector('#u-pick-abbu-btn')?.addEventListener('click', () => root.querySelector('#u-abbu-import-dir')?.click());
+    root.querySelector('#u-vcf-import-file')?.addEventListener('change', e => runContactsImportFiles(Array.from(e.target.files || [])));
+    root.querySelector('#u-abbu-import-dir')?.addEventListener('change', e => runContactsImportFiles(Array.from(e.target.files || [])));
+    root.querySelector('#u-dl-converted-vcf')?.addEventListener('click', () => {
+      if (!lastConvertedAbbuVcf) return;
+      downloadBlob(lastConvertedAbbuVcf, `${slug}-converted-from-abbu.vcf`, 'text/vcard;charset=utf-8');
+      showToast('Downloaded standard .vcf converted from your macOS .abbu archive!');
     });
+    wireContactsDropzone('#u-vcf-dropzone', runContactsImportFiles);
     root.querySelector('#u-vcf-stage-all')?.addEventListener('click', () => {
       const list = lastVcfSuggestions?.suggestions || [];
       if (!list.length) return;

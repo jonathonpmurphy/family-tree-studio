@@ -60,6 +60,17 @@ export function resolvePortraitPermission(tree, targetPersonId, { role = 'local'
     };
   }
 
+  if (role === 'demo') {
+    return {
+      mode: 'view_only',
+      isSelf: false,
+      isDescendant: false,
+      actionLabel: '',
+      lightboxSetLabel: '',
+      reason: 'The Shire is a read-only public demo. Start or import your own family tree to add portraits!',
+    };
+  }
+
   if (role === 'viewer') {
     return {
       mode: 'view_only',

@@ -367,6 +367,362 @@ export function importSheetToGedcom(csvText, treeName = 'Spreadsheet Family Tree
 
   return {
     gedcom: out.join('\n') + '\n',
+    refIdToGedcomId: Object.fromEntries(Array.from(byRefId.entries()).map(([k, rec]) => [k, rec.id])),
     stats: { people: people.length, families: families.length, warnings },
   };
 }
+
+export const PETS_TEMPLATE_HEADERS = [
+  'Pet ID',
+  'Pet Name',
+  'Species',
+  'Breed / Color',
+  'Years / Dates',
+  'Owner(s) in Tree',
+  'Fun Story / Notes',
+];
+
+export const BLANK_PETS_CSV = PETS_TEMPLATE_HEADERS.join(',') + '\n';
+
+/**
+ * Cleans a downloaded Google Sheets / Excel filename into a human-friendly tree title.
+ * Example: "Ashley & Sherry's Family Tree Starter Sheet (Stickney _ Wynn) - 1. Family Tree (Edit Here).csv"
+ *       -> "Ashley & Sherry's Family Tree (Stickney & Wynn)"
+ */
+export function cleanImportedSheetTitle(raw = '') {
+  let s = String(raw || '').trim();
+  if (!s) return 'My Family Tree';
+  s = s.replace(/\.(csv|tsv|txt|xlsx|ged|gedcom)$/i, '');
+  s = s.replace(/\s+[-–—]\s+(?:\d+\.\s*)?(?:family\s*tree|family\s*pets|people|relatives|sheet\s*\d+|tab\s*\d+).*$/i, '');
+  s = s.replace(/\s*\(edit\s*here\)\s*/gi, ' ');
+  s = s.replace(/\bStarter(?:\s+Sheet)?\b/gi, '');
+  s = s.replace(/\s+_\s+/g, ' & ');
+  s = s.replace(/\s{2,}/g, ' ').replace(/[-–—\s]+$/, '').trim();
+  return s || 'My Family Tree';
+}
+
+/**
+ * Detects whether a CSV/TSV table is a Family Pets tab rather than a People tab.
+ */
+export function isPetsCsvTable(csvText = '') {
+  const rows = parseCsvRows(csvText);
+  if (rows.length === 0) return false;
+  const headers = rows[0].map(normKey);
+  return headers.some(h => h === 'petname' || h === 'petid' || h === 'species' || h.includes('ownersintree'));
+}
+
+/**
+ * Parses Tab 2 ("2. Family Pets") CSV/TSV rows and links every pet to its owners in `tree`!
+ */
+export function importPetsSheetToSidecar(petsCsvText, tree, refIdMap = {}) {
+  const rows = parseCsvRows(petsCsvText);
+  if (rows.length < 2) return { pets: [], stats: { pets: 0, linkedOwners: 0, warnings: [] } };
+
+  const headers = rows[0].map(normKey);
+  const col = (...candidates) => {
+    for (const c of candidates) {
+      const exact = headers.findIndex(h => h === c);
+      if (exact >= 0) return exact;
+    }
+    for (const c of candidates) {
+      const idx = headers.findIndex(h => h.includes(c));
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
+
+  const idxPetId = col('petid', 'id');
+  const idxName = col('petname', 'name', 'pet');
+  const idxSpecies = col('species', 'animal', 'type', 'kind');
+  const idxBreed = col('breedcolor', 'breed', 'color');
+  const idxDates = col('yearsdates', 'dates', 'years', 'lifespan', 'born');
+  const idxOwners = col('ownersintree', 'owners', 'owner', 'person', 'familymember', 'belongsto');
+  const idxStory = col('funstorynotes', 'story', 'notes', 'memories', 'bio');
+  const idxAlbum = col('photoalbumlink', 'album', 'photolink', 'link');
+
+  if (idxName < 0) {
+    throw new Error('Could not find a "Pet Name" or "Name" column in the Pets CSV.');
+  }
+
+  const people = tree?.list || Array.from(tree?.individuals?.values?.() || []);
+  const normPerson = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const resolveOwnerId = (rawToken) => {
+    const clean = String(rawToken || '').trim();
+    if (!clean) return null;
+    const low = clean.toLowerCase();
+    if (refIdMap && refIdMap[low] && tree?.individuals?.has?.(refIdMap[low])) {
+      return refIdMap[low];
+    }
+    if (tree?.individuals?.has?.(clean)) return clean;
+
+    const q = normPerson(clean);
+    if (!q) return null;
+    const qToks = q.split(' ');
+
+    // 1) Exact full name, preferredName, or preferredFirst + surname
+    for (const p of people) {
+      const cands = [
+        p.name,
+        p.preferredName,
+        p.given && p.surname ? `${p.given} ${p.surname}` : '',
+        p.preferredName && p.surname ? `${p.preferredName} ${p.surname}` : '',
+        ...(p.nicknames || []),
+        ...(p.nicknames || []).map(n => p.surname ? `${n} ${p.surname}` : ''),
+      ].filter(Boolean).map(normPerson);
+      if (cands.includes(q)) return p.id;
+    }
+
+    // 2) First + Last match (ignoring middle names, e.g. "Ashley Sayre" -> "Ashley Paige Sayre", "Jon Murphy" -> "Jonathon Patrick Murphy")
+    if (qToks.length >= 2) {
+      const qFirst = qToks[0];
+      const qLast = qToks[qToks.length - 1];
+      for (const p of people) {
+        const sur = normPerson(p.surname);
+        if (sur !== qLast) continue;
+        const pFirsts = [
+          normPerson(p.given).split(' ')[0],
+          normPerson(p.preferredName).split(' ')[0],
+          ...(p.nicknames || []).map(n => normPerson(n).split(' ')[0]),
+        ].filter(Boolean);
+        if (pFirsts.some(f => f === qFirst || f.startsWith(qFirst) || qFirst.startsWith(f))) {
+          return p.id;
+        }
+      }
+    }
+
+    // 3) Unique single given/preferred/nickname match (e.g. "Olivia", "Owen", "Sherry", "Gene", "Chelsea", "Scott", "Phil")
+    if (qToks.length === 1) {
+      const hits = people.filter(p => {
+        const toks = [
+          normPerson(p.preferredName),
+          normPerson(p.given).split(' ')[0],
+          ...(p.nicknames || []).map(normPerson),
+        ].filter(Boolean);
+        return toks.includes(q);
+      });
+      if (hits.length === 1) return hits[0].id;
+      const livingHits = hits.filter(p => p.isLiving);
+      if (livingHits.length === 1) return livingHits[0].id;
+      if (hits.length > 1) return hits[0].id;
+    }
+
+    return null;
+  };
+
+  const pets = [];
+  const warnings = [];
+  let linkedOwners = 0;
+
+  for (let r = 1; r < rows.length; r++) {
+    const cells = rows[r];
+    const get = (i) => (i >= 0 ? String(cells[i] || '').trim() : '');
+    const petName = get(idxName);
+    const petIdRaw = get(idxPetId);
+    if (!petName || petName.startsWith('#') || petIdRaw.startsWith('#') || normKey(petName) === 'petname') continue;
+
+    const species = get(idxSpecies) || 'Dog';
+    const breed = get(idxBreed);
+    const dates = get(idxDates);
+    const ownersRaw = get(idxOwners);
+    let story = get(idxStory);
+    const album = get(idxAlbum);
+    if (album && !story.includes(album)) {
+      story = story ? `${story} (Photos: ${album})` : `Photo album: ${album}`;
+    }
+
+    const ownerTokens = ownersRaw
+      .split(/[;,/]|(?:\s+(?:&|and)\s+)/i)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const ownerIds = [];
+    for (const tok of ownerTokens) {
+      const pid = resolveOwnerId(tok);
+      if (pid) {
+        if (!ownerIds.includes(pid)) ownerIds.push(pid);
+      } else {
+        warnings.push(`Could not match pet "${petName}" owner "${tok}" to a person row yet.`);
+      }
+    }
+    if (ownerIds.length === 0 && people[0]) {
+      ownerIds.push(people[0].id);
+    }
+    linkedOwners += ownerIds.length;
+
+    pets.push({
+      id: petIdRaw ? `pet_${petIdRaw.toLowerCase().replace(/[^a-z0-9_-]/g, '')}` : `pet_${pets.length + 1}`,
+      name: petName,
+      species,
+      breed,
+      dates,
+      owners: ownerIds,
+      story,
+    });
+  }
+
+  return {
+    pets,
+    stats: { pets: pets.length, linkedOwners, warnings },
+  };
+}
+
+function decodeXmlEntities(s = '') {
+  return String(s)
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&amp;/g, '&');
+}
+
+function colLettersToIndex(letters = '') {
+  let n = 0;
+  for (let i = 0; i < letters.length; i++) {
+    n = n * 26 + (letters.toUpperCase().charCodeAt(i) - 64);
+  }
+  return Math.max(0, n - 1);
+}
+
+/**
+ * Pure-JS multi-tab Excel / Google Sheets `.xlsx` workbook extractor!
+ * Uses `extractZipEntries` so dropping a single `.xlsx` file downloaded from Google Sheets
+ * automatically imports BOTH Tab 1 ("1. Family Tree") AND Tab 2 ("2. Family Pets") together!
+ */
+export async function parseXlsxWorkbookTabs(zipBytes, extractZipFn) {
+  if (typeof extractZipFn !== 'function') {
+    throw new Error('ZIP reader required for .xlsx import.');
+  }
+  const entries = await extractZipFn(zipBytes instanceof Uint8Array ? zipBytes : new Uint8Array(zipBytes));
+  const byPath = new Map(entries.map(e => [e.name.replace(/^\/+/, ''), e.bytes || e.data]));
+  const dec = new TextDecoder('utf-8');
+  const readUtf8 = (p) => (byPath.has(p) ? dec.decode(byPath.get(p)) : '');
+
+  // 1) Shared strings table
+  const sharedStrings = [];
+  const sstXml = readUtf8('xl/sharedStrings.xml');
+  if (sstXml) {
+    const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    let m;
+    while ((m = siRe.exec(sstXml)) !== null) {
+      const tParts = [];
+      const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+      let tm;
+      while ((tm = tRe.exec(m[1])) !== null) {
+        tParts.push(decodeXmlEntities(tm[1]));
+      }
+      sharedStrings.push(tParts.join(''));
+    }
+  }
+
+  // 2) Workbook relationships (rId -> worksheets/sheetN.xml)
+  const relMap = new Map();
+  const relsXml = readUtf8('xl/_rels/workbook.xml.rels');
+  if (relsXml) {
+    const relRe = /<Relationship\b[^>]*>/g;
+    let rm;
+    while ((rm = relRe.exec(relsXml)) !== null) {
+      const tag = rm[0];
+      const idM = tag.match(/\bId="([^"]+)"/);
+      const tgtM = tag.match(/\bTarget="([^"]+)"/);
+      if (idM && tgtM) {
+        const cleanTgt = tgtM[1].replace(/^\/+/, '');
+        relMap.set(idM[1], cleanTgt.startsWith('xl/') ? cleanTgt : `xl/${cleanTgt}`);
+      }
+    }
+  }
+
+  // 3) Sheet names + ordered targets
+  const sheetDefs = [];
+  const wbXml = readUtf8('xl/workbook.xml');
+  if (wbXml) {
+    const shRe = /<sheet\b[^>]*>/g;
+    let sm;
+    let idx = 1;
+    while ((sm = shRe.exec(wbXml)) !== null) {
+      const tag = sm[0];
+      const nameM = tag.match(/\bname="([^"]+)"/);
+      const ridM = tag.match(/\br:id="([^"]+)"/);
+      const title = nameM ? decodeXmlEntities(nameM[1]) : `Sheet${idx}`;
+      const path = (ridM && relMap.get(ridM[1])) || `xl/worksheets/sheet${idx}.xml`;
+      sheetDefs.push({ title, path });
+      idx++;
+    }
+  }
+  if (sheetDefs.length === 0) {
+    for (const k of byPath.keys()) {
+      if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) {
+        sheetDefs.push({ title: k.split('/').pop().replace('.xml', ''), path: k });
+      }
+    }
+  }
+
+  const rowsToCsv = (rows) => rows
+    .filter(r => r.some(c => String(c || '').trim().length > 0))
+    .map(r => r.map(v => {
+      const s = String(v ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    }).join(','))
+    .join('\n');
+
+  const tabs = [];
+  for (const def of sheetDefs) {
+    const xml = readUtf8(def.path);
+    if (!xml) continue;
+    const rows = [];
+    const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+    let rMatch;
+    while ((rMatch = rowRe.exec(xml)) !== null) {
+      const rowCells = [];
+      const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+      let cMatch;
+      while ((cMatch = cellRe.exec(rMatch[1])) !== null) {
+        const attrs = cMatch[1] || '';
+        const inner = cMatch[2] || '';
+        const refM = attrs.match(/\br="([A-Z]+)\d+"/i);
+        const colIdx = refM ? colLettersToIndex(refM[1]) : rowCells.length;
+        const typeM = attrs.match(/\bt="([^"]+)"/);
+        const cellType = typeM ? typeM[1] : '';
+        let val = '';
+        if (cellType === 'inlineStr') {
+          const tParts = [];
+          const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+          let tm;
+          while ((tm = tRe.exec(inner)) !== null) tParts.push(decodeXmlEntities(tm[1]));
+          val = tParts.join('');
+        } else {
+          const vM = inner.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+          const rawV = vM ? decodeXmlEntities(vM[1]) : '';
+          if (cellType === 's') {
+            val = sharedStrings[parseInt(rawV, 10)] ?? '';
+          } else if (cellType === 'b') {
+            val = rawV === '1' ? 'TRUE' : 'FALSE';
+          } else {
+            val = rawV;
+          }
+        }
+        while (rowCells.length <= colIdx) rowCells.push('');
+        rowCells[colIdx] = String(val).trim();
+      }
+      if (rowCells.some(c => c.length > 0)) rows.push(rowCells);
+    }
+    if (rows.length > 0) {
+      tabs.push({ title: def.title, rows, csv: rowsToCsv(rows) });
+    }
+  }
+
+  const peopleTab = tabs.find(t => /family\s*tree|people|relatives|edit\s*here/i.test(t.title) && !/pet/i.test(t.title))
+    || tabs.find(t => !isPetsCsvTable(t.csv) && !/instruction|how\s*to|readme|guide|dropdown/i.test(t.title))
+    || tabs[0] || null;
+  const petsTab = tabs.find(t => (/\bpets?\b/i.test(t.title) || isPetsCsvTable(t.csv)) && t !== peopleTab) || null;
+
+  return {
+    tabs,
+    peopleCsv: peopleTab?.csv || '',
+    petsCsv: petsTab?.csv || '',
+    peopleTabTitle: peopleTab?.title || '',
+    petsTabTitle: petsTab?.title || '',
+  };
+}
+

@@ -986,20 +986,40 @@ export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
   const target = tree.individuals.get(targetId);
   if (!subject || !target) return null;
 
-  const currentYear = opts.currentYear ?? new Date().getFullYear();
+  const now = opts.referenceDate instanceof Date ? opts.referenceDate : new Date();
+  const currentYear = opts.currentYear ?? now.getFullYear();
+  const todayObj = opts.currentYear
+    ? { year: currentYear, month: 12, day: 31 }
+    : { year: currentYear, month: now.getMonth() + 1, day: now.getDate() };
+
   const subBirth = subject.birth?.date?.year;
-  const subAge = opts.referenceAge ?? (subBirth ? Math.max(1, Math.min(95, (subject.death?.date?.year || currentYear) - subBirth)) : 35);
+  let computedSubAge = 35;
+  if (subBirth) {
+    if (subject.death?.date?.year) {
+      const exactDeathAge = computeAgeAtDate(subject.birth.date, subject.death.date);
+      computedSubAge = exactDeathAge !== null ? exactDeathAge : Math.max(0, subject.death.date.year - subBirth);
+    } else {
+      const exactLiveAge = computeAgeAtDate(subject.birth.date, todayObj);
+      computedSubAge = exactLiveAge !== null ? exactLiveAge : Math.max(0, currentYear - subBirth);
+    }
+    computedSubAge = Math.max(0, Math.min(115, computedSubAge));
+  }
+  const subAge = opts.referenceAge ?? computedSubAge;
   const tgtBirth = target.birth?.date?.year;
   if (!tgtBirth) return null;
 
   const targetYear = tgtBirth + subAge;
   const tgtDeath = target.death?.date?.year;
   const livedPastAge = !tgtDeath || targetYear <= tgtDeath;
+  const windowYears = subAge < 12 ? Math.min(2, Math.max(0, Math.floor(subAge / 3))) : 4;
 
   const highlights = [];
   for (const ev of target.events || []) {
+    if (subAge >= 1 && ev.tag === 'BIRT') continue;
     const ey = ev.date?.year;
-    if (ey !== null && Math.abs(ey - targetYear) <= 4) {
+    if (ey !== null && ey !== undefined && Math.abs(ey - targetYear) <= windowYears) {
+      // Skip "Current Residence" stamped with today's year unless targetYear is actually near today's year
+      if (ev.tag === 'RESI' && /current\s+residence/i.test(ev.value || '') && ey !== targetYear) continue;
       highlights.push({ year: ey, label: ev.label, detail: ev.value || '', place: ev.place || '' });
     }
   }
@@ -1007,7 +1027,7 @@ export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
   let kidsByThen = 0;
   for (const g of spGroups) {
     const my = g.family.marriage?.date?.year;
-    if (my && Math.abs(my - targetYear) <= 4) {
+    if (my && Math.abs(my - targetYear) <= windowYears) {
       highlights.push({ year: my, label: `Married ${g.spouse ? g.spouse.name : 'spouse'}`, detail: '', place: g.family.marriage.place || '' });
     }
     for (const ch of g.children) {
@@ -1019,11 +1039,20 @@ export function computeAtYourAgeMirror(tree, subjectId, targetId, opts = {}) {
   }
   if (highlights.length === 0) {
     const snap = computeTimeMachineSnapshot(tree, targetYear).byId.get(targetId);
+    let childhoodPlace = snap?.residence || target.birth?.place || '';
+    if (!childhoodPlace && subAge < 18) {
+      const { father, mother } = getParentPair(target, tree.families, tree.individuals);
+      childhoodPlace = mother?.birth?.place || father?.birth?.place || '';
+    }
     highlights.push({
       year: targetYear,
-      label: livedPastAge ? `Living in ${snap?.residence || target.birth?.place || 'recorded hometown'}` : `Had passed away in ${tgtDeath}`,
+      label: !livedPastAge
+        ? `Had passed away in ${tgtDeath}`
+        : childhoodPlace
+          ? `Growing up / living in ${childhoodPlace}`
+          : `Age ${subAge} in ${targetYear}`,
       detail: '',
-      place: snap?.residence || '',
+      place: childhoodPlace,
     });
   }
 

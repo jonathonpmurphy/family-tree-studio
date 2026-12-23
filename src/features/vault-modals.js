@@ -6,12 +6,6 @@
 
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
 import { displayName } from '../core/gedcom-parser.js';
-import {
-  BRANCH_MODES,
-  previewSubtreeExtraction,
-  extractSubtreeVaultBundle,
-  slugifyVaultId,
-} from '../core/subtree-extractor.js';
 import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canAdministerVault } from './settings-modal.js';
 import { getNameRecordLabel } from '../core/share-link.js';
@@ -27,6 +21,8 @@ import {
   extractVoiceTranscriptFacts,
   runBrowserImageOcr,
 } from '../core/scan-ocr.js';
+import { isDemoVaultEntry } from '../providers/vault-registry.js';
+import { openUnifiedNewTreeModal } from './new-tree-modal.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -189,30 +185,69 @@ export function renderTreeSwitcherModal({
     return { vault, person };
   }
 
+  const launchUnified = (opts = {}) => {
+    openUnifiedNewTreeModal({
+      registry,
+      bridgeClient,
+      openModal,
+      closeModal,
+      showToast,
+      onActivatedVault: (entry) => { if (entry) onSelectVault?.(entry.id); },
+      onActivateFederatedTree,
+      onUnlockPrivateVault,
+      ...opts,
+    });
+  };
+
   function draw() {
     const vaults = registry.listVaults();
+    const fedVaults = registry.listFederatableVaults();
     const active = registry.getActive();
     const loadedIds = new Set(vaults.map(v => v.id));
     const cloudVaults = (bridgeClient?.profile?.vaults || []).filter(v => !loadedIds.has(v.vaultId));
+    const hasReal = registry.hasRealVaults();
+    const demoVisible = registry.isDemoVisible();
 
     let paneHtml = '';
 
     if (activeTab === 'vaults') {
       const kindLabel = (v) => {
-        if (v.kind === 'demo') return 'Public Vault (./vaults/shire-demo)';
-        if (v.kind === 'private') return 'Private Family Archive (Signed In)';
+        if (isDemoVaultEntry(v)) return 'Public LOTR Demo (Read-Only)';
+        if (v.kind === 'private') return 'Private Cloud Vault (Invite-Only)';
         if (v.kind === 'remote') return 'Remote Vault Repository';
-        return 'Loaded Locally (.ged)';
+        return 'Saved in Browser Cache (Device-Local)';
       };
-      const rows = vaults.map(v => `
-        <button class="audit-row ${v.id === active?.id ? 'vault-active' : ''}" type="button" data-pick-vault="${esc(v.id)}">
-          <div>
-            <strong>${esc(v.label)}</strong>
-            <div style="font-size:12px;color:var(--ink-secondary)">${v.tree.stats.people.toLocaleString()} people · ${v.tree.stats.families.toLocaleString()} families · ${kindLabel(v)}</div>
+      const rows = vaults.map(v => {
+        const isDemo = isDemoVaultEntry(v);
+        const petCount = (v.tree?.pets || []).length;
+        return `
+        <div class="audit-row ${v.id === active?.id ? 'vault-active' : ''}" style="cursor:default;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div data-pick-vault="${esc(v.id)}" role="button" tabindex="0" style="cursor:pointer;flex:1;min-width:190px">
+            <strong>${isDemo ? '🌿 ' : v.kind === 'private' ? '🔐 ' : '🌳 '}${esc(v.label)}</strong>
+            <div style="font-size:12px;color:var(--ink-secondary)">${v.tree.stats.people.toLocaleString()} people · ${v.tree.stats.families.toLocaleString()} families${petCount ? ` · ${petCount} pets 🐾` : ''} · ${kindLabel(v)}</div>
           </div>
-          <span class="sev-pill ${v.id === active?.id ? 'sev-info' : ''}">${v.id === active?.id ? 'Active' : 'Open'}</span>
-        </button>
-      `).join('');
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${v.kind === 'local' ? `
+              <button type="button" class="btn-pill btn-pill-secondary" data-host-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Host this tree in an isolated invite-only Private Cloud Vault">☁️ Host Privately</button>
+              <button type="button" class="btn-pill btn-pill-secondary" data-pets-local="${esc(v.id)}" style="height:28px;padding:0 10px;font-size:11.2px" title="Import a 2nd Family Pets (.csv) tab onto this tree">🐾 + Pets</button>
+            ` : ''}
+            ${isDemo && hasReal ? `
+              <button type="button" class="btn-pill btn-pill-secondary" data-hide-demo="1" style="height:28px;padding:0 10px;font-size:11.2px">Hide LOTR Demo</button>
+            ` : ''}
+            <button type="button" class="sev-pill ${v.id === active?.id ? 'sev-info' : ''}" data-pick-vault="${esc(v.id)}" style="border:0;cursor:pointer">${v.id === active?.id ? 'Active' : 'Open'}</button>
+            ${v.kind === 'local' ? `
+              <button type="button" class="icon-close" data-remove-local="${esc(v.id)}" style="width:26px;height:26px;font-size:12px" title="Remove cached browser tree" aria-label="Remove cached browser tree">✕</button>
+            ` : ''}
+          </div>
+        </div>`;
+      }).join('');
+
+      const demoToggleRow = (hasReal && !demoVisible) ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(30,63,53,0.05);font-size:11.5px;color:var(--ink-secondary)">
+          <span>🌿 Public LOTR Demo is hidden automatically on personal &amp; private trees.</span>
+          <button id="ts-show-demo" class="btn-pill btn-pill-secondary" type="button" style="height:26px;padding:0 10px;font-size:11px">Show LOTR Demo</button>
+        </div>
+      ` : '';
 
       const privateRows = cloudVaults.length > 0 ? `
         <div class="insp-section">
@@ -236,14 +271,15 @@ export function renderTreeSwitcherModal({
         <div class="insp-section">
           <h3>Loaded Trees (${vaults.length})</h3>
           <div class="audit-list">${rows}</div>
+          ${demoToggleRow}
         </div>
         <div class="util-card" style="border-color:var(--glass-border-strong)">
-          <h3>🌱 Create, Import, Sync &amp; Back Up Family Trees</h3>
-          <p>Branch a new tree from any person, import straight from a spreadsheet, safely re-sync a fresh Ancestry <code>.ged</code> without losing sidecars, or save a self-contained offline heirloom backup.</p>
+          <h3>🌱 Start, Import, Host, Sync &amp; Back Up Family Trees</h3>
+          <p>Start a new tree from a Spreadsheet + Pets tab, start blank, open a <code>.ged</code>, host your own isolated Private Cloud Vault, safely re-sync Ancestry, or export an offline backup.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
-            <button id="ts-branch-vault" class="btn-pill btn-pill-primary" type="button">🌱 Branch / Start New Tree</button>
-            <button id="ts-open-ged" class="btn-pill btn-pill-secondary" type="button">+ Open Local .GED</button>
-            <button id="ts-sheet-import" class="btn-pill btn-pill-secondary" type="button">📊 Import from Spreadsheet</button>
+            <button id="ts-branch-vault" class="btn-pill btn-pill-primary" type="button">+ Start, Import, or Host Tree</button>
+            <button id="ts-sheet-import" class="btn-pill btn-pill-secondary" type="button">📊 Spreadsheet + Pets</button>
+            <button id="ts-open-ged" class="btn-pill btn-pill-secondary" type="button">📂 Open .GED</button>
             <button id="ts-ancestry-sync" class="btn-pill btn-pill-secondary" type="button">🔄 Sync Ancestry .GED</button>
             <button id="ts-offline-zip" class="btn-pill btn-pill-secondary" type="button">📦 Offline .ZIP Backup</button>
             <button id="ts-load-media" class="btn-pill btn-pill-secondary" type="button">📷 Load Photos Folder</button>
@@ -261,25 +297,27 @@ export function renderTreeSwitcherModal({
       `;
     } else if (activeTab === 'federate') {
       const existingBridges = registry.getBridges();
-      if (vaults.length < 2) {
+      if (fedVaults.length < 2) {
         paneHtml = `
           <div class="util-card">
-            <h3>🧬 Join Private Subtrees or Friend Trees (RAM-Only)</h3>
-            <p>Branch a new family tree, import a spreadsheet, or load a second <code>.ged</code> file (for example, your mom's side or a partner's family) to stitch two vaults together strictly inside your browser's local memory — with <strong>smart anchor suggestions</strong>, <strong>conflict resolution</strong>, and <strong>zero cross-repo data leakage</strong>.</p>
+            <h3>🧬 Join Family Trees (RAM-Only · Zero Cross-Vault Leakage)</h3>
+            <p>${fedVaults.length === 1
+              ? `<strong>${esc(fedVaults[0].label)}</strong> is loaded (the public LOTR demo is automatically excluded from joining). Unlock a 2nd private vault or import another family tree below to stitch them together cleanly in memory!`
+              : 'Import or unlock two real family trees (for example, your side and your partner’s side) to stitch them together in your browser’s local memory — with smart anchor suggestions, nuclear-family deduplication, and conflict resolution.'}</p>
             <div class="util-actions">
-              <button id="fed-branch-new" class="btn-pill btn-pill-primary" type="button">🌱 Branch New Tree from Current</button>
-              <button id="fed-add-ged" class="btn-pill btn-pill-secondary" type="button">+ Load 2nd .GED to Join</button>
-              <button id="fed-load-sample" class="btn-pill btn-pill-secondary" type="button">Try Sample Subtree</button>
+              <button id="fed-add-ged" class="btn-pill btn-pill-primary" type="button">+ Start or Import Another Tree</button>
+              ${fedVaults.length === 1 ? `<button id="fed-branch-new" class="btn-pill btn-pill-secondary" type="button">🌱 Branch Subtree from ${esc(fedVaults[0].label.slice(0, 22))}</button>` : ''}
+              ${cloudVaults.length > 0 ? cloudVaults.map(cv => `<button class="btn-pill btn-pill-secondary" type="button" data-unlock-private="${esc(cv.vaultId)}">🔐 Unlock ${esc(cv.title || cv.vaultId)}</button>`).join('') : ''}
             </div>
           </div>
         `;
       } else {
-        if (fedVaultAIdx >= vaults.length) fedVaultAIdx = 0;
-        if (fedVaultBIdx >= vaults.length || fedVaultBIdx === fedVaultAIdx) {
+        if (fedVaultAIdx >= fedVaults.length) fedVaultAIdx = 0;
+        if (fedVaultBIdx >= fedVaults.length || fedVaultBIdx === fedVaultAIdx) {
           fedVaultBIdx = fedVaultAIdx === 0 ? 1 : 0;
         }
-        const vA = vaults[fedVaultAIdx];
-        const vB = vaults[fedVaultBIdx];
+        const vA = fedVaults[fedVaultAIdx];
+        const vB = fedVaults[fedVaultBIdx];
         const suggestions = suggestBridgeAnchors(vA.tree, vB.tree, 5);
 
         // Pre-fill default endpoints from top suggestion if empty or pointing to another vault pair
@@ -294,8 +332,8 @@ export function renderTreeSwitcherModal({
             : (vB.tree.list[0] ? `${vB.id}:${vB.tree.list[0].id}` : '');
         }
 
-        const { person: leftPerson } = resolveBridgeEndpoint(fedLeftVal, vaults);
-        const { person: rightPerson } = resolveBridgeEndpoint(fedRightVal, vaults);
+        const { person: leftPerson } = resolveBridgeEndpoint(fedLeftVal, fedVaults);
+        const { person: rightPerson } = resolveBridgeEndpoint(fedRightVal, fedVaults);
         const conflicts = (fedRelType === 'same_person' && leftPerson && rightPerson)
           ? detectBridgeConflicts(leftPerson, rightPerson, vA.label, vB.label)
           : [];
@@ -312,18 +350,18 @@ export function renderTreeSwitcherModal({
           }).join('');
         };
 
-        const vaultSelectRow = vaults.length > 2 ? `
+        const vaultSelectRow = fedVaults.length > 2 ? `
           <div class="kinship-grid" style="margin-bottom:8px">
             <div>
               <label class="section-label" for="fed-vault-a">Primary Tree (A)</label>
               <select id="fed-vault-a" class="studio-input" style="margin-top:4px">
-                ${vaults.map((v, i) => `<option value="${i}" ${i === fedVaultAIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                ${fedVaults.map((v, i) => `<option value="${i}" ${i === fedVaultAIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
               </select>
             </div>
             <div>
               <label class="section-label" for="fed-vault-b">Secondary Tree (B)</label>
               <select id="fed-vault-b" class="studio-input" style="margin-top:4px">
-                ${vaults.map((v, i) => `<option value="${i}" ${i === fedVaultBIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+                ${fedVaults.map((v, i) => `<option value="${i}" ${i === fedVaultBIdx ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -376,7 +414,7 @@ export function renderTreeSwitcherModal({
                             <span style="color:var(--ink-secondary)">A: <code>${esc(c.leftValue)}</code></span><br/>
                             <span style="color:var(--ink-secondary)">B: <code>${esc(c.rightValue)}</code></span>
                           </div>
-                          <select class="studio-input" data-conflict-field="${esc(c.field)}" style="width:175px;height:30px;font-size:11.5px">
+                          <select class="studio-input" data-conflict-field="${esc(c.field)}" style="width:185px;font-size:11.5px">
                             <option value="" ${!ov ? 'selected' : ''}>Use Policy Default</option>
                             <option value="left" ${ov === 'left' ? 'selected' : ''}>Keep ${esc(vA.label.slice(0, 18))}</option>
                             <option value="right" ${ov === 'right' ? 'selected' : ''}>Keep ${esc(vB.label.slice(0, 18))}</option>
@@ -393,11 +431,11 @@ export function renderTreeSwitcherModal({
         paneHtml = `
           <div class="util-card">
             <h3>🧬 Stitch Vaults in Local Memory (Anchor &amp; Conflict Controls)</h3>
-            <p>Pick an anchor node pairing between two trees and choose how they connect and resolve conflicting info. Edits always route strictly back to each node's owning vault.</p>
+            <p>Pick an anchor node pairing between two trees and choose how they connect and resolve conflicting info. Shared spouses, children &amp; pets deduplicate automatically, and edits route strictly back to each node's owning vault.</p>
             ${existingBridges.length > 0 ? `<div class="rel-chips" style="margin-bottom:8px">
               ${existingBridges.map((b, i) => {
-                const lRes = resolveBridgeEndpoint(b.left, vaults);
-                const rRes = resolveBridgeEndpoint(b.right, vaults);
+                const lRes = resolveBridgeEndpoint(b.left, fedVaults);
+                const rRes = resolveBridgeEndpoint(b.right, fedVaults);
                 const lTxt = lRes.person ? displayName(lRes.person, false) : b.left;
                 const rTxt = rRes.person ? displayName(rRes.person, false) : b.right;
                 const typeTag = REL_LABELS[b.type || 'same_person'] || b.type;
@@ -432,8 +470,8 @@ export function renderTreeSwitcherModal({
             ${conflictSectionHtml}
             <div class="util-actions" style="margin-top:10px">
               <button id="fed-join-btn" class="btn-pill btn-pill-primary" type="button">✨ View Unified Joined Tree</button>
-              <button id="fed-branch-new" class="btn-pill btn-pill-secondary" type="button">🌱 Branch Another Tree</button>
-              <button id="fed-add-ged" class="btn-pill btn-pill-secondary" type="button">+ Load Another .GED</button>
+              <button id="fed-add-ged" class="btn-pill btn-pill-secondary" type="button">+ Add Another Tree</button>
+              <button id="fed-branch-new" class="btn-pill btn-pill-secondary" type="button">🌱 Branch Subtree</button>
             </div>
           </div>
         `;
@@ -461,7 +499,7 @@ export function renderTreeSwitcherModal({
                   <span class="sev-pill ${m.role === 'admin' ? 'sev-info' : ''}">${esc((m.role || 'contributor').toUpperCase())}</span>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                  <select class="studio-input member-person-sel" data-member-email="${esc(m.email)}" data-member-idx="${idx}" style="flex:1;min-width:190px;height:30px;font-size:12px">
+                  <select class="studio-input member-person-sel" data-member-email="${esc(m.email)}" data-member-idx="${idx}" style="flex:1;min-width:190px;font-size:12px">
                     <option value="">Link to person in tree…</option>
                     ${m.personId ? `<option value="${esc(m.personId)}" selected>${esc(linkedLabel)}</option>` : ''}
                   </select>
@@ -544,7 +582,7 @@ export function renderTreeSwitcherModal({
     root.innerHTML = `
       <div class="seg-control" style="margin-bottom:10px;grid-template-columns:repeat(${showAdminTab ? 3 : 2}, minmax(0, 1fr))">
         <button class="seg-btn ${activeTab === 'vaults' ? 'active' : ''}" data-vtab="vaults" type="button">Trees &amp; Vaults</button>
-        <button class="seg-btn ${activeTab === 'federate' ? 'active' : ''}" data-vtab="federate" type="button">Join Trees (${vaults.length})</button>
+        <button class="seg-btn ${activeTab === 'federate' ? 'active' : ''}" data-vtab="federate" type="button">Join Trees (${fedVaults.length})</button>
         ${showAdminTab ? `<button class="seg-btn ${activeTab === 'members' ? 'active' : ''}" data-vtab="members" type="button">Family Group &amp; Invites</button>` : ''}
       </div>
       ${paneHtml}
@@ -583,9 +621,9 @@ export function renderTreeSwitcherModal({
       });
     });
 
-    if (activeTab === 'federate' && vaults.length >= 2) {
-      const vA = vaults[fedVaultAIdx];
-      const vB = vaults[fedVaultBIdx];
+    if (activeTab === 'federate' && fedVaults.length >= 2) {
+      const vA = fedVaults[fedVaultAIdx];
+      const vB = fedVaults[fedVaultBIdx];
       const suggestions = suggestBridgeAnchors(vA.tree, vB.tree, 5);
 
       root.querySelector('#fed-vault-a')?.addEventListener('change', (e) => {
@@ -673,6 +711,62 @@ export function renderTreeSwitcherModal({
     root.querySelectorAll('[data-pick-vault]').forEach(btn => {
       btn.addEventListener('click', () => { closeModal(); onSelectVault(btn.dataset.pickVault); });
     });
+    root.querySelectorAll('[data-host-local]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const vid = btn.dataset.hostLocal;
+        registry.setActive(vid);
+        launchUnified({
+          initialSource: 'prefill',
+          initialSourceVaultId: vid,
+          initialBranchMode: 'entire_tree',
+          preferCloud: true,
+        });
+      });
+    });
+    root.querySelectorAll('[data-pets-local]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const vid = btn.dataset.petsLocal;
+        registry.setActive(vid);
+        onSelectVault?.(vid);
+        launchUnified({ initialSource: 'sheet' });
+      });
+    });
+    root.querySelectorAll('[data-remove-local]').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const vid = btn.dataset.removeLocal;
+        const wasActive = active?.id === vid;
+        await registry.removeLocalVault(vid);
+        onBridgesChanged?.();
+        if (registry.listVaults().length === 0) {
+          const demo = await registry.loadDemoVault();
+          if (demo) onSelectVault?.(demo.id);
+        } else if (wasActive) {
+          const next = registry.getActive();
+          if (next) onSelectVault?.(next.id);
+        }
+        draw();
+        showToast('Removed browser-cached tree.');
+      });
+    });
+    root.querySelectorAll('[data-hide-demo]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = registry.hideDemoVault();
+        if (next && active?.id === 'shire-demo') onSelectVault?.(next.id);
+        else onBridgesChanged?.();
+        draw();
+        showToast('Hidden public LOTR Demo from your personal workspace.');
+      });
+    });
+    root.querySelector('#ts-show-demo')?.addEventListener('click', async () => {
+      const demo = await registry.showDemoVault({ activate: false });
+      onBridgesChanged?.();
+      draw();
+      if (demo) showToast('Restored The Shire (LOTR Demo) to Loaded Trees.');
+    });
     root.querySelectorAll('[data-unlock-private]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const vid = btn.dataset.unlockPrivate;
@@ -681,18 +775,14 @@ export function renderTreeSwitcherModal({
         await onUnlockPrivateVault?.(vid);
       });
     });
-    root.querySelector('#ts-branch-vault')?.addEventListener('click', () => {
-      if (onOpenBranchWizard) onOpenBranchWizard(null);
-    });
-    root.querySelector('#fed-branch-new')?.addEventListener('click', () => {
-      if (onOpenBranchWizard) onOpenBranchWizard(null);
-    });
-    root.querySelector('#ts-open-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
-    root.querySelector('#ts-sheet-import')?.addEventListener('click', () => { closeModal(); onOpenSheetImporter?.(); });
+    root.querySelector('#ts-branch-vault')?.addEventListener('click', () => launchUnified());
+    root.querySelector('#fed-branch-new')?.addEventListener('click', () => launchUnified({ initialSource: 'prefill' }));
+    root.querySelector('#ts-open-ged')?.addEventListener('click', () => launchUnified({ initialSource: 'ged' }));
+    root.querySelector('#ts-sheet-import')?.addEventListener('click', () => launchUnified({ initialSource: 'sheet' }));
     root.querySelector('#ts-ancestry-sync')?.addEventListener('click', () => { closeModal(); onOpenAncestrySync?.(); });
     root.querySelector('#ts-offline-zip')?.addEventListener('click', () => { closeModal(); onDownloadOfflineZip?.(); });
     root.querySelector('#ts-load-media')?.addEventListener('click', () => { closeModal(); onTriggerMediaFolder?.(); });
-    root.querySelector('#fed-add-ged')?.addEventListener('click', () => { closeModal(); onTriggerUpload(); });
+    root.querySelector('#fed-add-ged')?.addEventListener('click', () => launchUnified({ initialSource: 'sheet' }));
     root.querySelector('#ts-remote-load')?.addEventListener('click', async () => {
       const url = root.querySelector('#ts-remote-url')?.value.trim();
       if (!url) { showToast('Enter a vault URL or GitHub repo URL.'); return; }
@@ -709,46 +799,10 @@ export function renderTreeSwitcherModal({
       renderNewVaultWizard({ registry, openModal, showToast });
     });
 
-    // Sample Friend / Extended Subtree for testing RAM-only Federation + Conflict Resolution immediately!
-    root.querySelector('#fed-load-sample')?.addEventListener('click', () => {
-      const sampleExt = `0 HEAD
-1 SOUR Rivendell & Fellowship Chronicle
-2 _TREE Rivendell Friends & Extended Subtree
-1 GEDC
-2 VERS 5.5.1
-0 @F_E1@ FAM
-1 HUSB @E2@
-1 CHIL @E1@
-0 @E1@ INDI
-1 NAME Frodo /Baggins/
-1 SEX M
-1 BIRT
-2 DATE 22 Sep 1368
-2 PLAC Brandy Hall, Buckland, The Shire
-1 RESI
-2 PLAC Rivendell, Eriador
-1 EVEN Joined the Fellowship of the Ring at Elrond's Council
-2 DATE 25 Oct 1418
-2 PLAC Rivendell, Gondor
-1 FAMC @F_E1@
-0 @E2@ INDI
-1 NAME Elrond /Half-elven/
-1 SEX M
-1 OCCU Lord of Rivendell (Honorary Mentor)
-1 FAMS @F_E1@
-0 TRLR`;
-      registry.addLocalGedcom(sampleExt, 'rivendell-friends.ged', 'Rivendell Friends (Private Subtree)');
-      fedLeftVal = '';
-      fedRightVal = '';
-      fedOverrides = {};
-      draw();
-      showToast('Loaded sample subtree! Suggested anchor & conflict preview ready below.');
-    });
-
     root.querySelector('#fed-join-btn')?.addEventListener('click', () => {
       const left = root.querySelector('#fed-left')?.value || fedLeftVal;
       const right = root.querySelector('#fed-right')?.value || fedRightVal;
-      const ids = vaults.map(v => v.id);
+      const ids = fedVaults.map(v => v.id);
       if (left && right) {
         registry.addBridge({
           left,
@@ -926,300 +980,25 @@ export function renderBranchVaultWizard({
   showToast,
   onActivatedNewVault,
   onActivateFederatedTree,
-  onBridgesChanged,
+  onUnlockPrivateVault,
+  onSignedInSync,
 }) {
   const active = registry.getActive();
-  const tree = active?.tree;
-  if (!tree || tree.list.length === 0) {
-    showToast('Load a family tree first to branch from a person node.');
-    return;
-  }
-
-  let anchorId = (anchorPersonId && tree.individuals.has(anchorPersonId))
-    ? anchorPersonId
-    : (tree.defaultRootId || tree.list[0].id);
-  let branchMode = 'own_lineage';
-  let includeAncestorSiblings = true;
-  let includeCoParentsAsStubs = true;
-  let autoBridge = true;
-
-  const anchorPerson = () => tree.individuals.get(anchorId) || tree.list[0];
-  const defaultTitleFor = (p) => {
-    const surname = (p?.surname || '').trim();
-    const given = (p?.preferredName || p?.given || 'Family').trim();
-    return surname ? `${surname} Family Archive` : `${given}'s Family Tree`;
-  };
-
-  let customTitle = defaultTitleFor(anchorPerson());
-  let customRepo = slugifyVaultId(customTitle, 'family-archive');
-  let customAdmins = bridgeClient?.profile?.email || '';
-  let customInvites = '';
-  let existingRepo = '';
-  let userGhToken = '';
-  let statusBanner = '';
-  let createdResult = null;
-
-  openModal(
-    '🌱 Start & Pre-Fill a New Family Tree',
-    'Branch an independent family archive from any person — with zero extended-lineage leakage — and auto-link it in your workspace.',
-    '<div id="branch-wizard-root"></div>'
-  );
-
-  const root = document.getElementById('branch-wizard-root');
-  const canTryCloud = Boolean(bridgeClient?.isConfigured() && bridgeClient?.idToken);
-
-  function draw() {
-    const p = anchorPerson();
-    const pName = p ? displayName(p, false) : anchorId;
-    const stats = previewSubtreeExtraction(tree, anchorId, {
-      mode: branchMode,
-      includeAncestorSiblings,
-      includeCoParentsAsStubs,
-    });
-    const modeInfo = BRANCH_MODES[branchMode] || BRANCH_MODES.own_lineage;
-
-    if (createdResult) {
-      root.innerHTML = `
-        <div class="util-card" style="border-color:var(--accent)">
-          <h3>✅ Created &amp; Linked “${esc(createdResult.title)}”</h3>
-          <p>${esc(createdResult.summary)}</p>
-          ${createdResult.repoUrl ? `<p style="font-size:12px">Private Repository: <a href="${esc(createdResult.repoUrl)}" target="_blank" rel="noopener noreferrer">${esc(createdResult.repo)}</a></p>` : ''}
-          ${createdResult.bridged ? `<p style="font-size:12px;color:var(--accent)"><strong>🔗 Workspace Bridge Active:</strong> Linked <code>${esc(createdResult.bridge.left)}</code> ↔ <code>${esc(createdResult.bridge.right)}</code> — Mom’s/partner’s repo stays 100% separate while you can view both trees joined!</p>` : ''}
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            ${createdResult.canFederate ? `<button id="bw-open-unified" class="btn-pill btn-pill-primary" type="button">🧬 View Both Trees Joined Now</button>` : ''}
-            <button id="bw-open-new" class="btn-pill ${createdResult.canFederate ? 'btn-pill-secondary' : 'btn-pill-primary'}" type="button">Open “${esc(createdResult.title)}”</button>
-            <button id="bw-done" class="btn-pill btn-pill-secondary" type="button">Done</button>
-          </div>
-        </div>
-      `;
-      root.querySelector('#bw-open-unified')?.addEventListener('click', () => {
-        const joined = registry.getFederatedView(registry.listVaults().map(v => v.id));
-        closeModal?.();
-        if (joined && onActivateFederatedTree) {
-          onActivateFederatedTree(joined);
-          showToast(`Unified ${registry.listVaults().length} trees in local RAM (${joined.stats.people} people)!`);
-        }
-      });
-      root.querySelector('#bw-open-new')?.addEventListener('click', () => {
-        closeModal?.();
-        if (createdResult.entry && onActivatedNewVault) onActivatedNewVault(createdResult.entry);
-      });
-      root.querySelector('#bw-done')?.addEventListener('click', () => closeModal?.());
-      return;
-    }
-
-    const modeOptions = Object.values(BRANCH_MODES).map(m => `
-      <label class="audit-row ${m.id === branchMode ? 'vault-active' : ''}" style="cursor:pointer;align-items:flex-start;gap:10px">
-        <input type="radio" name="bw-mode" value="${m.id}" ${m.id === branchMode ? 'checked' : ''} style="margin-top:3px" />
-        <div style="flex:1">
-          <strong>${esc(m.label)}</strong>
-          <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px">${esc(m.description)}</div>
-        </div>
-      </label>
-    `).join('');
-
-    root.innerHTML = `
-      <div class="panel-section">
-        <label class="section-label" for="bw-anchor">1. Start &amp; Pre-Fill From Person</label>
-        <select id="bw-anchor" class="studio-input">
-          <option value="${esc(anchorId)}" selected>${esc(pName)}</option>
-        </select>
-      </div>
-
-      <div class="panel-section">
-        <div class="section-label">2. Choose Which Family Data to Pre-Fill</div>
-        <div class="audit-list" style="gap:6px">${modeOptions}</div>
-        <div class="rel-chips" style="margin-top:8px">
-          <label class="rel-chip" style="cursor:pointer">
-            <input id="bw-anc-sibs" type="checkbox" ${includeAncestorSiblings ? 'checked' : ''} />
-            <span>Include aunts, uncles &amp; cousins on ${esc(p?.given || 'their')} side</span>
-          </label>
-          <label class="rel-chip" style="cursor:pointer">
-            <input id="bw-coparents" type="checkbox" ${includeCoParentsAsStubs ? 'checked' : ''} />
-            <span>Keep co-parents as leaf names only (excludes their extended tree)</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="util-card" style="background:var(--accent-soft);border-color:var(--glass-border-strong)">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <strong>📊 Live Pre-Fill Preview (${esc(modeInfo.shortLabel)})</strong>
-          <span class="sev-pill sev-info">${stats.people} people · ${stats.families} families</span>
-        </div>
-        <div style="font-size:12px;color:var(--ink-secondary);margin-top:4px">
-          Pre-fills <strong>${stats.people}</strong> people (${stats.portraits} portraits, ${stats.stories} stories, ${stats.pets} pets, ${stats.works} works)${stats.stubs > 0 ? `, including ${stats.stubs} leaf co-parent link(s)` : ''}.
-          Cleanly excludes <strong>${stats.excludedPeople.toLocaleString()}</strong> people from unrelated branches.
-        </div>
-      </div>
-
-      <div class="kinship-grid">
-        <div class="panel-section" style="margin:0">
-          <label class="section-label" for="bw-title">3. New Tree Title</label>
-          <input id="bw-title" class="studio-input" type="text" value="${esc(customTitle)}" />
-        </div>
-        <div class="panel-section" style="margin:0">
-          <label class="section-label" for="bw-repo">Private Repo / Vault Slug</label>
-          <input id="bw-repo" class="studio-input" type="text" value="${esc(customRepo)}" />
-        </div>
-      </div>
-
-      <div class="kinship-grid">
-        <div class="panel-section" style="margin:0">
-          <label class="section-label" for="bw-admins">Vault Admins (comma-separated emails)</label>
-          <input id="bw-admins" class="studio-input" type="text" value="${esc(customAdmins)}" placeholder="mom@example.com, you@example.com" />
-        </div>
-        <div class="panel-section" style="margin:0">
-          <label class="section-label" for="bw-invites">Initial Invites (Contributors, optional)</label>
-          <input id="bw-invites" class="studio-input" type="text" value="${esc(customInvites)}" placeholder="sister@example.com, cousin@example.com" />
-        </div>
-      </div>
-
-      <label class="rel-chip" style="cursor:pointer;margin-top:6px">
-        <input id="bw-autobridge" type="checkbox" ${autoBridge ? 'checked' : ''} />
-        <span><strong>🔗 Auto-Link to “${esc(active?.label || 'Current Tree')}” in My Workspace</strong> — keeps repos 100% separate while letting you view both joined!</span>
-      </label>
-
-      ${canTryCloud ? `
-        <details style="margin-top:6px">
-          <summary style="font-size:12px;color:var(--ink-secondary);cursor:pointer">⚙️ Optional GitHub Repo Settings (existing empty repo or custom GitHub token)</summary>
-          <div class="kinship-grid" style="margin-top:6px">
-            <input id="bw-existing-repo" class="studio-input" type="text" value="${esc(existingRepo)}" placeholder="Optional existing empty repo (owner/repo)" />
-            <input id="bw-gh-token" class="studio-input" type="password" value="${esc(userGhToken)}" placeholder="Optional 1-time GitHub PAT (never stored)" />
-          </div>
-        </details>
-      ` : ''}
-
-      ${statusBanner ? `<div class="ws-alert" role="alert" style="margin-top:8px">${statusBanner}</div>` : ''}
-
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-        ${canTryCloud ? `<button id="bw-create-cloud" class="btn-pill btn-pill-primary" type="button">🚀 Create Private Repo &amp; Link</button>` : ''}
-        <button id="bw-create-local" class="btn-pill ${canTryCloud ? 'btn-pill-secondary' : 'btn-pill-primary'}" type="button">⚡ Open Branched Tree Locally &amp; Link Now</button>
-        <button id="bw-download-ged" class="btn-pill btn-pill-secondary" type="button">📦 Download Branched .GED</button>
-      </div>
-    `;
-
-    const anchorSel = root.querySelector('#bw-anchor');
-    if (anchorSel) {
-      enhancePersonSelect(anchorSel, tree.list, {
-        placeholder: 'Type any person’s full name to start from…',
-        allowClear: false,
-        onSelect: (pid) => {
-          if (!pid || !tree.individuals.has(pid)) return;
-          anchorId = pid;
-          customTitle = defaultTitleFor(tree.individuals.get(pid));
-          customRepo = slugifyVaultId(customTitle, 'family-archive');
-          statusBanner = '';
-          draw();
-        },
-      });
-    }
-
-    root.querySelectorAll('input[name="bw-mode"]').forEach(r => {
-      r.addEventListener('change', () => { branchMode = r.value; draw(); });
-    });
-    root.querySelector('#bw-anc-sibs')?.addEventListener('change', e => { includeAncestorSiblings = e.target.checked; draw(); });
-    root.querySelector('#bw-coparents')?.addEventListener('change', e => { includeCoParentsAsStubs = e.target.checked; draw(); });
-    root.querySelector('#bw-autobridge')?.addEventListener('change', e => { autoBridge = e.target.checked; });
-    root.querySelector('#bw-title')?.addEventListener('input', e => {
-      customTitle = e.target.value;
-      const slugEl = root.querySelector('#bw-repo');
-      if (slugEl) {
-        customRepo = slugifyVaultId(customTitle, 'family-archive');
-        slugEl.value = customRepo;
-      }
-    });
-    root.querySelector('#bw-repo')?.addEventListener('input', e => { customRepo = e.target.value; });
-    root.querySelector('#bw-admins')?.addEventListener('input', e => { customAdmins = e.target.value; });
-    root.querySelector('#bw-invites')?.addEventListener('input', e => { customInvites = e.target.value; });
-    root.querySelector('#bw-existing-repo')?.addEventListener('input', e => { existingRepo = e.target.value; });
-    root.querySelector('#bw-gh-token')?.addEventListener('input', e => { userGhToken = e.target.value; });
-
-    const buildCurrentBundle = () => {
-      const admins = customAdmins.split(',').map(s => s.trim().toLowerCase()).filter(s => s.includes('@'));
-      const invites = customInvites.split(',').map(s => s.trim().toLowerCase()).filter(s => s.includes('@')).map(email => ({ email, role: 'contributor' }));
-      return extractSubtreeVaultBundle(tree, anchorId, {
-        mode: branchMode,
-        includeAncestorSiblings,
-        includeCoParentsAsStubs,
-        title: customTitle.trim() || defaultTitleFor(anchorPerson()),
-        vaultId: slugifyVaultId(customRepo || customTitle, 'family-archive'),
-        sourceVaultId: active?.id || tree.meta?.vaultId || 'local',
-        admins,
-        invites,
-      });
-    };
-
-    root.querySelector('#bw-create-local')?.addEventListener('click', () => {
-      const bundle = buildCurrentBundle();
-      const entry = registry.addBranchedVault(bundle, { activate: false, autoBridge });
-      if (autoBridge) onBridgesChanged?.();
-      createdResult = {
-        title: bundle.title,
-        summary: `Pre-filled ${bundle.stats.people} people & ${bundle.stats.families} families from ${pName} inside your browser workspace.`,
-        bridged: autoBridge,
-        bridge: bundle.suggestedBridge,
-        canFederate: registry.listVaults().length >= 2,
-        entry,
-      };
-      draw();
-      showToast(`Created branched tree "${bundle.title}"!`);
-    });
-
-    root.querySelector('#bw-create-cloud')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const bundle = buildCurrentBundle();
-      btn.disabled = true;
-      btn.textContent = 'Creating private repo & seeding…';
-      statusBanner = '';
-      try {
-        const admins = bundle.manifest.access.admins || [];
-        const invites = (bundle.manifest.access.invitedContributors || []).map(email => ({ email, role: 'contributor' }));
-        const res = await bridgeClient.createPrivateVault({
-          vaultId: bundle.vaultId,
-          title: bundle.title,
-          repoName: bundle.vaultId,
-          existingRepo: existingRepo.trim(),
-          admins,
-          invites,
-          repoFiles: bundle.repoFiles,
-        }, userGhToken.trim());
-
-        // Refresh user's cloud profile so the brand-new private vault appears immediately!
-        try { await bridgeClient.getMe(); } catch {}
-        const entry = registry.addBranchedVault(bundle, { activate: false, autoBridge });
-        if (entry) {
-          entry.kind = 'private';
-          entry.sourceUrl = bridgeClient.vaultFileBaseUrl(res.vaultId);
-        }
-        if (autoBridge) onBridgesChanged?.();
-
-        createdResult = {
-          title: res.title || bundle.title,
-          repo: res.repo,
-          repoUrl: res.repoUrl,
-          summary: `Created private GitHub repo ${res.repo}, seeded ${res.committedFiles} files (${bundle.stats.people} people, ${bundle.stats.portraits} portraits), and registered ${res.members?.length || 1} allowlisted family member(s)!`,
-          bridged: autoBridge,
-          bridge: bundle.suggestedBridge,
-          canFederate: registry.listVaults().length >= 2,
-          entry,
-        };
-        draw();
-        showToast(`Created private vault "${res.title}" & linked it to your workspace!`);
-      } catch (err) {
-        statusBanner = `<strong>Private repo step could not complete:</strong> ${esc(err.message)}<br><span style="font-size:11.5px">Tip: Click <strong>⚡ Open Branched Tree Locally &amp; Link Now</strong> to start using &amp; joining both trees immediately, or supply an empty GitHub repo / repo-creation token under ⚙️ Optional GitHub Repo Settings above.</span>`;
-        draw();
-      }
-    });
-
-    root.querySelector('#bw-download-ged')?.addEventListener('click', () => {
-      const bundle = buildCurrentBundle();
-      downloadText(bundle.gedcom, `${bundle.vaultId}.ged`, 'text/plain;charset=utf-8');
-      downloadText(JSON.stringify(bundle.manifest, null, 2) + '\n', `${bundle.vaultId}.manifest.json`, 'application/json');
-      showToast(`Downloaded ${bundle.vaultId}.ged (${bundle.stats.people} people) + manifest!`);
-    });
-  }
-
-  draw();
+  const isDemo = isDemoVaultEntry(active);
+  return openUnifiedNewTreeModal({
+    registry,
+    bridgeClient,
+    openModal,
+    closeModal,
+    showToast,
+    onActivatedVault: onActivatedNewVault,
+    onActivateFederatedTree,
+    onUnlockPrivateVault,
+    onSignedInSync,
+    initialSource: (anchorPersonId && !isDemo) ? 'prefill' : 'sheet',
+    initialAnchorId: (!isDemo && anchorPersonId) ? anchorPersonId : '',
+    initialSourceVaultId: (!isDemo && active) ? active.id : '',
+  });
 }
 
 export function renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }) {
@@ -1254,6 +1033,7 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
   );
   const all = [...storyItems, ...factItems, ...petItems, ...photoItems, ...tripItems];
   const hasBridge = Boolean(bridgeClient?.isConfigured() && bridgeClient?.idToken);
+  const isVaultAdmin = resolveVaultRole(active, bridgeClient) === 'admin';
 
   openModal(
     `Draft Basket & PR Queue (${count} Pending Edit${count === 1 ? '' : 's'})`,
@@ -1261,7 +1041,7 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
     `
       ${all.length ? `<ul class="source-list" style="font-size:13px">${all.join('')}</ul>` : '<p style="margin:0;color:var(--ink-secondary)">No pending local edits yet. Click any person in the tree and tap <strong>+ Memory</strong> to contribute!</p>'}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        ${hasBridge && count > 0 ? `<button id="db-submit-pr" class="btn-pill btn-pill-primary" type="button">Submit Pull Request for Review</button>` : ''}
+        ${hasBridge && count > 0 ? `<button id="db-submit-pr" class="btn-pill btn-pill-primary" type="button">${isVaultAdmin ? '⚡ Publish Edits to Private Vault' : 'Submit Pull Request for Review'}</button>` : ''}
         <button id="db-export-ged" class="btn-pill ${hasBridge && count > 0 ? 'btn-pill-secondary' : 'btn-pill-primary'}" type="button">Export Merged .GED File</button>
         <button id="db-export-patch" class="btn-pill btn-pill-secondary" type="button" ${count === 0 ? 'disabled' : ''}>Download PR Patch (.json)</button>
       </div>
@@ -1271,9 +1051,11 @@ export function renderDraftBasketModal({ registry, bridgeClient, openModal, show
   const slug = (active.id || 'family').replace(/[^a-z0-9-]+/gi, '-');
   document.getElementById('db-submit-pr')?.addEventListener('click', async () => {
     try {
-      showToast('Creating branch & incremental commits…');
-      const res = await bridgeClient.submitDraftPr(active.id, active.draft);
-      showToast(`Opened Pull Request #${res.prNumber} (${res.commitCount} commits) for Admin approval!`);
+      showToast(isVaultAdmin ? 'Publishing edits directly to private vault…' : 'Creating branch & incremental commits…');
+      const res = await bridgeClient.submitDraftPr(active.id, active.draft, { autoMerge: isVaultAdmin });
+      showToast(res?.merged
+        ? `✓ Published ${res.commitCount || count} edit(s) directly to ${active.label}!`
+        : `Opened Pull Request #${res.prNumber} (${res.commitCount} commits) for Admin approval!`);
     } catch (err) {
       showToast(`PR submission failed: ${err.message}`);
     }
@@ -1303,25 +1085,30 @@ export function renderAddContributionModal({
   showToast,
 }) {
   const name = displayName(person, false);
-  const vault = activeVault || registry.getActive();
+  const resolvedOwner = registry?.resolvePersonVault ? registry.resolvePersonVault(person.id) : null;
+  const vault = resolvedOwner?.vault || activeVault || registry.getActive();
+  const localPersonId = resolvedOwner?.localPersonId || person.id;
   const canShareLive = Boolean(
     bridgeClient?.isConfigured?.() &&
     bridgeClient?.idToken &&
     vault?.kind === 'private'
   );
   const vaultRole = resolveVaultRole(vault, bridgeClient);
-  const portraitPerm = resolvePortraitPermission(vault?.tree, person.id, {
+  const isVaultAdmin = vaultRole === 'admin';
+  const portraitPerm = resolvePortraitPermission(vault?.tree, localPersonId, {
     role: vaultRole,
     selfPersonId,
   });
   const signedInName = bridgeClient?.user?.displayName || bridgeClient?.profile?.name || '';
-  const primaryLabel = canShareLive ? '💌 Share with Family' : 'Save to This Tree';
+  const primaryLabel = canShareLive
+    ? (isVaultAdmin ? '⚡ Save & Publish to Family Vault' : '💌 Share with Family')
+    : 'Save to This Tree';
 
   openModal(
     `💌 Share a Memory for ${name}`,
     canShareLive
-      ? 'Add a memory, family lore, photo, or health note — tapping Share with Family sends it quietly to the family archive for quick approval.'
-      : 'Saved right away in your browser session (never uploaded without your consent).',
+      ? 'Add a memory, family lore, photo, or health note — saved directly to the private family archive.'
+      : 'Saved right away in your browser cache (never uploaded without your consent).',
     `
       <div class="seg-control" style="margin-bottom:6px;grid-template-columns:repeat(6, minmax(0, 1fr))">
         <button class="seg-btn ${initialTab === 'story' ? 'active' : ''}" data-ctab="story" type="button">Memory</button>
@@ -1349,14 +1136,16 @@ export function renderAddContributionModal({
     if (canShareLive && !forceLocalBatch) {
       if (btnEl) {
         btnEl.disabled = true;
-        btnEl.textContent = 'Sharing with family…';
+        btnEl.textContent = isVaultAdmin ? 'Publishing to private vault…' : 'Sharing with family…';
       }
       try {
-        await bridgeClient.submitDraftPr(vault.id, singleDraft);
+        const pr = await bridgeClient.submitDraftPr(vault.id, singleDraft, { autoMerge: isVaultAdmin });
         applyLocal(false);
         closeModal();
         onSaved();
-        showToast(`✓ Shared ${itemLabel} for ${name} with the family! An organizer will publish it shortly.`);
+        showToast(pr?.merged
+          ? `✓ Published ${itemLabel} for ${name} directly to ${vault.label}!`
+          : `✓ Shared ${itemLabel} for ${name} with the family! An organizer will publish it shortly.`);
         return;
       } catch {
         // Offline or network hiccup: gracefully stage locally so nothing is ever lost!
@@ -1570,7 +1359,7 @@ export function renderAddContributionModal({
         };
         await finalizeContribution({
           applyLocal: (stageInDraft) => registry.addDraftStory(person.id, payload, { stageInDraft }),
-          singleDraft: { stories: { [person.id]: [payload] } },
+          singleDraft: { stories: { [localPersonId]: [payload] } },
           itemLabel: category === 'family_lore' ? 'family lore' : 'memory',
           forceLocalBatch,
           btnEl,
@@ -1629,8 +1418,9 @@ export function renderAddContributionModal({
           btn.disabled = true;
           btn.textContent = 'Publishing portrait…';
           try {
-            await bridgeClient.publishDirectPortrait(vault.id, person.id, pickedPhotoDataUrl);
+            await bridgeClient.publishDirectPortrait(vault.id, localPersonId, pickedPhotoDataUrl);
             registry.setDraftPortrait(person.id, pickedPhotoDataUrl, { stageInDraft: false });
+            if (person.portraitDataUrl !== pickedPhotoDataUrl) person.portraitDataUrl = pickedPhotoDataUrl;
             closeModal();
             onSaved();
             showToast(`✓ Published new portrait for ${name} directly to ${vault.label}!`);
@@ -1644,8 +1434,11 @@ export function renderAddContributionModal({
         const handlePhotoSave = async (forceLocalBatch = false, btnEl = null) => {
           if (!pickedPhotoDataUrl) { showToast('Choose a photo first.'); return; }
           await finalizeContribution({
-            applyLocal: (stageInDraft) => registry.setDraftPortrait(person.id, pickedPhotoDataUrl, { stageInDraft }),
-            singleDraft: { portraits: { [person.id]: pickedPhotoDataUrl } },
+            applyLocal: (stageInDraft) => {
+              registry.setDraftPortrait(person.id, pickedPhotoDataUrl, { stageInDraft });
+              person.portraitDataUrl = pickedPhotoDataUrl;
+            },
+            singleDraft: { portraits: { [localPersonId]: pickedPhotoDataUrl } },
             itemLabel: portraitPerm.mode === 'suggest' ? 'portrait suggestion' : 'portrait photo',
             forceLocalBatch,
             btnEl,
@@ -1726,8 +1519,12 @@ export function renderAddContributionModal({
             if (prefVal) patchObj.preferredName = prefVal;
             if (nickVals.length > 0) patchObj.nicknames = nickVals;
             await finalizeContribution({
-              applyLocal: (stageInDraft) => registry.setDraftPreferredName(person.id, { preferredName: prefVal, nicknames: nickVals }, { stageInDraft }),
-              singleDraft: { patches: { [person.id]: patchObj } },
+              applyLocal: (stageInDraft) => {
+                registry.setDraftPreferredName(person.id, { preferredName: prefVal, nicknames: nickVals }, { stageInDraft });
+                if (prefVal) person.preferredName = prefVal;
+                if (nickVals.length) person.nicknames = nickVals;
+              },
+              singleDraft: { patches: { [localPersonId]: patchObj } },
               itemLabel: 'preferred name / nickname',
               forceLocalBatch,
               btnEl,
@@ -1752,7 +1549,7 @@ export function renderAddContributionModal({
             };
             await finalizeContribution({
               applyLocal: (stageInDraft) => registry.addDraftFact(person.id, fact, { stageInDraft }),
-              singleDraft: { patches: { [person.id]: { events: [fact] } } },
+              singleDraft: { patches: { [localPersonId]: { events: [fact] } } },
               itemLabel: label.toLowerCase(),
               forceLocalBatch,
               btnEl,
@@ -1842,7 +1639,7 @@ export function renderAddContributionModal({
         };
         await finalizeContribution({
           applyLocal: (stageInDraft) => registry.addDraftWork(person.id, work, { stageInDraft }),
-          singleDraft: { works: { [person.id]: [work] } },
+          singleDraft: { works: { [localPersonId]: [work] } },
           itemLabel: work.kind.toLowerCase(),
           forceLocalBatch,
           btnEl,
@@ -1935,8 +1732,8 @@ export function renderAddContributionModal({
         } : null;
 
         const singleDraft = {};
-        if (extracted.length > 0) singleDraft.patches = { [person.id]: { events: extracted } };
-        if (storyPayload) singleDraft.stories = { [person.id]: [storyPayload] };
+        if (extracted.length > 0) singleDraft.patches = { [localPersonId]: { events: extracted } };
+        if (storyPayload) singleDraft.stories = { [localPersonId]: [storyPayload] };
 
         await finalizeContribution({
           applyLocal: (stageInDraft) => {
@@ -2004,7 +1801,7 @@ export function renderAddContributionModal({
           name: pname,
           species: pane.querySelector('#cf-species').value.trim() || 'Pet',
           dates: pane.querySelector('#cf-dates').value.trim(),
-          owners: [person.id],
+          owners: [localPersonId],
           story: pane.querySelector('#cf-story').value.trim(),
           photoDataUrl: pickedPetPhotoDataUrl || '',
         };

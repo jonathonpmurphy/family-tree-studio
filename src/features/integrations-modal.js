@@ -24,6 +24,8 @@ import {
   exportHouseholdsToGoogleSheet,
   importTripsFromGoogleCalendar,
   importBirthdaysFromGoogleCalendar,
+  matchCalendarBirthdaysToTree,
+  formatBirthdayGedcomDate,
   exportBirthdaysStarterSheetCsv,
   exportBirthdaysToGoogleSheet,
   openGoogleDrivePicker,
@@ -31,6 +33,7 @@ import {
   buildKeepsakeDocContent,
   buildHouseholdSheetRows,
 } from '../integrations/google-workspace.js';
+import { displayName } from '../core/gedcom-parser.js';
 import { formatFeedbackMarkdown } from '../core/feedback-capture.js';
 
 function esc(s) {
@@ -110,6 +113,7 @@ export function openWorkspaceConfirmDialog({ title, actionSummary, targetTitle, 
 export function renderIntegrationsModal({
   tree,
   rootId,
+  selfPersonId = '',
   registry,
   bridgeClient,
   initialTab = 'account',
@@ -133,6 +137,9 @@ export function renderIntegrationsModal({
   let bdayLoading = false;
   let bdayFilter = 'missing'; // 'missing' | 'mismatches' | 'notInTree' | 'matched'
   let bdayNotInTreeOnlyFamily = false;
+  let bdaySelfPersonId = selfPersonId || '';
+  let bdayCustomCalSelection = false;
+  const bdaySelectedCalIds = new Set();
   const bdayCheckedIds = new Set();
   const bdayDateOverrides = new Map();
   let openPrs = null; // null = not fetched yet, [] = empty, [...] = list
@@ -142,6 +149,7 @@ export function renderIntegrationsModal({
   let feedbackError = '';
   let loadingFeedback = false;
   let feedbackFilter = 'open'; // 'open' | 'all'
+  let feedbackInboxScope = 'vault'; // 'vault' | 'app'
   const feedbackBlobUrls = new Map(); // path -> objectURL
   let memberVaults = bridgeClient?.profile?.vaults || [];
 
@@ -173,12 +181,16 @@ export function renderIntegrationsModal({
 
   async function refreshFeedbackInbox() {
     const active = registry.getActive();
-    if (!bridgeClient?.isConfigured() || !bridgeClient.idToken || !active) return;
+    if (!bridgeClient?.isConfigured() || !bridgeClient.idToken) return;
+    const useAppScope = feedbackInboxScope === 'app' || !active || active.kind === 'demo' || active.kind === 'local';
+    if (useAppScope && feedbackInboxScope !== 'app') feedbackInboxScope = 'app';
     loadingFeedback = true;
     feedbackError = '';
     draw();
     try {
-      const data = await bridgeClient.listFeedback(active.id);
+      const data = feedbackInboxScope === 'app'
+        ? await bridgeClient.listAppFeedback()
+        : await bridgeClient.listFeedback(active.id);
       feedbackItems = Array.isArray(data?.items) ? data.items : [];
     } catch (err) {
       feedbackItems = [];
@@ -186,7 +198,7 @@ export function renderIntegrationsModal({
     } finally {
       loadingFeedback = false;
       draw();
-      hydrateFeedbackScreenshots(active.id);
+      if (feedbackInboxScope === 'vault' && active) hydrateFeedbackScreenshots(active.id);
     }
   }
 
@@ -375,11 +387,18 @@ export function renderIntegrationsModal({
                       </div>`;
                   }).join('')}</div>`;
 
+        const canViewVaultInbox = Boolean(activeVault && activeVault.kind === 'private' && activeMembership?.role === 'admin');
+        const effectiveScope = canViewVaultInbox ? feedbackInboxScope : 'app';
+
         feedbackInboxHtml = `
           <div class="util-card" style="margin-top:10px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <h3>💬 Admin Feedback Inbox${feedbackItems !== null ? ` (${openCount} open)` : ''}</h3>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                ${canViewVaultInbox ? `
+                  <button id="fb-scope-vault" class="btn-pill ${effectiveScope === 'vault' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px" title="Feedback submitted inside this private family vault">🔐 This Vault</button>
+                  <button id="fb-scope-app" class="btn-pill ${effectiveScope === 'app' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px" title="Feedback submitted on the public demo or Studio app repo">🛠️ Studio App</button>
+                ` : `<span class="sev-pill sev-info">🛠️ Studio App &amp; Demo Repo</span>`}
                 ${feedbackItems !== null ? `
                   <button id="fb-filter-open" class="btn-pill ${feedbackFilter === 'open' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px">Open (${openCount})</button>
                   <button id="fb-filter-all" class="btn-pill ${feedbackFilter === 'all' ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button" style="height:28px;font-size:11.5px">All (${list.length})</button>
@@ -430,10 +449,24 @@ export function renderIntegrationsModal({
         const checkedNotInTree = unmatchedVisible.filter(it => bdayCheckedIds.has(it.id));
         const exportTargets = checkedNotInTree.length > 0 ? checkedNotInTree : (bdayFilter === 'notInTree' ? unmatchedVisible : [...miss, ...unmatchedVisible]);
 
+        const allCals = Array.isArray(bdayAudit.allCalendars) && bdayAudit.allCalendars.length > 0
+          ? bdayAudit.allCalendars
+          : (bdayAudit.scannedCalendars || []).map(c => ({ ...c, selected: true, scanned: true }));
         const calSummary = (bdayAudit.scannedCalendars || [])
-          .filter(c => c.birthdayCount > 0 || c.primary)
-          .map(c => `${c.summary} (${c.birthdayCount})`)
+          .map(c => `${c.summary} (${c.birthdayCount ?? 0})`)
           .join(' · ');
+
+        const sortedPeopleOpts = (tree?.list || [])
+          .slice()
+          .sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)))
+          .map(p => `<option value="${esc(p.id)}" ${p.id === (bdayAudit.selfPersonId || bdaySelfPersonId) ? 'selected' : ''}>${esc(displayName(p, false))}</option>`)
+          .join('');
+
+        const assignPeopleOpts = (tree?.list || [])
+          .slice()
+          .sort((a, b) => displayName(a, false).localeCompare(displayName(b, false)))
+          .map(p => `<option value="${esc(p.id)}">${esc(displayName(p, false))}</option>`)
+          .join('');
 
         const rowsHtml = activeList.length === 0
           ? `<p style="font-size:12.5px;color:var(--ink-secondary);margin:8px 0">No items in this category.</p>`
@@ -443,13 +476,16 @@ export function renderIntegrationsModal({
               const showCheckbox = bdayFilter !== 'matched';
               const approxPill = it.isPartyOrApprox ? '<span class="sev-pill" title="Date came from a party, dinner, or Zoom invite — verify exact day">~Approx</span>' : '';
               const yrNote = !it.year && !it.upgradedFromYearOnly ? '<span style="font-size:11px;color:var(--ink-muted)">(month/day)</span>' : '';
+              const calSubNote = it.personName && it.name.toLowerCase() !== it.personName.toLowerCase()
+                ? ` (cal: ${it.name}${it.relationLabel ? ` · ${it.relationLabel}` : ''})`
+                : (it.relationLabel ? ` (${it.relationLabel})` : '');
               return `
                 <div class="util-card" style="padding:9px 11px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <label style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:190px;cursor:${showCheckbox ? 'pointer' : 'default'}">
                     ${showCheckbox ? `<input type="checkbox" class="gcal-bday-chk" data-bday-id="${esc(it.id)}" ${checked ? 'checked' : ''} style="margin-top:3px" />` : ''}
                     <div style="min-width:0">
                       <strong style="font-size:13px">${esc(it.personName || it.name)}</strong>
-                      ${it.personName && it.name.toLowerCase() !== it.personName.toLowerCase() ? `<span style="font-size:11.5px;color:var(--ink-muted)"> (cal: ${esc(it.name)})</span>` : ''}
+                      ${calSubNote ? `<span style="font-size:11.5px;color:var(--ink-muted)">${esc(calSubNote)}</span>` : ''}
                       <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
                         <span>${esc(it.calendarLabel || 'Calendar')}</span>
                         ${it.treeBirthDisplay && bdayFilter !== 'notInTree' ? `<span>· Tree: <strong>${esc(it.treeBirthDisplay)}</strong></span>` : ''}
@@ -459,9 +495,17 @@ export function renderIntegrationsModal({
                       </div>
                     </div>
                   </label>
-                  ${bdayFilter === 'matched'
-                    ? `<span class="sev-pill sev-info">✓ ${esc(it.treeBirthDisplay || it.displayDate)}</span>`
-                    : `<input type="text" class="studio-input gcal-bday-date" data-bday-id="${esc(it.id)}" value="${esc(val)}" style="width:132px;height:30px;font-size:12px" aria-label="Birthday for ${esc(it.personName || it.name)}" placeholder="e.g. 11 Dec 1962" />`}
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    ${bdayFilter === 'notInTree' && assignPeopleOpts ? `
+                      <select class="studio-input gcal-bday-assign" data-bday-id="${esc(it.id)}" style="width:165px;padding:4px 8px;font-size:11.5px" aria-label="Link ${esc(it.name)} to relative in tree">
+                        <option value="">Link to relative…</option>
+                        ${assignPeopleOpts}
+                      </select>
+                    ` : ''}
+                    ${bdayFilter === 'matched'
+                      ? `<span class="sev-pill sev-info">✓ ${esc(it.treeBirthDisplay || it.displayDate)}</span>`
+                      : `<input type="text" class="studio-input gcal-bday-date" data-bday-id="${esc(it.id)}" value="${esc(val)}" style="width:136px;padding:5px 8px;font-size:12px" aria-label="Birthday for ${esc(it.personName || it.name)}" placeholder="e.g. 11 Dec 1962" />`}
+                  </div>
                 </div>`;
             }).join('')}</div>`;
 
@@ -470,10 +514,49 @@ export function renderIntegrationsModal({
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <div>
                 <h3 style="margin:0">🎂 Google Calendar Birthdays Found (${bdayAudit.totalFound})</h3>
-                <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px">Scanned: ${esc(calSummary || 'Primary Calendar')}</div>
+                <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px">
+                  ${bdayAudit.primaryAccountEmail ? `Account: <strong>${esc(bdayAudit.primaryAccountEmail)}</strong> · ` : ''}Scanned: ${esc(calSummary || 'Your Primary & Contacts Calendars')}
+                </div>
               </div>
-              <button id="ws-bday-clear" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">Close</button>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <button id="ws-bday-switch-acct" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px" title="Choose a different Google Calendar account">Switch Google Account</button>
+                <button id="ws-bday-clear" class="btn-pill btn-pill-secondary" type="button" style="height:28px;font-size:11.5px">Close</button>
+              </div>
             </div>
+
+            <!-- Interactive Calendar Chooser + Kinship Perspective Selector -->
+            <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(30,63,53,0.05);border:1px solid var(--glass-border);font-size:11.5px;color:var(--ink-secondary)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong style="color:var(--ink-primary)">📅 Choose Calendars to Scan (${(bdayAudit.scannedCalendars || []).length} of ${allCals.length} checked)</strong>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button id="ws-cal-only-mine" class="btn-pill btn-pill-secondary" type="button" style="height:24px;font-size:11px;padding:0 8px">Only My Personal</button>
+                  <button id="ws-cal-select-all" class="btn-pill btn-pill-secondary" type="button" style="height:24px;font-size:11px;padding:0 8px">Select All (${allCals.length})</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
+                ${allCals.map(c => {
+                  const isChecked = bdayCustomCalSelection ? bdaySelectedCalIds.has(c.id) : Boolean(c.selected);
+                  const tag = c.primary ? 'Primary' : c.isContacts ? 'Contacts' : c.isPersonal ? 'Mine' : 'Shared';
+                  const cntTxt = c.scanned ? ` (${c.birthdayCount ?? 0})` : '';
+                  return `
+                    <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:2px 6px;border-radius:6px;background:var(--glass-bg-subtle);border:1px solid var(--glass-border)">
+                      <input type="checkbox" class="ws-any-cal-cb" value="${esc(c.id)}" ${isChecked ? 'checked' : ''} />
+                      <span style="color:var(--ink-primary)">${esc(c.summary)}${esc(cntTxt)}</span>
+                      <small style="color:var(--ink-muted)">· ${tag}</small>
+                    </label>`;
+                }).join('')}
+              </div>
+              ${sortedPeopleOpts ? `
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:7px;border-top:1px solid var(--glass-border)">
+                  <span>👤 <strong>Resolve “Mom / Dad / Pap / Gram” relative to:</strong></span>
+                  <select id="ws-bday-self-person" class="studio-input" style="width:210px;padding:4px 8px;font-size:11.5px">
+                    <option value="">Auto-detect from Google account</option>
+                    ${sortedPeopleOpts}
+                  </select>
+                </div>
+              ` : ''}
+            </div>
+
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
               <button class="btn-pill ${bdayFilter === 'missing' ? 'btn-pill-primary' : 'btn-pill-secondary'} ws-bday-tab" data-btab="missing" type="button" style="height:28px;font-size:11.5px">New / Missing (${miss.length})</button>
               <button class="btn-pill ${bdayFilter === 'mismatches' ? 'btn-pill-primary' : 'btn-pill-secondary'} ws-bday-tab" data-btab="mismatches" type="button" style="height:28px;font-size:11.5px">Mismatches (${mism.length})</button>
@@ -483,7 +566,7 @@ export function renderIntegrationsModal({
             ${bdayFilter === 'notInTree' ? `
               <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--ink-secondary);cursor:pointer">
                 <input id="ws-bday-family-only" type="checkbox" ${bdayNotInTreeOnlyFamily ? 'checked' : ''} />
-                Show likely family surnames &amp; shared family calendars only (${unmatchedAll.filter(x => x.likelyFamily).length})
+                Show likely family surnames &amp; kinship titles only (${unmatchedAll.filter(x => x.likelyFamily).length})
               </label>` : ''}
             ${rowsHtml}
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center">
@@ -498,6 +581,8 @@ export function renderIntegrationsModal({
           </div>`;
       }
 
+      const starterUpgradeUrl = `https://console.cloud.google.com/welcome?project=${encodeURIComponent(projectId)}&utm_source=antigravity&utm_campaign=cloud_express_add_billing`;
+
       pane = `
         <div class="util-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -505,7 +590,7 @@ export function renderIntegrationsModal({
             <span class="${statusPillClass}">${esc(statusBadgeText)}</span>
           </div>
           <p>Click any Google app below to grant only the permission it needs via 1-click Google OAuth—no manual tokens or setup required. Permissions stay in tab memory and clear automatically on sign-out.</p>
-          ${wsAlert ? `<div class="ws-alert" role="alert">${esc(wsAlert)}</div>` : ''}
+          ${wsAlert ? `<div class="ws-alert" role="alert">${esc(wsAlert)}${/Starter Tier/i.test(wsAlert) ? ` <a class="ext-link" href="${esc(starterUpgradeUrl)}" target="_blank" rel="noopener noreferrer">Upgrade GCP Project ↗</a>` : ''}</div>` : ''}
           ${wsSuccess ? `<div class="ws-success"><strong>${esc(wsSuccess.label)}</strong> ${wsSuccess.url ? `<a class="ext-link" href="${esc(wsSuccess.url)}" target="_blank" rel="noopener noreferrer">Open in Google ↗</a>` : ''}</div>` : ''}
 
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
@@ -536,7 +621,7 @@ export function renderIntegrationsModal({
         <div class="util-grid" style="margin-top:10px">
           <div class="util-card">
             <h3>🎂 Family Birthdays ← Google Calendar</h3>
-            <p>Scans your primary &amp; shared Google Calendars (read-only) for birthdays, matches them against this tree, and stages missing dates or exports a Starter Sheet.</p>
+            <p>Scans your own primary &amp; Contacts Google Calendars (read-only) for birthdays—excluding other people’s shared calendars by default—and stages missing dates.</p>
             <div class="util-actions">
               <button id="ws-import-gcal-birthdays" class="btn-pill btn-pill-primary" type="button" ${bdayLoading ? 'disabled' : ''}>${bdayLoading ? 'Scanning Calendars…' : 'Scan Calendar Birthdays'}</button>
             </div>
@@ -589,8 +674,8 @@ export function renderIntegrationsModal({
             </div>
           </div>
           <div class="util-card">
-            <h3>🔍 Audit Apple / Google Contacts</h3>
-            <p>Compare your phone's <code>.vcf</code> or Google <code>.csv</code> against the family tree — then download an Enriched <code>.vcf</code> or stage missing facts in 1 tap!</p>
+            <h3>🔍 Audit Apple (.abbu / .vcf) &amp; Google Contacts</h3>
+            <p>Compare your Mac’s <code>.abbu</code> Contacts Archive, iPhone <code>.vcf</code>, or Google <code>.csv</code> against the family tree — 100% browser-local!</p>
             <div class="util-actions">
               <button id="qa-util-audit" class="btn-pill btn-pill-primary" type="button">Open Contacts Auditor</button>
             </div>
@@ -656,15 +741,25 @@ export function renderIntegrationsModal({
 
     root.querySelector('#pr-refresh-btn')?.addEventListener('click', refreshOpenPrs);
     root.querySelector('#fb-inbox-refresh')?.addEventListener('click', refreshFeedbackInbox);
+    root.querySelector('#fb-scope-vault')?.addEventListener('click', () => {
+      feedbackInboxScope = 'vault';
+      feedbackItems = null;
+      refreshFeedbackInbox();
+    });
+    root.querySelector('#fb-scope-app')?.addEventListener('click', () => {
+      feedbackInboxScope = 'app';
+      feedbackItems = null;
+      refreshFeedbackInbox();
+    });
     root.querySelector('#fb-filter-open')?.addEventListener('click', () => {
       feedbackFilter = 'open';
       draw();
-      if (activeVault) hydrateFeedbackScreenshots(activeVault.id);
+      if (feedbackInboxScope === 'vault' && activeVault) hydrateFeedbackScreenshots(activeVault.id);
     });
     root.querySelector('#fb-filter-all')?.addEventListener('click', () => {
       feedbackFilter = 'all';
       draw();
-      if (activeVault) hydrateFeedbackScreenshots(activeVault.id);
+      if (feedbackInboxScope === 'vault' && activeVault) hydrateFeedbackScreenshots(activeVault.id);
     });
     root.querySelectorAll('.fb-inbox-jump').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -696,11 +791,14 @@ export function renderIntegrationsModal({
     });
     root.querySelectorAll('.fb-inbox-toggle').forEach(btn => {
       btn.addEventListener('click', async () => {
-        if (!activeVault) return;
         const nextStatus = btn.dataset.nextStatus;
         btn.disabled = true;
         try {
-          await bridgeClient.updateFeedback(activeVault.id, btn.dataset.fbId, { status: nextStatus });
+          if (feedbackInboxScope === 'app') {
+            await bridgeClient.updateAppFeedback(btn.dataset.fbId, { status: nextStatus });
+          } else if (activeVault) {
+            await bridgeClient.updateFeedback(activeVault.id, btn.dataset.fbId, { status: nextStatus });
+          }
           showToast(nextStatus === 'resolved' ? '✅ Marked feedback resolved!' : '↺ Reopened feedback item.');
           await refreshFeedbackInbox();
         } catch (err) {
@@ -760,31 +858,48 @@ export function renderIntegrationsModal({
       revokeAccessToken();
       wsSuccess = null;
       bdayAudit = null;
+      bdayCustomCalSelection = false;
+      bdaySelectedCalIds.clear();
       showToast('Disconnected Google Workspace session.');
       draw();
     });
 
-    root.querySelector('#ws-import-gcal-birthdays')?.addEventListener('click', async () => {
+    const applyAuditSelectionDefaults = (res) => {
+      bdayAudit = res;
+      if (res.selfPersonId && !bdaySelfPersonId) bdaySelfPersonId = res.selfPersonId;
+      if (!bdayCustomCalSelection && Array.isArray(res.allCalendars)) {
+        bdaySelectedCalIds.clear();
+        for (const c of res.allCalendars) {
+          if (c.selected) bdaySelectedCalIds.add(c.id);
+        }
+      }
+      bdayCheckedIds.clear();
+      bdayDateOverrides.clear();
+      for (const it of res.missingInTree || []) {
+        if (!it.isPartyOrApprox) bdayCheckedIds.add(it.id);
+      }
+      bdayFilter = (res.missingInTree?.length || 0) > 0
+        ? 'missing'
+        : (res.mismatches?.length || 0) > 0
+          ? 'mismatches'
+          : (res.notInTree?.length || 0) > 0
+            ? 'notInTree'
+            : 'matched';
+    };
+
+    const executeBirthdayScan = async (scanOpts = {}) => {
       wsAlert = '';
       bdayLoading = true;
       draw();
       try {
-        const res = await importBirthdaysFromGoogleCalendar(tree);
-        bdayAudit = res;
-        bdayCheckedIds.clear();
-        bdayDateOverrides.clear();
-        for (const it of res.missingInTree || []) {
-          if (!it.isPartyOrApprox) bdayCheckedIds.add(it.id);
-        }
-        bdayFilter = (res.missingInTree?.length || 0) > 0
-          ? 'missing'
-          : (res.mismatches?.length || 0) > 0
-            ? 'mismatches'
-            : (res.notInTree?.length || 0) > 0
-              ? 'notInTree'
-              : 'matched';
+        const res = await importBirthdaysFromGoogleCalendar(tree, {
+          ...scanOpts,
+          selfPersonId: bdaySelfPersonId,
+          ...(bdayCustomCalSelection ? { calendarIds: Array.from(bdaySelectedCalIds) } : {}),
+        });
+        applyAuditSelectionDefaults(res);
         if (res.totalFound === 0) {
-          wsAlert = 'No birthday events were found across your Google Calendars.';
+          wsAlert = 'No birthday events were found in the checked calendar(s). Check additional calendars below if needed.';
         } else {
           showToast(`🎂 Found ${res.totalFound} birthday(s) across ${res.scannedCalendars.length} calendar(s)!`);
         }
@@ -794,6 +909,84 @@ export function renderIntegrationsModal({
         bdayLoading = false;
         draw();
       }
+    };
+
+    root.querySelector('#ws-import-gcal-birthdays')?.addEventListener('click', () => executeBirthdayScan());
+    root.querySelector('#ws-bday-switch-acct')?.addEventListener('click', () => {
+      revokeAccessToken();
+      bdayCustomCalSelection = false;
+      bdaySelectedCalIds.clear();
+      executeBirthdayScan({ prompt: 'select_account' });
+    });
+    root.querySelectorAll('.ws-any-cal-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        if (!bdayCustomCalSelection && bdayAudit?.allCalendars) {
+          bdaySelectedCalIds.clear();
+          for (const c of bdayAudit.allCalendars) {
+            if (c.selected) bdaySelectedCalIds.add(c.id);
+          }
+          bdayCustomCalSelection = true;
+        }
+        if (cb.checked) bdaySelectedCalIds.add(cb.value);
+        else bdaySelectedCalIds.delete(cb.value);
+        if (bdaySelectedCalIds.size === 0) {
+          showToast('Keep at least one calendar checked to scan.');
+          bdaySelectedCalIds.add(cb.value);
+          cb.checked = true;
+          return;
+        }
+        executeBirthdayScan();
+      });
+    });
+    root.querySelector('#ws-cal-only-mine')?.addEventListener('click', () => {
+      bdayCustomCalSelection = false;
+      bdaySelectedCalIds.clear();
+      executeBirthdayScan();
+    });
+    root.querySelector('#ws-cal-select-all')?.addEventListener('click', () => {
+      if (!bdayAudit?.allCalendars?.length) return;
+      bdayCustomCalSelection = true;
+      bdaySelectedCalIds.clear();
+      for (const c of bdayAudit.allCalendars) bdaySelectedCalIds.add(c.id);
+      executeBirthdayScan();
+    });
+    root.querySelector('#ws-bday-self-person')?.addEventListener('change', e => {
+      bdaySelfPersonId = e.target.value || '';
+      if (bdayAudit?.allBirthdays) {
+        const rematched = matchCalendarBirthdaysToTree(tree, bdayAudit.allBirthdays, {
+          selfPersonId: bdaySelfPersonId,
+          userEmail: bdayAudit.primaryAccountEmail || '',
+        });
+        applyAuditSelectionDefaults({ ...bdayAudit, ...rematched });
+        draw();
+      }
+    });
+    root.querySelectorAll('.gcal-bday-assign').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const pid = sel.value;
+        const bid = sel.dataset.bdayId;
+        if (!pid || !bid || !bdayAudit) return;
+        const targetP = tree?.individuals?.get?.(pid);
+        const idx = (bdayAudit.notInTree || []).findIndex(x => x.id === bid);
+        if (!targetP || idx < 0) return;
+        const [item] = bdayAudit.notInTree.splice(idx, 1);
+        const tb = targetP.birth?.date || null;
+        const mergedYear = tb?.year || item.year || null;
+        const proposedDate = formatBirthdayGedcomDate({ day: item.day, month: item.month, year: mergedYear });
+        const assigned = {
+          ...item,
+          personId: targetP.id,
+          personName: displayName(targetP, false),
+          treeBirthDisplay: tb?.display || 'Missing',
+          proposedDate,
+          upgradedFromYearOnly: Boolean(tb?.year && !tb?.month),
+        };
+        bdayAudit.missingInTree = [assigned, ...(bdayAudit.missingInTree || [])];
+        bdayCheckedIds.add(assigned.id);
+        bdayFilter = 'missing';
+        showToast(`Linked "${item.name}" → ${assigned.personName}!`);
+        draw();
+      });
     });
 
     root.querySelector('#ws-bday-clear')?.addEventListener('click', () => {

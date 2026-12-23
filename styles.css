@@ -1541,8 +1541,16 @@ body[data-theme="emerald"] .view-tab.active {
   color: var(--ink-primary);
   font-family: inherit;
   font-size: 13px;
+  line-height: 1.35;
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+select.studio-input {
+  min-height: 36px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  line-height: 1.25;
 }
 
 .studio-input:focus {

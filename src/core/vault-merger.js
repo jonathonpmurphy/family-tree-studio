@@ -555,15 +555,96 @@ function chooseConflictSide(field, leftVal, rightVal, policy = 'prefer_more_comp
   return specificityScore(rightVal) > specificityScore(leftVal) ? 'right' : 'left';
 }
 
+function isSameNuclearRelative(pa, pb) {
+  if (!pa || !pb) return false;
+  if (pa.sex && pb.sex && pa.sex !== 'U' && pb.sex !== 'U' && pa.sex !== pb.sex) return false;
+  const yA = pa.birth?.date?.year;
+  const yB = pb.birth?.date?.year;
+  if (yA && yB && Math.abs(yA - yB) > 2) return false;
+
+  const fullA = normStr(pa.name);
+  const fullB = normStr(pb.name);
+  if (fullA && fullA === fullB) return true;
+
+  const surA = normStr(pa.surname);
+  const surB = normStr(pb.surname);
+  if (surA !== surB) return false;
+
+  const firstTokens = (p) => {
+    const out = new Set();
+    const g0 = normStr(p.given).split(' ')[0];
+    if (g0) out.add(g0);
+    const pref0 = normStr(p.preferredName).split(' ')[0];
+    if (pref0) out.add(pref0);
+    for (const nk of p.nicknames || []) {
+      const n0 = normStr(nk).split(' ')[0];
+      if (n0) out.add(n0);
+    }
+    return out;
+  };
+  const tokA = firstTokens(pa);
+  const tokB = firstTokens(pb);
+  for (const t of tokA) {
+    if (tokB.has(t)) return true;
+  }
+  return false;
+}
+
+function getNuclearRelatives(tree, pid) {
+  const person = tree?.individuals?.get(pid);
+  const spouses = [];
+  const children = [];
+  const parents = [];
+  if (!person) return { spouses, children, parents };
+
+  const seenSp = new Set();
+  const seenCh = new Set();
+  const seenPa = new Set();
+
+  for (const fid of person.fams || []) {
+    const fam = tree.families.get(fid);
+    if (!fam) continue;
+    const spId = fam.husb === pid ? fam.wife : (fam.wife === pid ? fam.husb : null);
+    if (spId && !seenSp.has(spId) && tree.individuals.has(spId)) {
+      seenSp.add(spId);
+      spouses.push(tree.individuals.get(spId));
+    }
+    for (const cid of fam.children || []) {
+      if (cid && !seenCh.has(cid) && tree.individuals.has(cid)) {
+        seenCh.add(cid);
+        children.push(tree.individuals.get(cid));
+      }
+    }
+  }
+  for (const fid of person.famc || []) {
+    const fam = tree.families.get(fid);
+    if (!fam) continue;
+    for (const parId of [fam.husb, fam.wife]) {
+      if (parId && !seenPa.has(parId) && tree.individuals.has(parId)) {
+        seenPa.add(parId);
+        parents.push(tree.individuals.get(parId));
+      }
+    }
+  }
+  return { spouses, children, parents };
+}
+
 /**
  * Hermetic client-side graph union across multiple vaults using personal workspace Bridge Links.
  * Supports:
  *  - `same_person` anchors with configurable `conflictPolicy` & per-field `fieldOverrides`
+ *  - Automatic nuclear-family co-merging (spouses, children & parents present in both trees)
+ *    and couple `FAM` deduplication so bridged couples & kids never duplicate on the chart
  *  - Relational anchors (`spouse`, `parent_of_right`, `child_of_right`) linking people across separate trees!
  * Returns a fresh unified graph keyed by namespaced `uid` (`vaultId:nodeId`) without mutating inputs!
  */
 export function federateVaults(trees, bridges = []) {
   if (!trees || trees.length === 0) return null;
+
+  const treeById = new Map();
+  for (const t of trees) {
+    if (t?.vaultId) treeById.set(t.vaultId, t);
+  }
 
   // Build union-find canonical alias map for `same_person` bridges & remember bridge config per canon pair
   const aliasMap = new Map();
@@ -578,6 +659,12 @@ export function federateVaults(trees, bridges = []) {
     return cur;
   };
 
+  const splitUid = (uid) => {
+    const idx = String(uid || '').indexOf(':');
+    return idx > 0 ? { vaultId: uid.slice(0, idx), localId: uid.slice(idx + 1) } : { vaultId: '', localId: uid };
+  };
+
+  const bfsPairs = [];
   for (const br of bridges) {
     if ((br.type || 'same_person') === 'same_person' && br.left && br.right) {
       const target = resolveAlias(br.left);
@@ -585,20 +672,67 @@ export function federateVaults(trees, bridges = []) {
       if (target !== source) {
         aliasMap.set(source, target);
         bridgeConfigBySource.set(source, br);
+        if (br.autoMergeNuclear !== false) {
+          bfsPairs.push({ leftUid: br.left, rightUid: br.right, br });
+        }
+      }
+    }
+  }
+
+  // Co-merge immediate nuclear overlaps (matching spouses, children, and parents across separate vaults)
+  const visitedPairKeys = new Set();
+  while (bfsPairs.length > 0) {
+    const { leftUid, rightUid, br } = bfsPairs.shift();
+    const pairKey = `${leftUid}<->${rightUid}`;
+    if (visitedPairKeys.has(pairKey)) continue;
+    visitedPairKeys.add(pairKey);
+
+    const L = splitUid(leftUid);
+    const R = splitUid(rightUid);
+    if (!L.vaultId || !R.vaultId || L.vaultId === R.vaultId) continue;
+    const treeL = treeById.get(L.vaultId);
+    const treeR = treeById.get(R.vaultId);
+    if (!treeL || !treeR) continue;
+
+    const nucL = getNuclearRelatives(treeL, L.localId);
+    const nucR = getNuclearRelatives(treeR, R.localId);
+
+    for (const role of ['spouses', 'children', 'parents']) {
+      const listL = nucL[role];
+      const listR = nucR[role];
+      const usedR = new Set();
+      for (const pL of listL) {
+        const matchesR = listR.filter(pR => !usedR.has(pR.id) && isSameNuclearRelative(pL, pR));
+        if (matchesR.length !== 1) continue;
+        const pR = matchesR[0];
+        usedR.add(pR.id);
+        const nextLeft = `${L.vaultId}:${pL.id}`;
+        const nextRight = `${R.vaultId}:${pR.id}`;
+        const canonL = resolveAlias(nextLeft);
+        const canonR = resolveAlias(nextRight);
+        if (canonL !== canonR && splitUid(canonL).vaultId !== splitUid(canonR).vaultId) {
+          aliasMap.set(canonR, canonL);
+          bridgeConfigBySource.set(canonR, br);
+          bfsPairs.push({ leftUid: nextLeft, rightUid: nextRight, br });
+        }
       }
     }
   }
 
   const individuals = new Map();
   const families = new Map();
+  const famCanonByCouple = new Map();
+  const famAliasMap = new Map();
   const sources = new Map();
   const media = new Map();
   const trips = [];
   const pets = [];
+  const petByKey = new Map();
   const heirlooms = [];
   const vaultIds = [];
   const treeNameById = new Map();
 
+  // Pass 1 across trees: register sources, media, trips, deduplicated pets, and deduplicated families
   for (const t of trees) {
     if (!t) continue;
     vaultIds.push(t.vaultId);
@@ -609,28 +743,77 @@ export function federateVaults(trees, bridges = []) {
     for (const [mid, m] of t.media.entries()) {
       media.set(`${t.vaultId}:${mid}`, { ...m, id: `${t.vaultId}:${mid}` });
     }
-    for (const tr of t.trips || []) trips.push({ ...tr, vaultId: t.vaultId });
-    for (const pt of t.pets || []) pets.push({ ...pt, vaultId: t.vaultId });
+    for (const tr of t.trips || []) {
+      trips.push({
+        ...tr,
+        vaultId: t.vaultId,
+        participants: Array.isArray(tr.participants)
+          ? Array.from(new Set(tr.participants.map(pid => resolveAlias(pid.includes(':') ? pid : `${t.vaultId}:${pid}`))))
+          : [],
+      });
+    }
+    for (const pt of t.pets || []) {
+      const mappedOwners = Array.from(new Set((pt.owners || []).map(oid => resolveAlias(oid.includes(':') ? oid : `${t.vaultId}:${oid}`))));
+      const pKey = `${normStr(pt.name)}|${mappedOwners.slice().sort().join(',')}`;
+      if (!petByKey.has(pKey)) {
+        const clonedPet = { ...pt, owners: mappedOwners, vaultId: t.vaultId };
+        petByKey.set(pKey, clonedPet);
+        pets.push(clonedPet);
+      } else {
+        const existingPet = petByKey.get(pKey);
+        if (!existingPet.photoDataUrl && pt.photoDataUrl) existingPet.photoDataUrl = pt.photoDataUrl;
+        if (!existingPet.photoUrl && pt.photoUrl) existingPet.photoUrl = pt.photoUrl;
+        if (!existingPet.story && pt.story) existingPet.story = pt.story;
+      }
+    }
     for (const hl of t.heirlooms || []) heirlooms.push({ ...hl, vaultId: t.vaultId });
 
     for (const fam of t.families.values()) {
       const fUid = `${t.vaultId}:${fam.id}`;
-      families.set(fUid, {
-        ...fam,
-        id: fUid,
-        uid: fUid,
-        husb: fam.husb ? resolveAlias(`${t.vaultId}:${fam.husb}`) : null,
-        wife: fam.wife ? resolveAlias(`${t.vaultId}:${fam.wife}`) : null,
-        children: (fam.children || []).map(c => resolveAlias(`${t.vaultId}:${c}`)),
-        events: [...(fam.events || [])],
-      });
-    }
+      const husb = fam.husb ? resolveAlias(`${t.vaultId}:${fam.husb}`) : null;
+      const wife = fam.wife ? resolveAlias(`${t.vaultId}:${fam.wife}`) : null;
+      const children = Array.from(new Set((fam.children || []).map(c => resolveAlias(`${t.vaultId}:${c}`))));
+      const coupleKey = (husb && wife) ? `${husb}|${wife}` : '';
 
+      if (coupleKey && famCanonByCouple.has(coupleKey)) {
+        const canonFid = famCanonByCouple.get(coupleKey);
+        famAliasMap.set(fUid, canonFid);
+        const existingFam = families.get(canonFid);
+        if (existingFam) {
+          for (const cid of children) {
+            if (!existingFam.children.includes(cid)) existingFam.children.push(cid);
+          }
+          if (!existingFam.marriage && fam.marriage) existingFam.marriage = { ...fam.marriage };
+          if (!existingFam.divorce && fam.divorce) existingFam.divorce = { ...fam.divorce };
+          for (const ev of fam.events || []) {
+            if (!existingFam.events.some(e => e.tag === ev.tag && normStr(e.date?.display) === normStr(ev.date?.display))) {
+              existingFam.events.push({ ...ev });
+            }
+          }
+        }
+      } else {
+        if (coupleKey) famCanonByCouple.set(coupleKey, fUid);
+        families.set(fUid, {
+          ...fam,
+          id: fUid,
+          uid: fUid,
+          husb,
+          wife,
+          children,
+          events: [...(fam.events || [])],
+        });
+      }
+    }
+  }
+
+  // Pass 2 across trees: merge individuals using canonical family & pet links
+  for (const t of trees) {
+    if (!t) continue;
     for (const p of t.individuals.values()) {
       const rawUid = `${t.vaultId}:${p.id}`;
       const canonUid = resolveAlias(rawUid);
-      const mappedFamc = (p.famc || []).map(f => `${t.vaultId}:${f}`);
-      const mappedFams = (p.fams || []).map(f => `${t.vaultId}:${f}`);
+      const mappedFamc = Array.from(new Set((p.famc || []).map(f => famAliasMap.get(`${t.vaultId}:${f}`) || `${t.vaultId}:${f}`)));
+      const mappedFams = Array.from(new Set((p.fams || []).map(f => famAliasMap.get(`${t.vaultId}:${f}`) || `${t.vaultId}:${f}`)));
 
       if (!individuals.has(canonUid)) {
         const cloned = {
@@ -738,7 +921,15 @@ export function federateVaults(trees, bridges = []) {
         if (p.altNames?.length) existing.altNames = normalizeNicknameList([...existing.altNames, ...p.altNames]);
         existing.stories = [...existing.stories, ...(p.stories || [])];
         existing.notes = [...existing.notes, ...(p.notes || [])];
-        existing.pets = [...existing.pets, ...(p.pets || [])];
+        for (const pt of p.pets || []) {
+          const pk = normStr(pt.name);
+          const dup = existing.pets.find(ep => normStr(ep.name) === pk);
+          if (!dup) existing.pets.push(pt);
+          else {
+            if (!dup.photoDataUrl && pt.photoDataUrl) dup.photoDataUrl = pt.photoDataUrl;
+            if (!dup.photoUrl && pt.photoUrl) dup.photoUrl = pt.photoUrl;
+          }
+        }
         existing.works = [...existing.works, ...(p.works || [])];
         existing.heirlooms = [...existing.heirlooms, ...(p.heirlooms || [])];
         if (!existing.dna && p.dna) existing.dna = p.dna;

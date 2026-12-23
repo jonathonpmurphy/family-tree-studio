@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.25.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.26.0" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
 </head>
@@ -69,9 +69,9 @@
 
         <input id="ged-file-input" type="file" accept=".ged,.gedcom,text/plain" class="sr-only" />
         <input id="media-folder-input" type="file" webkitdirectory directory multiple accept="image/*" class="sr-only" />
-        <button id="open-ged-btn" class="btn-pill btn-pill-primary" type="button" title="Load your Ancestry or Family Tree Maker .ged file locally">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span class="btn-label-open">Open .ged</span>
+        <button id="open-ged-btn" class="btn-pill btn-pill-primary" type="button" title="Start a new tree, import Spreadsheet + Pets, open .GED, or host in Private Cloud">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span class="btn-label-open">New / Open Tree</span>
         </button>
 
         <!-- Organized Explore Menu (Story & Time, Research & Insights, Family Tools & Vaults) -->
@@ -175,10 +175,10 @@
             <div class="popover-divider"></div>
             <div class="popover-eyebrow">Import, Sync, Apps &amp; Vaults</div>
             <button id="open-sheet-import-btn" class="popover-item" type="button" role="menuitem">
-              <span class="popover-icon">📊</span>
+              <span class="popover-icon">🌱</span>
               <span class="popover-copy">
-                <strong>Import from Spreadsheet</strong>
-                <span>Start a new tree from CSV or Google Sheets rows</span>
+                <strong>Start, Import, or Host Tree</strong>
+                <span>Spreadsheet + Pets, Blank, .GED, or Private Cloud</span>
               </span>
             </button>
             <button id="open-ancestry-sync-btn" class="popover-item" type="button" role="menuitem">
@@ -375,7 +375,7 @@
         <span class="demo-dot" aria-hidden="true"></span>
         <span class="demo-text"><strong>Shire Vault</strong> <span class="hide-xs">— tap any portrait, or</span></span>
         <button id="banner-trip-btn" class="demo-action demo-action-subtle" type="button">▶ Hobbit Trip</button>
-        <button id="banner-upload-btn" class="demo-action" type="button">Load .ged</button>
+        <button id="banner-upload-btn" class="demo-action" type="button">+ Start Your Tree</button>
         <button id="dismiss-banner-btn" class="demo-close" type="button" aria-label="Dismiss demo notice">✕</button>
       </div>
     </div>
@@ -737,8 +737,8 @@
       <div class="drop-icon-ring">
         <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
-      <h2>Drop your <code>.ged</code> file or family photos</h2>
-      <p>Parsed 100% locally in your browser — drop a <code>.ged</code> alongside photos, or load a companion folder anytime.</p>
+      <h2>Drop your Spreadsheet (<code>.csv</code> / <code>.xlsx</code>), <code>.ged</code>, or family photos</h2>
+      <p>Parsed 100% locally in your browser — drop People + Pets CSVs, an Excel workbook, or a <code>.ged</code> alongside photos.</p>
     </div>
   </div>
 
@@ -810,7 +810,7 @@
       <div id="vault-gate-status" class="ws-alert hidden" role="alert" style="width:100%;text-align:left"></div>
       <div id="vault-gate-actions" class="vault-gate-actions"></div>
       <div class="vault-gate-secondary">
-        <button id="vault-gate-open-ged" class="btn-pill btn-pill-secondary" type="button">Open Local .ged</button>
+        <button id="vault-gate-open-ged" class="btn-pill btn-pill-secondary" type="button">+ Start or Open Your Tree</button>
         <button id="vault-gate-demo-btn" class="tour-skip-link" type="button">Explore Shire Demo Instead →</button>
       </div>
       <p class="vault-gate-note">Hermetic privacy: files stream exclusively to allowlisted family members — zero public indexing.</p>
@@ -850,6 +850,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./src/features/studio-app.js?v=3.25.0"></script>
+  <script type="module" src="./src/features/studio-app.js?v=3.26.0"></script>
 </body>
 </html>

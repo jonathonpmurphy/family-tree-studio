@@ -4,12 +4,12 @@
  */
 
 import { createPersonInTree, editPersonInTree, linkExistingPeople, unlinkExistingRelation, mergeDuplicatePeople } from '../core/person-editor.js';
-import { importSheetToGedcom, SAMPLE_FAMILY_CSV, BLANK_FAMILY_CSV } from '../core/sheet-importer.js';
 import { diffGedcomTrees, mergeSidecarsOntoReconciledTree } from '../core/gedcom-diff.js';
 import { compileMergedGedcom } from '../core/gedcom-compiler.js';
 import { enhancePersonSelect } from './person-picker.js';
 import { resolveVaultRole, canContributeToVault, canAdministerVault } from './settings-modal.js';
 import { getNameRecordLabel } from '../core/share-link.js';
+import { openUnifiedNewTreeModal } from './new-tree-modal.js';
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -51,13 +51,18 @@ export function openPersonEditorModal({
   onSaved,
 }) {
   const isEdit = mode === 'edit' && Boolean(anchorPerson);
-  const activeVault = registry?.getActive?.();
+  const resolvedOwner = (anchorPerson && registry?.resolvePersonVault)
+    ? registry.resolvePersonVault(anchorPerson.id)
+    : null;
+  const activeVault = resolvedOwner?.vault || registry?.getActive?.();
+  const localAnchorId = resolvedOwner?.localPersonId || anchorPerson?.id || null;
   const resolvedNameMode = nameLabelMode
     || (typeof document !== 'undefined' ? document.documentElement?.dataset?.nameLabelMode : '')
     || activeVault?.manifest?.defaultNameLabelMode
     || 'birth';
   const nameLbl = getNameRecordLabel(resolvedNameMode);
   const vaultRole = resolveVaultRole(activeVault, bridge);
+  const isVaultAdmin = vaultRole === 'admin';
   const canShareLive = Boolean(
     activeVault?.kind === 'private' &&
     bridge?.isConfigured?.() &&
@@ -316,8 +321,13 @@ export function openPersonEditorModal({
         if (cleanUpdates.currentResidence === prevResi) delete cleanUpdates.currentResidence;
         if (cleanUpdates.occupation === prevOccu) delete cleanUpdates.occupation;
         const { patchEntry } = editPersonInTree(tree, anchorPerson.id, cleanUpdates);
-        prDraft = { patches: { [anchorPerson.id]: patchEntry } };
+        if (activeVault?.tree && activeVault.tree !== tree && localAnchorId && activeVault.tree.individuals.has(localAnchorId)) {
+          editPersonInTree(activeVault.tree, localAnchorId, cleanUpdates);
+        }
+        const patchKey = localAnchorId || anchorPerson.id;
+        prDraft = { patches: { [patchKey]: patchEntry } };
         if (!canShareLive || forceBatch) registry.editDraftPerson(anchorPerson.id, patchEntry, { stageInDraft: true });
+        else registry._persistLocalIfNeeded?.(activeVault);
       } else {
         const relType = host.querySelector('#pe-rel-type')?.value || 'standalone';
         const otherSel = host.querySelector('#pe-other-parent');
@@ -332,23 +342,39 @@ export function openPersonEditorModal({
           marriageDate: relType === 'spouse' ? marriageDate : '',
         });
         targetId = res.person.id;
+        let vaultRes = res;
+        if (activeVault?.tree && activeVault.tree !== tree) {
+          const localOther = otherParentId.includes(':') ? otherParentId.slice(otherParentId.indexOf(':') + 1) : otherParentId;
+          const localFid = familyId.includes(':') ? familyId.slice(familyId.indexOf(':') + 1) : familyId;
+          vaultRes = createPersonInTree(activeVault.tree, spec, {
+            type: relType,
+            anchorId: localAnchorId || null,
+            otherParentId: relType === 'child' ? localOther : '',
+            familyId: relType === 'child' ? localFid : '',
+            marriageDate: relType === 'spouse' ? marriageDate : '',
+          });
+        }
         prDraft = {
-          newPeople: [res.personRecord],
-          ...(res.familyRecord ? { newFamilies: [res.familyRecord] } : {}),
+          newPeople: [vaultRes.personRecord],
+          ...(vaultRes.familyRecord ? { newFamilies: [vaultRes.familyRecord] } : {}),
         };
-        if (!canShareLive || forceBatch) registry.addDraftPerson(res, { stageInDraft: true });
+        if (!canShareLive || forceBatch) registry.addDraftPerson(vaultRes, { stageInDraft: true });
+        else registry._persistLocalIfNeeded?.(activeVault);
       }
 
       if (canShareLive && !forceBatch) {
         const btn = host.querySelector('#pe-save-btn');
         btn.disabled = true;
-        btn.textContent = 'Submitting to family archive…';
+        btn.textContent = isVaultAdmin ? 'Publishing to private archive…' : 'Submitting to family archive…';
         try {
-          const pr = await bridge.submitDraftPr(activeVault.id, prDraft);
-          showToast(`Submitted for family review (PR #${pr.prNumber})!`);
+          const pr = await bridge.submitDraftPr(activeVault.id, prDraft, { autoMerge: isVaultAdmin });
+          showToast(pr?.merged
+            ? `✓ Published ${given} ${surname} directly to ${activeVault.label}!`
+            : `Submitted for family review (PR #${pr.prNumber})!`);
         } catch (err) {
           // Fallback cleanly into local Draft Basket so work is never lost
-          if (isEdit) registry.editDraftPerson(anchorPerson.id, prDraft.patches[anchorPerson.id], { stageInDraft: true });
+          const patchKey = localAnchorId || anchorPerson?.id;
+          if (isEdit) registry.editDraftPerson(anchorPerson.id, prDraft.patches[patchKey], { stageInDraft: true });
           else registry.addDraftPerson({ personRecord: prDraft.newPeople[0], familyRecord: prDraft.newFamilies?.[0] || null }, { stageInDraft: true });
           showToast(`Saved locally to Draft Basket (${err.message})`);
         }
@@ -366,104 +392,28 @@ export function openPersonEditorModal({
   host.querySelector('#pe-batch-btn')?.addEventListener('click', () => handleSave(true));
 }
 
-export function openSheetImporterModal({ registry, openModal, closeModal, showToast, onImported }) {
-  const body = `
-    <div class="panel-section">
-      <p style="margin:0;font-size:12.5px;color:var(--ink-secondary)">
-        Start a brand-new family tree without an Ancestry <code>.ged</code>! Copy &amp; paste rows straight from <strong>Google Sheets or Excel</strong>, or upload a <code>.csv</code> file.
-      </p>
-      <details class="util-card" style="padding:10px 12px;margin:0">
-        <summary style="font-size:12px;font-weight:700;cursor:pointer">📖 How Relationships &amp; Columns Work (4 Simple Rules)</summary>
-        <ul style="margin:8px 0 0;padding-left:18px;font-size:11.8px;line-height:1.5;color:var(--ink-secondary)">
-          <li><strong>1 row = 1 person</strong> (any order works). Only <code>Full Name</code> is required — leave unknown cells blank.</li>
-          <li><strong>Parents &amp; Siblings:</strong> On a child’s row, type their parents’ names in <code>Parent 1</code> and <code>Parent 2</code>. Kids with the same parents auto-link as siblings (or half-siblings if sharing 1 parent).</li>
-          <li><strong>Spouses &amp; Remarriages:</strong> Type a partner’s name in <code>Spouse</code> (filling one side is enough). Separate multiple spouses with a semicolon (<code>First; Second</code>) and optional <code>Marriage Date</code>.</li>
-          <li><strong>Same-name relatives (Sr./Jr.):</strong> Give each a short <code>Person ID</code> (<code>P1</code>, <code>P2</code>) and reference that ID in <code>Parent 1</code>/<code>Spouse</code>. Otherwise leave <code>Person ID</code> blank!</li>
-        </ul>
-      </details>
-      <div class="kinship-grid">
-        <input id="si-name" class="studio-input" type="text" placeholder="Tree Name (e.g. Mom’s Family Tree)" value="My Spreadsheet Family Tree" />
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <input id="si-file" type="file" accept=".csv,.tsv,.txt" class="sr-only" />
-          <button id="si-upload-btn" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">📁 Upload .CSV</button>
-          <button id="si-sample-btn" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">📋 Load 3-Gen Example</button>
-          <button id="si-dl-blank" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">⬇ Blank Template</button>
-          <button id="si-dl-tpl" class="btn-pill btn-pill-secondary" type="button" style="height:34px;font-size:12px">⬇ Filled Example</button>
-        </div>
-      </div>
-      <textarea id="si-text" class="studio-input" rows="8" placeholder="Paste spreadsheet rows here (including the header row)…"></textarea>
-      <div id="si-preview" style="font-size:12px;color:var(--ink-secondary)"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="si-import-btn" class="btn-pill btn-pill-primary" type="button">🌱 Build Interactive Family Tree</button>
-        <button id="si-dl-ged-btn" class="btn-pill btn-pill-secondary" type="button">⬇ Download as .GED</button>
-      </div>
-    </div>`;
-
-  const host = openModal(
-    '📊 Import Family Tree from Spreadsheet (CSV / Sheets)',
-    'Build a live, standards-compliant GEDCOM tree in seconds — 100% locally in your browser.',
-    body
-  );
-
-  const txtEl = host.querySelector('#si-text');
-  const nameEl = host.querySelector('#si-name');
-  const prevEl = host.querySelector('#si-preview');
-  const fileEl = host.querySelector('#si-file');
-
-  const updatePreview = () => {
-    const raw = txtEl.value.trim();
-    if (!raw) { prevEl.textContent = ''; return; }
-    try {
-      const res = importSheetToGedcom(raw, nameEl.value.trim() || 'Spreadsheet Family Tree');
-      const warnHtml = res.stats.warnings?.length
-        ? `<div style="margin-top:4px;font-size:11.5px;color:#b45309">ℹ️ ${res.stats.warnings.slice(0, 3).map(w => esc(w)).join(' · ')}</div>`
-        : '';
-      prevEl.innerHTML = `<span style="color:var(--accent);font-weight:600">✅ Ready: ${res.stats.people} people &amp; ${res.stats.families} family links detected.</span>${warnHtml}`;
-    } catch (err) {
-      prevEl.innerHTML = `<span style="color:var(--danger,#b91c1c)">${esc(err.message)}</span>`;
-    }
-  };
-
-  txtEl.addEventListener('input', updatePreview);
-  host.querySelector('#si-upload-btn')?.addEventListener('click', () => fileEl.click());
-  fileEl.addEventListener('change', async (e) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    txtEl.value = await f.text();
-    if (!nameEl.value.trim() || nameEl.value === 'My Spreadsheet Family Tree') {
-      nameEl.value = f.name.replace(/\.(csv|tsv|txt)$/i, '');
-    }
-    updatePreview();
-  });
-  host.querySelector('#si-sample-btn')?.addEventListener('click', () => {
-    txtEl.value = SAMPLE_FAMILY_CSV;
-    updatePreview();
-  });
-  host.querySelector('#si-dl-blank')?.addEventListener('click', () => {
-    downloadText(BLANK_FAMILY_CSV, 'family-tree-blank-template.csv', 'text/csv;charset=utf-8');
-    showToast('Downloaded blank starter CSV template!');
-  });
-  host.querySelector('#si-dl-tpl')?.addEventListener('click', () => {
-    downloadText(SAMPLE_FAMILY_CSV + '\n', 'family-tree-worked-example.csv', 'text/csv;charset=utf-8');
-    showToast('Downloaded 3-generation worked example CSV!');
-  });
-  host.querySelector('#si-dl-ged-btn')?.addEventListener('click', () => {
-    try {
-      const res = importSheetToGedcom(txtEl.value, nameEl.value.trim() || 'Spreadsheet Family Tree');
-      const slug = (nameEl.value.trim() || 'family-tree').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-      downloadText(res.gedcom, `${slug}.ged`);
-      showToast(`Exported ${res.stats.people} people to ${slug}.ged!`);
-    } catch (err) { showToast(err.message); }
-  });
-  host.querySelector('#si-import-btn')?.addEventListener('click', () => {
-    try {
-      const tName = nameEl.value.trim() || 'Spreadsheet Family Tree';
-      const res = importSheetToGedcom(txtEl.value, tName);
-      const entry = registry.addLocalGedcom(res.gedcom, `${tName}.ged`, tName);
-      closeModal();
-      showToast(`Imported "${tName}" (${res.stats.people} people)!`);
-      onImported?.(entry);
-    } catch (err) { showToast(err.message); }
+export function openSheetImporterModal({
+  registry,
+  bridge = null,
+  openModal,
+  closeModal,
+  showToast,
+  onImported,
+  onActivateFederatedTree,
+  onUnlockPrivateVault,
+  onSignedInSync,
+}) {
+  return openUnifiedNewTreeModal({
+    registry,
+    bridgeClient: bridge,
+    openModal,
+    closeModal,
+    showToast,
+    onActivatedVault: onImported,
+    onActivateFederatedTree,
+    onUnlockPrivateVault,
+    onSignedInSync,
+    initialSource: 'sheet',
   });
 }
 

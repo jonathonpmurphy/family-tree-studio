@@ -20,13 +20,17 @@ function esc(s) {
 
 /**
  * Pure RBAC role resolver for the currently active vault.
- * Returns: 'admin' | 'contributor' | 'viewer' | 'local'
+ * Returns: 'admin' | 'contributor' | 'viewer' | 'local' | 'demo'
  */
 export function resolveVaultRole(activeVault, bridgeClient) {
   if (!activeVault) return 'local';
+  if (activeVault.kind === 'demo' || activeVault.id === 'shire-demo' || activeVault.tree?.meta?.isDemo === true) {
+    return 'demo';
+  }
   const isRemotePrivate = Boolean(
     activeVault.kind === 'private' ||
     activeVault.source === 'bridge' ||
+    activeVault.source === 'cloud-bridge' ||
     activeVault.manifest?.access?.visibility === 'private' ||
     activeVault.isPrivate
   );
@@ -64,7 +68,8 @@ const ROLE_META = {
   admin: { badge: '👑 Vault Admin', desc: 'Full access — approve family PRs, invite members, manage allowlist & export merged .GED.' },
   contributor: { badge: '✏️ Family Contributor', desc: 'Explore the full archive and share memories, nicknames, photos & health notes for Admin review. Admin-only controls are hidden.' },
   viewer: { badge: '👁️ Read-Only Viewer', desc: 'Serene read-only access to browse charts, timelines, stories & maps.' },
-  local: { badge: '💻 Local Studio Owner', desc: 'Running locally in your browser — full access to all visual, export & vault setup controls.' },
+  local: { badge: '💻 Local Studio Owner', desc: 'Running in your browser (auto-cached across refreshes) — full access to all visual, export & cloud hosting controls.' },
+  demo: { badge: '🌿 Public Demo (Read-Only)', desc: 'Exploring The Shire public demo — theme and display tweaks here are temporary preview only and never overwrite your saved preferences or modify the public demo.' },
 };
 
 export function renderSettingsModal({
@@ -261,10 +266,17 @@ export function renderSettingsModal({
       `;
     }
 
+    const demoReadOnlyNote = role === 'demo'
+      ? `<div class="util-card" style="margin-bottom:10px;padding:9px 12px;border-color:var(--glass-border-strong);background:rgba(30,63,53,0.06);font-size:12px;color:var(--ink-secondary)">
+           🌿 <strong>Public Demo Preview:</strong> You can try themes and display switches freely here — changes on <em>The Shire</em> are temporary for this view only and never overwrite your saved account preferences.
+         </div>`
+      : '';
+
     root.innerHTML = `
       <div class="seg-control settings-tab-bar" style="margin-bottom:10px;--stab-cols:${visibleTabs.length}">
         ${visibleTabs.map(t => `<button class="seg-btn ${activeTab === t.id ? 'active' : ''}" data-stab="${t.id}" type="button">${t.label}</button>`).join('')}
       </div>
+      ${demoReadOnlyNote}
       ${pane}
     `;
 

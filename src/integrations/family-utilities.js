@@ -157,9 +157,15 @@ function normName(s) {
 }
 
 function parseBirthdayIso(raw) {
-  const m = String(raw || '').match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const s = String(raw || '').trim();
+  const noYr = s.match(/^--(\d{1,2})[-/]?(\d{1,2})$/);
+  if (noYr) {
+    return { year: null, month: parseInt(noYr[1], 10), day: parseInt(noYr[2], 10) };
+  }
+  const m = s.match(/(\d{4})[-/]?(\d{2})[-/]?(\d{2})/);
   if (!m) return null;
-  return { year: parseInt(m[1], 10), month: parseInt(m[2], 10), day: parseInt(m[3], 10) };
+  const yr = parseInt(m[1], 10);
+  return { year: yr === 1604 ? null : yr, month: parseInt(m[2], 10), day: parseInt(m[3], 10) };
 }
 
 function parseContactsText(text, fileName = '') {
@@ -207,6 +213,14 @@ export function auditContactsAgainstTree(tree, fileText, fileName = '') {
 
   for (const p of tree.individuals.values()) {
     treeByNorm.set(normName(p.name), p);
+    if (p.preferredName && p.surname) {
+      const prefKey = normName(`${p.preferredName} ${p.surname}`);
+      if (!treeByNorm.has(prefKey)) treeByNorm.set(prefKey, p);
+    }
+    if (p.given && p.surname) {
+      const firstOnlyKey = normName(`${p.given.split(/\s+/)[0]} ${p.surname}`);
+      if (!treeByNorm.has(firstOnlyKey)) treeByNorm.set(firstOnlyKey, p);
+    }
     if (p.surname) treeSurnames.add(p.surname.toLowerCase());
   }
 
@@ -231,14 +245,23 @@ export function auditContactsAgainstTree(tree, fileText, fileName = '') {
     matchedIds.add(p.id);
     const tb = p.birth?.date;
     const hasTreeFullBday = Boolean(tb?.year && tb?.month && tb?.day);
+    const hasTreeMonthDay = Boolean(tb?.month && tb?.day);
+    const fmtCb = (cb) => cb.year ? `${cb.year}-${pad2(cb.month)}-${pad2(cb.day)}` : `--${pad2(cb.month)}-${pad2(cb.day)}`;
 
-    if (hasTreeFullBday && c.birthday) {
-      if (tb.year !== c.birthday.year || tb.month !== c.birthday.month || tb.day !== c.birthday.day) {
+    if (hasTreeMonthDay && c.birthday) {
+      const yrConflict = Boolean(tb.year && c.birthday.year && tb.year !== c.birthday.year);
+      if (yrConflict || tb.month !== c.birthday.month || tb.day !== c.birthday.day) {
         birthdayMismatches.push({
           personId: p.id,
           name: p.name,
-          treeBirthday: `${tb.year}-${pad2(tb.month)}-${pad2(tb.day)}`,
-          contactBirthday: `${c.birthday.year}-${pad2(c.birthday.month)}-${pad2(c.birthday.day)}`,
+          treeBirthday: tb.year ? `${tb.year}-${pad2(tb.month)}-${pad2(tb.day)}` : `--${pad2(tb.month)}-${pad2(tb.day)}`,
+          contactBirthday: fmtCb(c.birthday),
+        });
+      } else if (!tb.year && c.birthday.year) {
+        missingBirthdaysInTree.push({
+          personId: p.id,
+          name: p.name,
+          contactBirthday: fmtCb(c.birthday),
         });
       }
     } else if (hasTreeFullBday && !c.birthday) {
@@ -247,11 +270,11 @@ export function auditContactsAgainstTree(tree, fileText, fileName = '') {
         name: p.name,
         treeBirthday: `${tb.year}-${pad2(tb.month)}-${pad2(tb.day)}`,
       });
-    } else if (!hasTreeFullBday && c.birthday) {
+    } else if (!hasTreeMonthDay && c.birthday) {
       missingBirthdaysInTree.push({
         personId: p.id,
         name: p.name,
-        contactBirthday: `${c.birthday.year}-${pad2(c.birthday.month)}-${pad2(c.birthday.day)}`,
+        contactBirthday: fmtCb(c.birthday),
       });
     }
   }

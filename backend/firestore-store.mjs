@@ -16,6 +16,32 @@ function randomShortCode() {
   return crypto.randomBytes(4).toString('base64url').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 6) || 'tree01';
 }
 
+const VAULT_FILE_MIMES = {
+  '.json': 'application/json; charset=utf-8',
+  '.ged': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+  '.webm': 'audio/webm',
+  '.m4a': 'audio/mp4',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+};
+
+function inferVaultContentType(filePath, explicit = '') {
+  if (explicit) return explicit;
+  const lower = String(filePath || '').toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  const ext = dot >= 0 ? lower.slice(dot) : '';
+  return VAULT_FILE_MIMES[ext] || 'application/octet-stream';
+}
+
 export function createMemoryStore(initialVaults = []) {
   const vaults = new Map();
   const shares = new Map();
@@ -30,9 +56,13 @@ export function createMemoryStore(initialVaults = []) {
     vaults.set(v.vaultId, {
       vaultId: v.vaultId,
       title: v.title || v.vaultId,
-      repo: v.repo,
+      repo: v.repo || `firestore://${v.vaultId}`,
+      storage: v.storage || (String(v.repo || '').startsWith('firestore://') ? 'firestore' : 'github'),
       defaultBranch: v.defaultBranch || 'main',
+      createdBy: normalizeEmail(v.createdBy || ''),
       members,
+      files: new Map(),
+      prs: new Map(),
     });
   }
 
@@ -42,14 +72,23 @@ export function createMemoryStore(initialVaults = []) {
       const out = [];
       for (const v of vaults.values()) {
         const mem = v.members.get(em);
-        if (mem) out.push({ vaultId: v.vaultId, title: v.title, role: mem.role, personId: mem.personId, status: mem.status });
+        if (mem) out.push({ vaultId: v.vaultId, title: v.title, role: mem.role, personId: mem.personId, status: mem.status, storage: v.storage || 'github' });
       }
       return out;
+    },
+    async countVaultsCreatedBy(email) {
+      const em = normalizeEmail(email);
+      if (!em) return 0;
+      let count = 0;
+      for (const v of vaults.values()) {
+        if (v.createdBy === em) count++;
+      }
+      return count;
     },
     async getVault(vaultId) { return vaults.get(vaultId) || null; },
     async findVaultByRepo(repo) {
       const target = String(repo || '').trim().toLowerCase();
-      if (!target) return null;
+      if (!target || target.startsWith('firestore://')) return null;
       for (const v of vaults.values()) {
         if (String(v.repo || '').trim().toLowerCase() === target) return v;
       }
@@ -63,10 +102,14 @@ export function createMemoryStore(initialVaults = []) {
       }
       return false;
     },
-    async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
       if (!vid) throw new Error('Valid vaultId required');
-      if (!repo || !String(repo).includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const useFirestore = storage === 'firestore' || !repo || String(repo).startsWith('firestore://');
+      const resolvedRepo = useFirestore ? `firestore://${vid}` : String(repo).trim();
+      if (!useFirestore && !resolvedRepo.includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const resolvedStorage = useFirestore ? 'firestore' : 'github';
+      const existing = vaults.get(vid);
       const members = new Map();
       const now = new Date().toISOString();
       const adminList = Array.from(new Set([createdBy, ...(admins || [])].map(normalizeEmail).filter(e => e && e.includes('@'))));
@@ -79,9 +122,107 @@ export function createMemoryStore(initialVaults = []) {
         const role = ['admin', 'contributor', 'viewer'].includes(inv?.role) ? inv.role : 'contributor';
         members.set(em, { email: em, role, personId: inv?.personId || null, status: 'invited', invitedBy: normalizeEmail(createdBy), invitedAt: now });
       }
-      const rec = { vaultId: vid, title: title || vid, repo: String(repo).trim(), defaultBranch, createdBy: normalizeEmail(createdBy), createdAt: now, members };
+      const rec = {
+        vaultId: vid,
+        title: title || vid,
+        repo: resolvedRepo,
+        storage: resolvedStorage,
+        defaultBranch,
+        createdBy: normalizeEmail(createdBy),
+        createdAt: now,
+        members,
+        files: existing?.files || new Map(),
+        prs: existing?.prs || new Map(),
+      };
       vaults.set(vid, rec);
-      return { vaultId: vid, title: rec.title, repo: rec.repo, defaultBranch, members: Array.from(members.values()) };
+      return { vaultId: vid, title: rec.title, repo: rec.repo, storage: resolvedStorage, defaultBranch, members: Array.from(members.values()) };
+    },
+    async putVaultFile(vaultId, filePath, { contentUtf8, contentBase64, contentType = '', message = '', updatedBy = '' } = {}) {
+      let v = vaults.get(vaultId);
+      if (!v) {
+        v = { vaultId, title: vaultId, repo: `firestore://${vaultId}`, storage: 'firestore', defaultBranch: 'main', members: new Map(), files: new Map(), prs: new Map() };
+        vaults.set(vaultId, v);
+      }
+      if (!v.files) v.files = new Map();
+      const cleanPath = String(filePath || '').replace(/^\/+/, '');
+      const buf = contentBase64 ? Buffer.from(contentBase64, 'base64') : Buffer.from(String(contentUtf8 ?? ''), 'utf8');
+      const ct = inferVaultContentType(cleanPath, contentType);
+      v.files.set(cleanPath, {
+        path: cleanPath,
+        buffer: buf,
+        contentType: ct,
+        size: buf.length,
+        message,
+        updatedBy: normalizeEmail(updatedBy),
+        updatedAt: new Date().toISOString(),
+      });
+      return { path: cleanPath, size: buf.length, contentType: ct };
+    },
+    async getVaultFile(vaultId, filePath) {
+      const v = vaults.get(vaultId);
+      const cleanPath = String(filePath || '').replace(/^\/+/, '');
+      const rec = v?.files?.get(cleanPath);
+      if (!rec) {
+        const err = new Error(`Vault file not found: ${cleanPath}`);
+        err.status = 404;
+        throw err;
+      }
+      return { buffer: Buffer.from(rec.buffer), contentType: rec.contentType };
+    },
+    async createVaultPr(vaultId, { title, body, branchName = '', commits = [], portraitPaths = {}, authorEmail = '', authorName = '' } = {}) {
+      const v = vaults.get(vaultId);
+      if (!v) throw new Error('Vault not found');
+      if (!v.prs) v.prs = new Map();
+      let maxNum = 0;
+      for (const k of v.prs.keys()) maxNum = Math.max(maxNum, Number(k) || 0);
+      const prNumber = maxNum + 1;
+      const now = new Date().toISOString();
+      const rec = {
+        number: prNumber,
+        title: String(title || `Contribution #${prNumber}`),
+        body: String(body || ''),
+        state: 'open',
+        url: '',
+        branch: String(branchName || `contrib-${prNumber}`),
+        authorEmail: normalizeEmail(authorEmail),
+        authorName: String(authorName || ''),
+        commits: commits.map(c => ({ ...c })),
+        portraitPaths: { ...(portraitPaths || {}) },
+        createdAt: now,
+        updatedAt: now,
+      };
+      v.prs.set(prNumber, rec);
+      return { number: prNumber, html_url: '', title: rec.title, body: rec.body, state: 'open', branch: rec.branch, createdAt: now };
+    },
+    async listVaultPrs(vaultId, state = 'open') {
+      const v = vaults.get(vaultId);
+      if (!v?.prs) return [];
+      return Array.from(v.prs.values())
+        .filter(p => state === 'all' ? true : p.state === state)
+        .sort((a, b) => b.number - a.number)
+        .map(p => ({
+          number: p.number,
+          title: p.title,
+          body: p.body,
+          state: p.state,
+          url: p.url || '',
+          branch: p.branch || '',
+          createdAt: p.createdAt,
+        }));
+    },
+    async getVaultPrDetail(vaultId, prNumber) {
+      const v = vaults.get(vaultId);
+      return v?.prs?.get(Number(prNumber)) || null;
+    },
+    async updateVaultPrState(vaultId, prNumber, { state, reviewedBy = '', comment = '' } = {}) {
+      const v = vaults.get(vaultId);
+      const rec = v?.prs?.get(Number(prNumber));
+      if (!rec) return null;
+      rec.state = state;
+      rec.reviewedBy = normalizeEmail(reviewedBy);
+      rec.reviewComment = String(comment || '');
+      rec.updatedAt = new Date().toISOString();
+      return rec;
     },
     async getMembership(vaultId, email) {
       const v = vaults.get(vaultId);
@@ -177,7 +318,11 @@ export function createMemoryStore(initialVaults = []) {
       return (v?.auditLog || []).slice(0, limit);
     },
     async createFeedback(vaultId, item = {}) {
-      const v = vaults.get(vaultId);
+      let v = vaults.get(vaultId);
+      if (!v && vaultId === '_app_public') {
+        v = { vaultId: '_app_public', title: 'Studio App & Public Repo', members: new Map(), feedback: [], auditLog: [] };
+        vaults.set('_app_public', v);
+      }
       if (!v) throw new Error('Vault not found');
       if (!Array.isArray(v.feedback)) v.feedback = [];
       const now = new Date().toISOString();
@@ -286,14 +431,34 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
     return res.status === 204 ? null : res.json();
   }
 
+  const FILE_CHUNK_CHARS = 680_000;
+  const encodePathDocId = (cleanPath) => Buffer.from(cleanPath, 'utf8').toString('base64url') || 'root';
+
   return {
     async getVault(vaultId) {
       const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}`);
-      return doc ? { vaultId, ...decodeFields(doc.fields) } : null;
+      if (!doc) return null;
+      const fields = decodeFields(doc.fields);
+      return {
+        vaultId,
+        ...fields,
+        storage: fields.storage || (String(fields.repo || '').startsWith('firestore://') ? 'firestore' : 'github'),
+      };
+    },
+    async countVaultsCreatedBy(email) {
+      const em = normalizeEmail(email);
+      if (!em) return 0;
+      const all = await fsReq('/vaults?pageSize=200');
+      let count = 0;
+      for (const d of all?.documents || []) {
+        const v = decodeFields(d.fields);
+        if (normalizeEmail(v.createdBy || '') === em) count++;
+      }
+      return count;
     },
     async findVaultByRepo(repo) {
       const target = String(repo || '').trim().toLowerCase();
-      if (!target) return null;
+      if (!target || target.startsWith('firestore://')) return null;
       const all = await fsReq('/vaults?pageSize=200');
       for (const d of all?.documents || []) {
         const v = decodeFields(d.fields);
@@ -309,12 +474,23 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
       const vaults = await this.listVaultsForEmail(em);
       return vaults.some(v => v.role === 'admin');
     },
-    async createVault({ vaultId, title, repo, defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
+    async createVault({ vaultId, title, repo, storage = '', defaultBranch = 'main', admins = [], invites = [], createdBy = '' }) {
       const vid = String(vaultId || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
       if (!vid) throw new Error('Valid vaultId required');
-      if (!repo || !String(repo).includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const useFirestore = storage === 'firestore' || !repo || String(repo).startsWith('firestore://');
+      const resolvedRepo = useFirestore ? `firestore://${vid}` : String(repo).trim();
+      if (!useFirestore && !resolvedRepo.includes('/')) throw new Error('Valid GitHub repo (owner/name) required');
+      const resolvedStorage = useFirestore ? 'firestore' : 'github';
       const now = new Date().toISOString();
-      const vaultRec = { vaultId: vid, title: title || vid, repo: String(repo).trim(), defaultBranch, createdBy: normalizeEmail(createdBy), createdAt: now };
+      const vaultRec = {
+        vaultId: vid,
+        title: title || vid,
+        repo: resolvedRepo,
+        storage: resolvedStorage,
+        defaultBranch,
+        createdBy: normalizeEmail(createdBy),
+        createdAt: now,
+      };
       await fsReq(`/vaults/${encodeURIComponent(vid)}`, {
         method: 'PATCH',
         body: JSON.stringify(encodeFields(vaultRec)),
@@ -346,6 +522,170 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
       }
       return { ...vaultRec, members: addedMembers };
     },
+    async putVaultFile(vaultId, filePath, { contentUtf8, contentBase64, contentType = '', message = '', updatedBy = '' } = {}) {
+      const cleanPath = String(filePath || '').replace(/^\/+/, '');
+      const buf = contentBase64 ? Buffer.from(contentBase64, 'base64') : Buffer.from(String(contentUtf8 ?? ''), 'utf8');
+      const ct = inferVaultContentType(cleanPath, contentType);
+      const b64 = buf.toString('base64');
+      const docId = encodePathDocId(cleanPath);
+      const now = new Date().toISOString();
+
+      if (b64.length <= FILE_CHUNK_CHARS) {
+        await fsReq(`/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(docId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(encodeFields({
+            path: cleanPath,
+            contentType: ct,
+            size: buf.length,
+            chunkCount: 0,
+            base64: b64,
+            message: String(message || '').slice(0, 300),
+            updatedBy: normalizeEmail(updatedBy),
+            updatedAt: now,
+          })),
+        });
+      } else {
+        const chunks = [];
+        for (let i = 0; i < b64.length; i += FILE_CHUNK_CHARS) {
+          chunks.push(b64.slice(i, i + FILE_CHUNK_CHARS));
+        }
+        for (let idx = 0; idx < chunks.length; idx++) {
+          await fsReq(`/vaults/${encodeURIComponent(vaultId)}/file_chunks/${encodeURIComponent(`${docId}_${idx}`)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(encodeFields({ idx, data: chunks[idx], updatedAt: now })),
+          });
+        }
+        await fsReq(`/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(docId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(encodeFields({
+            path: cleanPath,
+            contentType: ct,
+            size: buf.length,
+            chunkCount: chunks.length,
+            base64: '',
+            message: String(message || '').slice(0, 300),
+            updatedBy: normalizeEmail(updatedBy),
+            updatedAt: now,
+          })),
+        });
+      }
+      return { path: cleanPath, size: buf.length, contentType: ct };
+    },
+    async getVaultFile(vaultId, filePath) {
+      const cleanPath = String(filePath || '').replace(/^\/+/, '');
+      const docId = encodePathDocId(cleanPath);
+      const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(docId)}`);
+      if (!doc) {
+        const err = new Error(`Vault file not found: ${cleanPath}`);
+        err.status = 404;
+        throw err;
+      }
+      const meta = decodeFields(doc.fields);
+      let b64 = String(meta.base64 || '');
+      const chunkCount = Number(meta.chunkCount || 0);
+      if (chunkCount > 0) {
+        const parts = [];
+        for (let idx = 0; idx < chunkCount; idx++) {
+          const cDoc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/file_chunks/${encodeURIComponent(`${docId}_${idx}`)}`);
+          if (!cDoc) throw new Error(`Missing chunk ${idx} for ${cleanPath}`);
+          parts.push(String(decodeFields(cDoc.fields).data || ''));
+        }
+        b64 = parts.join('');
+      }
+      return {
+        buffer: Buffer.from(b64, 'base64'),
+        contentType: meta.contentType || inferVaultContentType(cleanPath),
+      };
+    },
+    async createVaultPr(vaultId, { title, body, branchName = '', commits = [], portraitPaths = {}, authorEmail = '', authorName = '' } = {}) {
+      const existing = await this.listVaultPrs(vaultId, 'all');
+      const prNumber = existing.reduce((m, p) => Math.max(m, Number(p.number) || 0), 0) + 1;
+      const now = new Date().toISOString();
+      const commitsJson = JSON.stringify(commits);
+      let chunkCount = 0;
+      if (commitsJson.length > FILE_CHUNK_CHARS) {
+        const chunks = [];
+        for (let i = 0; i < commitsJson.length; i += FILE_CHUNK_CHARS) chunks.push(commitsJson.slice(i, i + FILE_CHUNK_CHARS));
+        chunkCount = chunks.length;
+        for (let idx = 0; idx < chunks.length; idx++) {
+          await fsReq(`/vaults/${encodeURIComponent(vaultId)}/pr_chunks/${encodeURIComponent(`${prNumber}_${idx}`)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(encodeFields({ idx, data: chunks[idx], updatedAt: now })),
+          });
+        }
+      }
+      const rec = {
+        number: prNumber,
+        title: String(title || `Contribution #${prNumber}`),
+        body: String(body || ''),
+        state: 'open',
+        url: '',
+        branch: String(branchName || `contrib-${prNumber}`),
+        authorEmail: normalizeEmail(authorEmail),
+        authorName: String(authorName || ''),
+        commitsJson: chunkCount > 0 ? '' : commitsJson,
+        chunkCount,
+        portraitPathsJson: JSON.stringify(portraitPaths || {}),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await fsReq(`/vaults/${encodeURIComponent(vaultId)}/prs/${encodeURIComponent(String(prNumber))}`, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      return { number: prNumber, html_url: '', title: rec.title, body: rec.body, state: 'open', branch: rec.branch, createdAt: now };
+    },
+    async listVaultPrs(vaultId, state = 'open') {
+      const data = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/prs?pageSize=100`);
+      return (data?.documents || [])
+        .map(d => decodeFields(d.fields))
+        .filter(p => state === 'all' ? true : p.state === state)
+        .sort((a, b) => Number(b.number || 0) - Number(a.number || 0))
+        .map(p => ({
+          number: Number(p.number),
+          title: p.title || '',
+          body: p.body || '',
+          state: p.state || 'open',
+          url: p.url || '',
+          branch: p.branch || '',
+          createdAt: p.createdAt || '',
+        }));
+    },
+    async getVaultPrDetail(vaultId, prNumber) {
+      const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/prs/${encodeURIComponent(String(prNumber))}`);
+      if (!doc) return null;
+      const f = decodeFields(doc.fields);
+      let rawCommits = String(f.commitsJson || '[]');
+      const chunkCount = Number(f.chunkCount || 0);
+      if (chunkCount > 0) {
+        const parts = [];
+        for (let idx = 0; idx < chunkCount; idx++) {
+          const cDoc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/pr_chunks/${encodeURIComponent(`${prNumber}_${idx}`)}`);
+          if (cDoc) parts.push(String(decodeFields(cDoc.fields).data || ''));
+        }
+        rawCommits = parts.join('');
+      }
+      let commits = [];
+      let portraitPaths = {};
+      try { commits = JSON.parse(rawCommits); } catch {}
+      try { portraitPaths = JSON.parse(f.portraitPathsJson || '{}'); } catch {}
+      return { ...f, number: Number(f.number), commits, portraitPaths };
+    },
+    async updateVaultPrState(vaultId, prNumber, { state, reviewedBy = '', comment = '' } = {}) {
+      const docPath = `/vaults/${encodeURIComponent(vaultId)}/prs/${encodeURIComponent(String(prNumber))}`;
+      const existing = await fsReq(docPath);
+      if (!existing) return null;
+      const rec = decodeFields(existing.fields);
+      rec.state = state;
+      rec.reviewedBy = normalizeEmail(reviewedBy);
+      rec.reviewComment = String(comment || '');
+      rec.updatedAt = new Date().toISOString();
+      await fsReq(docPath, {
+        method: 'PATCH',
+        body: JSON.stringify(encodeFields(rec)),
+      });
+      return rec;
+    },
     async getMembership(vaultId, email) {
       const em = normalizeEmail(email);
       const doc = await fsReq(`/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(em)}`);
@@ -363,7 +703,14 @@ export function createFirestoreStore({ projectId, database = 'family-tree-studio
         const v = decodeFields(d.fields);
         const vaultId = d.name.split('/').pop();
         const mem = await this.getMembership(vaultId, em);
-        if (mem) out.push({ vaultId, title: v.title || vaultId, role: mem.role, personId: mem.personId || null, status: mem.status || 'active' });
+        if (mem) out.push({
+          vaultId,
+          title: v.title || vaultId,
+          role: mem.role,
+          personId: mem.personId || null,
+          status: mem.status || 'active',
+          storage: v.storage || (String(v.repo || '').startsWith('firestore://') ? 'firestore' : 'github'),
+        });
       }
       return out;
     },

@@ -23,6 +23,7 @@ import {
   auditTreeHealth,
   computeTimeMachineSnapshot,
   computeAtYourAgeMirror,
+  computeAgeAtDate,
   buildTripFromPerson,
 } from '../core/analytics.js';
 import { renderInlineFlagHtml } from '../core/places.js';
@@ -35,7 +36,8 @@ import {
 import { renderChart, THEMES, CREST_PACKS, buildCustomTheme, buildFaviconDataUrl } from '../renderers/chart-renderer.js';
 import { ensureMapLibreLoaded, mountMigrationMapLibre } from '../renderers/live-map-engine.js';
 import { exportSvg, exportPng, exportPrintPdf, exportArchivalWallPoster } from '../renderers/exporter.js';
-import { VaultRegistry, DEFAULT_DEMO_VAULT_URL } from '../providers/vault-registry.js';
+import { VaultRegistry, DEFAULT_DEMO_VAULT_URL, isDemoVaultEntry } from '../providers/vault-registry.js';
+import { loadWorkspaceSessionMeta } from '../providers/local-vault-cache.js';
 import { CloudBridgeClient } from '../providers/cloud-bridge-client.js';
 import { isFictionalPlace, isNonGeographicPlace, buildPlaceMapLinks, buildResearchLinks, getWorkLinks, isMediaCreditKind } from '../integrations/family-utilities.js';
 import {
@@ -59,6 +61,15 @@ import {
   openSheetImporterModal,
   openAncestrySyncModal,
 } from './person-editor-modal.js';
+import { openUnifiedNewTreeModal } from './new-tree-modal.js';
+import {
+  importSheetToGedcom,
+  importPetsSheetToSidecar,
+  parseXlsxWorkbookTabs,
+  cleanImportedSheetTitle,
+  isPetsCsvTable,
+} from '../core/sheet-importer.js';
+import { extractZipEntries } from '../core/abbu-parser.js';
 import {
   openFamilyShowcaseModal,
   openFamilyPulseModal,
@@ -719,8 +730,38 @@ function setCurrentGen(val) {
   state.viewGens[state.view] = Math.max(b.min, Math.min(b.max, val));
 }
 
-function activateVaultEntry(entry, silent = false) {
+function isViewingDemoTree() {
+  return Boolean(state.tree?.meta?.isDemo || isDemoVaultEntry(registry.getActive()));
+}
+
+function syncBrowserUrlForVault(entry, { fromPopState = false, initialBoot = false } = {}) {
+  if (typeof window === 'undefined' || !window.history?.replaceState || !entry) return;
+  try {
+    const url = new URL(window.location.href);
+    const prevVaultId = state.activeVaultId || '';
+    const isDemo = Boolean(entry.tree?.meta?.isDemo || isDemoVaultEntry(entry));
+
+    if (entry.kind === 'private' && entry.id) {
+      url.searchParams.set('vaults', entry.id);
+    } else if (!isDemo) {
+      // Clear stale ?vaults=shire-demo when switching to a browser-cached or joined tree
+      if (url.searchParams.get('vaults') === 'shire-demo' || entry.kind === 'local') {
+        url.searchParams.delete('vaults');
+      }
+    }
+    const nextHref = `${url.pathname}${url.search}${url.hash}`;
+    const stateObj = { ftsVaultId: entry.id };
+    if (!fromPopState && !initialBoot && prevVaultId && prevVaultId !== entry.id) {
+      window.history.pushState(stateObj, '', nextHref);
+    } else {
+      window.history.replaceState(stateObj, '', nextHref);
+    }
+  } catch {}
+}
+
+function activateVaultEntry(entry, silent = false, navOpts = {}) {
   if (!entry || !entry.tree) return;
+  const prevActiveId = state.activeVaultId;
   stopTimeMachinePlay();
   state.timeMachineActive = false;
   state.timeMachineSnap = null;
@@ -731,6 +772,7 @@ function activateVaultEntry(entry, silent = false) {
   els.tmBar?.classList.add('hidden');
 
   const tree = entry.tree;
+  state.activeVaultId = entry.id;
   state.tree = tree;
   state.rootId = tree.defaultRootId;
   state.selectedId = null;
@@ -739,10 +781,16 @@ function activateVaultEntry(entry, silent = false) {
   els.optCustomTitle.value = '';
   state.healthCache = null;
 
+  syncBrowserUrlForVault(entry, {
+    fromPopState: Boolean(navOpts.fromPopState),
+    initialBoot: !prevActiveId || Boolean(navOpts.initialBoot),
+  });
+
   applyCrestPack(entry.manifest?.crestPack || (tree.meta.isDemo ? 'shire' : 'classic'));
 
   const isDemo = Boolean(tree.meta.isDemo);
-  els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people`;
+  const petCount = (tree.pets || []).length;
+  els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people${petCount ? ` · ${petCount} pets` : ''}`;
   els.demoBanner.classList.toggle('hidden', !isDemo);
   closeInspector(false);
   closeMediaLightbox();
@@ -760,7 +808,8 @@ function activateVaultEntry(entry, silent = false) {
 
   if (!silent && !isDemo) {
     const mediaNote = tree.stats.media > 0 ? ` · ${tree.stats.media} media links` : '';
-    showToast(`Loaded ${tree.stats.people.toLocaleString()} people locally in ${tree.stats.parseMs} ms${mediaNote}`);
+    const petNote = petCount > 0 ? ` · ${petCount} pets 🐾` : '';
+    showToast(`Loaded ${tree.stats.people.toLocaleString()} people${petNote}${mediaNote} (auto-saved in browser cache)`);
   }
 }
 
@@ -1554,9 +1603,11 @@ async function setActiveLightboxAsPortrait() {
   await applyPortraitUpdate(person, dataUrl);
 }
 
-function handleFileObject(file, companionImages = []) {
+async function handleFileObject(file, companionImages = [], extraCsvFiles = []) {
   if (!file) return;
-  if (file.name.toLowerCase().endsWith('.json')) {
+  const lowerName = file.name.toLowerCase();
+
+  if (lowerName.endsWith('.json')) {
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -1577,6 +1628,75 @@ function handleFileObject(file, companionImages = []) {
       }
     };
     reader.readAsText(file, 'UTF-8');
+    return;
+  }
+
+  if (lowerName.endsWith('.xlsx')) {
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = await parseXlsxWorkbookTabs(new Uint8Array(buf), extractZipEntries);
+      if (!wb.peopleCsv) {
+        showToast('No People table found in that .xlsx workbook.');
+        return;
+      }
+      const cleanName = cleanImportedSheetTitle(file.name);
+      const res = importSheetToGedcom(wb.peopleCsv, cleanName);
+      let sidecars = null;
+      if (wb.petsCsv) {
+        const tempEntry = registry.addLocalGedcom(res.gedcom, `${cleanName}.ged`, cleanName, { persistCache: false });
+        if (tempEntry) {
+          const { pets } = importPetsSheetToSidecar(wb.petsCsv, tempEntry.tree);
+          if (pets.length > 0) registry.applyPetsSidecarToVault(tempEntry.id, pets);
+          else registry._persistLocalIfNeeded?.(tempEntry);
+          activateVaultEntry(tempEntry, false);
+          return;
+        }
+      }
+      const entry = registry.addLocalGedcom(res.gedcom, `${cleanName}.ged`, cleanName, { sidecars });
+      if (entry) activateVaultEntry(entry, false);
+    } catch (err) {
+      showToast(`Could not import .xlsx workbook: ${err.message || err}`);
+    }
+    return;
+  }
+
+  if (/\.(csv|tsv)$/i.test(lowerName)) {
+    try {
+      const text = await file.text();
+      const active = registry.getActive();
+      if (isPetsCsvTable(text) && active && !isDemoVaultEntry(active)) {
+        const { pets } = importPetsSheetToSidecar(text, active.tree);
+        if (pets.length === 0) {
+          showToast('No pet rows found in that CSV.');
+          return;
+        }
+        const added = registry.applyPetsSidecarToVault(active.id, pets, { stageInDraft: active.kind === 'private' });
+        syncDraftBadge();
+        els.treeMetaSub.textContent = `${state.tree.meta.treeName} · ${state.tree.stats.people.toLocaleString()} people · ${(state.tree.pets || []).length} pets`;
+        renderDiagram(true);
+        showToast(`🐾 Added ${added} family pet(s) to "${active.label}"!`);
+        return;
+      }
+      const cleanName = cleanImportedSheetTitle(file.name);
+      const res = importSheetToGedcom(text, cleanName);
+      const entry = registry.addLocalGedcom(res.gedcom, `${cleanName}.ged`, cleanName);
+      if (!entry) {
+        showToast('No people rows found in that spreadsheet CSV.');
+        return;
+      }
+      for (const extra of extraCsvFiles || []) {
+        try {
+          const extraTxt = await extra.text();
+          if (isPetsCsvTable(extraTxt)) {
+            const { pets } = importPetsSheetToSidecar(extraTxt, entry.tree);
+            if (pets.length > 0) registry.applyPetsSidecarToVault(entry.id, pets);
+          }
+        } catch {}
+      }
+      activateVaultEntry(entry, false);
+    } catch (err) {
+      showToast(`Could not import CSV: ${err.message || err}`);
+    }
     return;
   }
 
@@ -1705,23 +1825,9 @@ function syncLiveMigrationMap(rendered) {
       onEditResidence: (pid) => {
         const person = state.tree?.individuals.get(pid);
         if (!person) return;
-        renderAddContributionModal({
-          person,
-          registry,
-          bridgeClient,
-          activeVault: registry.getActive(),
+        openContributionForPerson(person, {
           initialTab: 'fact',
           initialFactTag: 'RESI|Residence',
-          openModal,
-          closeModal,
-          showToast,
-          onSaved: () => {
-            syncDraftBadge();
-            renderDiagram(true);
-            if (state.selectedId === person.id && !els.inspector.classList.contains('hidden')) {
-              openInspector(person.id);
-            }
-          },
         });
       },
       onSelectPerson: (pid) => openInspector(pid),
@@ -2141,13 +2247,22 @@ function closeInspector(rerender = true) {
 function computeSmartReferenceAge(subject) {
   if (!subject?.birth?.date?.year) return 35;
   const bY = subject.birth.date.year;
-  if (subject.death?.date?.year) return Math.max(10, Math.min(90, subject.death.date.year - bY));
+  if (subject.death?.date?.year) {
+    const exact = computeAgeAtDate(subject.birth.date, subject.death.date);
+    return Math.max(0, Math.min(115, exact !== null ? exact : subject.death.date.year - bY));
+  }
   if (bY < 1600) {
     // Historical or Shire Reckoning (e.g. Frodo leaving Bag End at 50!)
     const maxEv = (subject.events || []).reduce((m, e) => Math.max(m, e.date?.year || 0), bY);
     return maxEv > bY ? Math.min(85, maxEv - bY) : 50;
   }
-  return Math.max(10, Math.min(90, new Date().getFullYear() - bY));
+  const now = new Date();
+  const exact = computeAgeAtDate(subject.birth.date, {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  });
+  return Math.max(0, Math.min(115, exact !== null ? exact : now.getFullYear() - bY));
 }
 
 function openInspector(personId) {
@@ -2792,6 +2907,7 @@ function centerTreeOn(personId, recordHistory = true) {
 let modalCleanupFn = null;
 
 function openModal(title, subtitle, bodyHtml) {
+  const wasClosed = els.modalBackdrop.classList.contains('hidden');
   if (modalCleanupFn) {
     try { modalCleanupFn(); } catch {}
     modalCleanupFn = null;
@@ -2801,6 +2917,11 @@ function openModal(title, subtitle, bodyHtml) {
   els.modalSubtitle.textContent = subtitle;
   els.modalBody.innerHTML = bodyHtml;
   els.modalBackdrop.classList.remove('hidden');
+  if (wasClosed && typeof window !== 'undefined' && window.history?.pushState) {
+    try {
+      window.history.pushState({ ftsModal: true, ftsVaultId: state.activeVaultId || '' }, '');
+    } catch {}
+  }
   return els.modalBody;
 }
 
@@ -3165,10 +3286,38 @@ function jumpToFeedbackContext(ctx = {}) {
   showToast(`📍 Jumped to: ${ctx.humanSummary || ctx.view?.name || 'captured view'}`);
 }
 
+async function handleGoogleSignInSession(res) {
+  if (!res?.idToken) return null;
+  if (!bridgeClient.isConfigured() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
+    bridgeClient.setBridgeUrl(window.location.origin);
+  }
+  bridgeClient.setSession(res.idToken, res.user);
+  syncAccountBadge();
+  let mergedPrefs = loadUserPreferences();
+  let me = null;
+  try {
+    me = await bridgeClient.getMe();
+    if (me?.prefs && Object.keys(me.prefs).length > 0) {
+      mergedPrefs = { ...mergedPrefs, ...me.prefs };
+      applyResolvedPrefsToState(mergedPrefs);
+      applyBodyTheme();
+      syncThemeSelectionUI();
+      if (state.tree) renderDiagram(true);
+    }
+  } catch {}
+  if (pendingPrivateGate) {
+    closeModal();
+    await unlockPendingPrivateVaults(me);
+    return me;
+  }
+  return me;
+}
+
 function openIntegrationsHub(initialTab = 'account') {
   renderIntegrationsModal({
     tree: state.tree,
     rootId: state.rootId,
+    selfPersonId: getSelfPersonIdForActiveVault() || '',
     registry,
     bridgeClient,
     initialTab,
@@ -3176,29 +3325,9 @@ function openIntegrationsHub(initialTab = 'account') {
     closeModal,
     showToast,
     onSignedInSync: async (res) => {
-      if (!bridgeClient.isConfigured() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
-        bridgeClient.setBridgeUrl(window.location.origin);
-      }
-      bridgeClient.setSession(res.idToken, res.user);
-      syncAccountBadge();
-      let mergedPrefs = loadUserPreferences();
-      let me = null;
-      try {
-        me = await bridgeClient.getMe();
-        if (me?.prefs && Object.keys(me.prefs).length > 0) {
-          mergedPrefs = { ...mergedPrefs, ...me.prefs };
-          applyResolvedPrefsToState(mergedPrefs);
-          applyBodyTheme();
-          syncThemeSelectionUI();
-          renderDiagram(true);
-        }
-      } catch {}
-      if (pendingPrivateGate) {
-        closeModal();
-        await unlockPendingPrivateVaults(me);
-        return;
-      }
-      if (shouldAutoStartTour('signin', { userPrefs: mergedPrefs }) && !getGuidedTour().isActive()) {
+      const me = await handleGoogleSignInSession(res);
+      const mergedPrefs = { ...loadUserPreferences(), ...(me?.prefs || {}) };
+      if (!pendingPrivateGate && shouldAutoStartTour('signin', { userPrefs: mergedPrefs }) && !getGuidedTour().isActive()) {
         closeModal();
         setTimeout(() => getGuidedTour().start('signin'), 280);
       }
@@ -3206,6 +3335,7 @@ function openIntegrationsHub(initialTab = 'account') {
     onOpenUtilitiesTab: (tab) => openUtilitiesHub(tab),
     onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
     onStageCalendarBirthdays: (items) => {
+      if (guardDemoTreeEdit()) return;
       for (const item of items || []) {
         const person = state.tree?.individuals?.get?.(item.personId);
         registry.addDraftFact(item.personId, {
@@ -3304,6 +3434,9 @@ function syncQuickPetsToggleUI() {
 
 let remotePrefTimer = null;
 function persistCurrentPrefs() {
+  // Never persist settings, bridges, or modifications while viewing the public LOTR Shire demo
+  if (isViewingDemoTree()) return;
+
   const prefs = {
     theme: state.theme,
     crestPack: state.crestPack,
@@ -3351,46 +3484,81 @@ function activateFederatedTree(joinedTree) {
 
 let pendingFaviconDoneCb = null;
 
-function openBranchWizard(anchorPersonId = null) {
-  renderBranchVaultWizard({
+function launchUnifiedNewTreeModal(opts = {}) {
+  openUnifiedNewTreeModal({
     registry,
     bridgeClient,
-    anchorPersonId: anchorPersonId || state.selectedId || state.rootId,
     openModal,
     closeModal,
     showToast,
-    onActivatedNewVault: (entry) => {
+    onActivatedVault: (entry) => {
       if (!entry) return;
       registry.setActive(entry.id);
       activateVaultEntry(entry, false);
+      persistCurrentPrefs();
       renderVaultLayersPill();
       syncDraftBadge();
     },
     onActivateFederatedTree: (joined) => {
       activateFederatedTree(joined);
-      renderVaultLayersPill();
-    },
-    onBridgesChanged: () => {
       persistCurrentPrefs();
       renderVaultLayersPill();
     },
+    onUnlockPrivateVault: async (vid) => {
+      try {
+        const mem = (bridgeClient?.profile?.vaults || []).find(v => v.vaultId === vid) || null;
+        return await unlockPrivateVaultById(vid, { memberRecord: mem });
+      } catch (err) {
+        showToast(err?.message || 'Could not unlock private vault.');
+        return null;
+      }
+    },
+    onSignedInSync: handleGoogleSignInSession,
+    ...opts,
+  });
+}
+
+function guardDemoTreeEdit() {
+  if (!isViewingDemoTree()) return false;
+  showToast('🌿 The Shire is a read-only public demo — start or import your own family tree to make edits!');
+  launchUnifiedNewTreeModal();
+  return true;
+}
+
+function openContributionForPerson(person, extraOpts = {}) {
+  if (!person || guardDemoTreeEdit()) return;
+  renderAddContributionModal({
+    person,
+    registry,
+    bridgeClient,
+    activeVault: registry.getActive(),
+    selfPersonId: getSelfPersonIdForActiveVault(),
+    openModal,
+    closeModal,
+    showToast,
+    onSaved: () => {
+      syncDraftBadge();
+      renderDiagram(true);
+      if (state.tree?.individuals?.has(person.id)) openInspector(person.id);
+    },
+    ...extraOpts,
+  });
+}
+
+function openBranchWizard(anchorPersonId = null) {
+  const realAnchor = (!isViewingDemoTree() && anchorPersonId) ? anchorPersonId : '';
+  launchUnifiedNewTreeModal({
+    initialSource: realAnchor ? 'prefill' : 'sheet',
+    initialAnchorId: realAnchor,
   });
 }
 
 function openSheetImporter() {
-  openSheetImporterModal({
-    registry,
-    openModal,
-    closeModal,
-    showToast,
-    onImported: (entry) => {
-      if (entry) activateVaultEntry(entry, false);
-    },
-  });
+  launchUnifiedNewTreeModal({ initialSource: 'sheet' });
 }
 
 function openAncestrySync() {
-  if (!state.tree) return;
+  if (!state.tree || guardDemoTreeEdit()) return;
   openAncestrySyncModal({
     tree: state.tree,
     registry,
@@ -3434,7 +3602,7 @@ function downloadOfflineHeirloomZip() {
 }
 
 function openAddOrEditPerson(mode = 'add', personId = null) {
-  if (!state.tree) return;
+  if (!state.tree || guardDemoTreeEdit()) return;
   const anchor = personId ? state.tree.individuals.get(personId) : (state.selectedId ? state.tree.individuals.get(state.selectedId) : null);
   openPersonEditorModal({
     mode,
@@ -3447,7 +3615,8 @@ function openAddOrEditPerson(mode = 'add', personId = null) {
     showToast,
     onSaved: (targetId) => {
       syncDraftBadge();
-      els.treeMetaSub.textContent = `${state.tree.meta.treeName} · ${state.tree.stats.people.toLocaleString()} people`;
+      const petCount = (state.tree.pets || []).length;
+      els.treeMetaSub.textContent = `${state.tree.meta.treeName} · ${state.tree.stats.people.toLocaleString()} people${petCount ? ` · ${petCount} pets` : ''}`;
       updateFamilyPulsePill();
       renderDiagram(true);
       if (targetId && state.tree.individuals.has(targetId)) openInspector(targetId);
@@ -3465,22 +3634,7 @@ function openFamilyShowcase() {
     onAddWork: () => {
       const target = state.tree.individuals.get(state.selectedId || state.rootId);
       if (!target) return;
-      renderAddContributionModal({
-        person: target,
-        registry,
-        bridgeClient,
-        activeVault: registry.getActive(),
-        selfPersonId: getSelfPersonIdForActiveVault(),
-        initialTab: 'work',
-        openModal,
-        closeModal,
-        showToast,
-        onSaved: () => {
-          syncDraftBadge();
-          renderDiagram(true);
-          openInspector(target.id);
-        },
-      });
+      openContributionForPerson(target, { initialTab: 'work' });
     },
   });
 }
@@ -3504,7 +3658,7 @@ function openTreeSwitcher(initialTab = 'vaults') {
     openModal,
     closeModal,
     showToast,
-    onTriggerUpload: () => els.gedFileInput.click(),
+    onTriggerUpload: () => launchUnifiedNewTreeModal({ initialSource: 'ged' }),
     onTriggerMediaFolder: () => els.mediaFolderInput?.click(),
     onUnlockPrivateVault: async (vid) => {
       try {
@@ -3522,8 +3676,8 @@ function openTreeSwitcher(initialTab = 'vaults') {
     onLoadedRemoteVault: (entry) => {
       activateVaultEntry(entry, false);
     },
-    onOpenBranchWizard: (pid) => openBranchWizard(pid || state.selectedId || state.rootId),
-    onOpenSheetImporter: () => openSheetImporter(),
+    onOpenBranchWizard: (pid) => openBranchWizard(pid),
+    onOpenSheetImporter: () => launchUnifiedNewTreeModal({ initialSource: 'sheet' }),
     onOpenAncestrySync: () => openAncestrySync(),
     onDownloadOfflineZip: () => downloadOfflineHeirloomZip(),
     onBridgesChanged: () => {
@@ -3694,8 +3848,8 @@ function bindEvents() {
   // Brand Tree Switcher
   els.brandSwitcherBtn?.addEventListener('click', openTreeSwitcher);
 
-  // File open + Companion Media Folder picker
-  const triggerOpen = () => els.gedFileInput.click();
+  // Unified New / Open / Import / Host Tree launcher + Companion Media Folder picker
+  const triggerOpen = () => launchUnifiedNewTreeModal();
   const triggerMediaFolder = () => els.mediaFolderInput?.click();
   els.openGedBtn.addEventListener('click', triggerOpen);
   els.bannerUploadBtn.addEventListener('click', triggerOpen);
@@ -3719,10 +3873,10 @@ function bindEvents() {
   els.dismissBannerBtn.addEventListener('click', () => els.demoBanner.classList.add('hidden'));
   els.loadDemoBtn.addEventListener('click', async () => {
     try {
-      const entry = registry.setActive('shire-demo') || await registry.loadDemoVault(DEFAULT_DEMO_VAULT_URL);
-      activateVaultEntry(entry, true);
+      const entry = await registry.showDemoVault({ activate: true, baseUrl: DEFAULT_DEMO_VAULT_URL });
+      if (entry) activateVaultEntry(entry, true);
       setStylePanelOpen(false);
-      showToast('Switched to the Shire Demo Vault.');
+      showToast('Switched to the Shire Demo Vault (read-only preview).');
     } catch {
       showToast('Could not reload Shire Demo Vault.');
     }
@@ -3735,7 +3889,7 @@ function bindEvents() {
     updateBreadcrumbs();
   });
 
-  // Drag & drop anywhere (.ged, theme .json, and/or family photos!)
+  // Drag & drop anywhere (.csv, .xlsx, .ged, theme .json, and/or family photos!)
   let dragDepth = 0;
   window.addEventListener('dragenter', e => {
     e.preventDefault();
@@ -3753,10 +3907,18 @@ function bindEvents() {
     els.dropOverlay.classList.add('hidden');
     const dropped = Array.from(e.dataTransfer?.files || []);
     if (dropped.length === 0) return;
+    const xlsxFile = dropped.find(f => /\.xlsx$/i.test(f.name));
+    const csvFiles = dropped.filter(f => /\.(csv|tsv)$/i.test(f.name));
     const gedFile = dropped.find(f => /\.(ged|gedcom)$/i.test(f.name));
     const jsonFile = dropped.find(f => /\.json$/i.test(f.name));
     const imageFiles = dropped.filter(f => isSupportedBrowserImage(f.name, f.type));
-    if (gedFile) {
+    if (xlsxFile) {
+      handleFileObject(xlsxFile, imageFiles);
+    } else if (csvFiles.length > 0) {
+      // If multiple CSVs dropped (e.g. People + Family Pets), load non-pets CSV first and pass remaining as extraCsvFiles
+      const sortedCsvs = [...csvFiles].sort((a, b) => (/pet/i.test(a.name) ? 1 : 0) - (/pet/i.test(b.name) ? 1 : 0));
+      handleFileObject(sortedCsvs[0], imageFiles, sortedCsvs.slice(1));
+    } else if (gedFile) {
       handleFileObject(gedFile, imageFiles);
     } else if (jsonFile) {
       handleFileObject(jsonFile);
@@ -4164,16 +4326,9 @@ function bindEvents() {
       showToast,
       onSelectPerson: (pid) => jumpToPerson(pid, true),
       onQuickAddMedical: (person) => {
-        renderAddContributionModal({
-          person,
-          registry,
-          bridgeClient,
-          activeVault: registry.getActive(),
+        openContributionForPerson(person, {
           initialTab: 'fact',
           initialFactTag: person.isLiving ? 'HEAL|Medical / Health Note' : 'CAUS|Cause of Death',
-          openModal,
-          closeModal,
-          showToast,
           onSaved: () => {
             syncDraftBadge();
             renderDiagram(true);
@@ -4427,21 +4582,7 @@ function bindEvents() {
   els.inspAddContribBtn?.addEventListener('click', () => {
     const person = state.tree?.individuals.get(state.selectedId);
     if (!person) return;
-    renderAddContributionModal({
-      person,
-      registry,
-      bridgeClient,
-      activeVault: registry.getActive(),
-      selfPersonId: getSelfPersonIdForActiveVault(),
-      openModal,
-      closeModal,
-      showToast,
-      onSaved: () => {
-        syncDraftBadge();
-        renderDiagram(true);
-        openInspector(person.id);
-      },
-    });
+    openContributionForPerson(person);
   });
 
   els.inspBranchTreeBtn?.addEventListener('click', () => {
@@ -4501,24 +4642,7 @@ function bindEvents() {
     const memPrompt = e.target.closest('[data-quick-memory-prompt]');
     if (memPrompt) {
       const person = state.tree?.individuals.get(memPrompt.dataset.quickMemoryPrompt);
-      if (person) {
-        renderAddContributionModal({
-          person,
-          registry,
-          bridgeClient,
-          activeVault: registry.getActive(),
-          selfPersonId: getSelfPersonIdForActiveVault(),
-          initialTab: 'story',
-          openModal,
-          closeModal,
-          showToast,
-          onSaved: () => {
-            syncDraftBadge();
-            renderDiagram(true);
-            openInspector(person.id);
-          },
-        });
-      }
+      if (person) openContributionForPerson(person, { initialTab: 'story' });
       return;
     }
     const jump = e.target.closest('[data-jump-id]');
@@ -4539,24 +4663,7 @@ function bindEvents() {
     const addPet = e.target.closest('[data-add-pet-for]');
     if (addPet) {
       const person = state.tree?.individuals.get(addPet.dataset.addPetFor);
-      if (person) {
-        renderAddContributionModal({
-          person,
-          registry,
-          bridgeClient,
-          activeVault: registry.getActive(),
-          selfPersonId: getSelfPersonIdForActiveVault(),
-          initialTab: 'pet',
-          openModal,
-          closeModal,
-          showToast,
-          onSaved: () => {
-            syncDraftBadge();
-            renderDiagram(true);
-            openInspector(person.id);
-          },
-        });
-      }
+      if (person) openContributionForPerson(person, { initialTab: 'pet' });
       return;
     }
     const loadFolder = e.target.closest('[data-load-media-folder]');
@@ -4564,24 +4671,7 @@ function bindEvents() {
     const addWork = e.target.closest('[data-add-work-for]');
     if (addWork) {
       const person = state.tree?.individuals.get(addWork.dataset.addWorkFor);
-      if (person) {
-        renderAddContributionModal({
-          person,
-          registry,
-          bridgeClient,
-          activeVault: registry.getActive(),
-          selfPersonId: getSelfPersonIdForActiveVault(),
-          initialTab: 'work',
-          openModal,
-          closeModal,
-          showToast,
-          onSaved: () => {
-            syncDraftBadge();
-            renderDiagram(true);
-            openInspector(person.id);
-          },
-        });
-      }
+      if (person) openContributionForPerson(person, { initialTab: 'work' });
       return;
     }
     const openDoc = e.target.closest('[data-open-work-doc]');
@@ -4927,6 +5017,27 @@ function bindEvents() {
     syncBackdrop();
     activeLiveMap?.resize();
   });
+
+  // Back-button guard: close lightbox/modal/inspector or switch loaded vaults instead of losing an imported tree
+  window.addEventListener('popstate', (e) => {
+    if (activeLightbox) {
+      closeMediaLightbox();
+      return;
+    }
+    if (!els.modalBackdrop.classList.contains('hidden')) {
+      closeModal();
+      return;
+    }
+    if (!els.inspector.classList.contains('hidden')) {
+      closeInspector(true);
+      return;
+    }
+    const targetVid = e.state?.ftsVaultId;
+    if (targetVid && registry.vaults.has(targetVid) && targetVid !== state.activeVaultId) {
+      const v = registry.setActive(targetVid);
+      if (v) activateVaultEntry(v, true, { fromPopState: true });
+    }
+  });
 }
 
 /* ---------- Async Boot (Saved Preferences + Extensible QR Deep-Links + File-Backed Vault) ---------- */
@@ -5030,12 +5141,24 @@ async function boot() {
   // Wire Private Archive QR Landing secondary buttons
   els.vaultGateOpenGed?.addEventListener('click', () => {
     closeVaultGate();
-    els.gedFileInput?.click();
+    launchUnifiedNewTreeModal();
   });
-  els.vaultGateDemoBtn?.addEventListener('click', () => {
+  els.vaultGateDemoBtn?.addEventListener('click', async () => {
     closeVaultGate();
+    try {
+      const demo = await registry.showDemoVault({ activate: true, baseUrl: DEFAULT_DEMO_VAULT_URL });
+      if (demo) activateVaultEntry(demo, true);
+    } catch {}
     showToast('Exploring the Shire Demo Vault — click Apps anytime to sign in to your private archive.');
   });
+
+  // Restore any browser-cached local CSV / Spreadsheet / .GED trees first so Back/Refresh never loses work!
+  const sessionMeta = loadWorkspaceSessionMeta();
+  if (sessionMeta.demoExplicitlyShown) {
+    registry.keepDemoAlongsideRealTrees = true;
+  }
+  const restoredLocals = await registry.restoreCachedLocalVaults();
+  const explicitDemoRequested = linkSpec.vaults.includes('shire-demo') && restoredLocals.length === 0;
 
   // Auto-initialize Firebase Auth & Firestore preference sync when served from Cloud Run
   const apiOrigin = bridgeClient.getBridgeUrl() || (typeof window !== 'undefined' && window.location.protocol.startsWith('http') ? window.location.origin : '');
@@ -5057,6 +5180,21 @@ async function boot() {
         } catch {}
         if (pendingPrivateGate) {
           await unlockPendingPrivateVaults(me);
+        } else if (
+          Array.isArray(me?.vaults) &&
+          me.vaults.length > 0 &&
+          isViewingDemoTree() &&
+          !explicitDemoRequested &&
+          !linkSpec.remoteUrl
+        ) {
+          // Signed-in user has their own private vault and is currently only on the default LOTR demo:
+          // auto-unlock their primary private vault and auto-hide the LOTR demo!
+          try {
+            await unlockPrivateVaultById(me.vaults[0].vaultId, {
+              memberRecord: me.vaults[0],
+              silent: true,
+            });
+          } catch {}
         }
       } else {
         bridgeClient.setSession(null, null);
@@ -5078,21 +5216,27 @@ async function boot() {
     const demo = await registry.loadDemoVault(DEFAULT_DEMO_VAULT_URL);
     const unavailableVaultIds = [];
 
-    // Load optional external public vault URL (?vurl=...)
+    // Load optional external public vault URL (?vurl=...), restored local tree, or demo fallback
     if (linkSpec.remoteUrl) {
       try {
         const remote = await registry.loadRemoteVault(linkSpec.remoteUrl);
-        activateVaultEntry(remote, true);
+        activateVaultEntry(remote, true, { initialBoot: true });
       } catch {
-        activateVaultEntry(demo, true);
+        activateVaultEntry(demo, true, { initialBoot: true });
       }
+    } else if (restoredLocals.length > 0 && !explicitDemoRequested) {
+      const lastVault = (sessionMeta.lastActiveVaultId && registry.vaults.get(sessionMeta.lastActiveVaultId))
+        || restoredLocals[restoredLocals.length - 1];
+      registry.setActive(lastVault.id);
+      activateVaultEntry(lastVault, true, { initialBoot: true });
     } else {
-      activateVaultEntry(demo, true);
+      activateVaultEntry(demo, true, { initialBoot: true });
     }
 
-    // Track any private vault IDs requested by a QR code that aren't locally loaded yet
+    // Track any private vault IDs requested by a QR code that aren't locally loaded yet (ignoring shire-demo)
     if (linkSpec.vaults.length > 0) {
       for (const vid of linkSpec.vaults) {
+        if (vid === 'shire-demo') continue;
         if (!registry.vaults.has(vid)) unavailableVaultIds.push(vid);
       }
     }
@@ -5144,7 +5288,7 @@ async function boot() {
     }
   } catch (err) {
     console.error('Failed to load initial Shire demo vault:', err);
-    showToast('Drop a .ged file to open your family tree.');
+    showToast('Click + New / Open Tree to import your family spreadsheet or .ged file.');
   }
 }
 

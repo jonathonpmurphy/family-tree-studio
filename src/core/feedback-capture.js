@@ -476,6 +476,27 @@ export async function captureStudioScreenshot({ activeLiveMap = null, contextSum
               clonedCanvas.parentNode.replaceChild(img, clonedCanvas);
             }
           }
+          // Fix html2canvas bugs with native <select> clipping and variable optical-size font kerning
+          const origSelects = Array.from(document.querySelectorAll('select'));
+          const clonedSelects = Array.from(clonedDoc.querySelectorAll('select'));
+          clonedSelects.forEach((cs, i) => {
+            const orig = origSelects[i];
+            const label = orig?.options?.[orig.selectedIndex]?.text || cs.options?.[cs.selectedIndex]?.text || '';
+            const fake = clonedDoc.createElement('div');
+            fake.className = cs.className;
+            fake.style.cssText = cs.style.cssText || '';
+            fake.style.display = 'flex';
+            fake.style.alignItems = 'center';
+            fake.style.justifyContent = 'space-between';
+            fake.style.minHeight = '34px';
+            fake.style.padding = '6px 10px';
+            fake.textContent = label ? `${label} ▾` : '▾';
+            cs.parentNode?.replaceChild(fake, cs);
+          });
+          clonedDoc.querySelectorAll('.modal-title, h1, h2, h3').forEach((h) => {
+            h.style.fontFamily = 'Georgia, serif';
+            h.style.letterSpacing = 'normal';
+          });
         },
       });
       const compressed = compressCanvasToJpeg(canvas);

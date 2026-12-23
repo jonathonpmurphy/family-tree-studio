@@ -123,19 +123,25 @@ export async function openFeedbackModal({
     feedbackOpening = false;
   }
 
-  // Resolve whether this user can submit directly to the active private vault
+  // Resolve whether this user can submit directly to the active private vault or to the hosted Studio App Repo
   const fbAuth = getFirebaseAuthState();
   const activeVault = typeof registry?.getActive === 'function' ? registry.getActive() : null;
   const memberVaults = bridgeClient?.profile?.vaults || [];
   const activeMembership = activeVault
     ? memberVaults.find(v => v.vaultId === activeVault.id || v.slug === activeVault.id)
     : null;
-  const targetPrivateVaultId = (bridgeClient?.isAuthenticated() && (activeMembership?.vaultId || (activeVault?.source === 'cloud-bridge' ? activeVault.id : ''))) || '';
+  const targetPrivateVaultId = (bridgeClient?.isAuthenticated() && (activeMembership?.vaultId || (activeVault?.source === 'cloud-bridge' || activeVault?.kind === 'private' ? activeVault.id : ''))) || '';
   const targetVaultTitle = activeMembership?.title || activeVault?.label || targetPrivateVaultId;
+  const isDemoTree = Boolean(activeVault?.kind === 'demo' || state?.tree?.meta?.isDemo);
+  const canSubmitToAppRepo = Boolean(
+    bridgeClient?.isConfigured() ||
+    (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http'))
+  );
 
   let category = 'bug';
   let summary = '';
   let message = '';
+  let destination = targetPrivateVaultId ? 'private' : 'app'; // 'private' | 'app'
   let includeScreenshot = Boolean(screenshot?.dataUrl);
   let drawMode = false;
   let strokes = []; // Array of [{x,y}, ...] in canvas pixel coords
@@ -143,6 +149,26 @@ export async function openFeedbackModal({
   let submitting = false;
   let submittedResult = null;
   let errorMsg = '';
+
+  const buildSanitizedPublicContext = (ctx) => {
+    if (!ctx || isDemoTree) return ctx;
+    return {
+      ...ctx,
+      humanSummary: String(ctx.humanSummary || '')
+        .replace(/Selected:\s*[^·]+/i, 'Selected: [Redacted]')
+        .replace(/Focus:\s*[^·]+/i, 'Focus: [Redacted]'),
+      vault: {
+        ...(ctx.vault || {}),
+        activeId: 'personal-tree',
+        activeTitle: 'Personal Family Tree (Redacted for Public Triage)',
+      },
+      focus: {
+        ...(ctx.focus || {}),
+        rootName: ctx.focus?.rootName ? '[Redacted]' : '',
+        selectedName: ctx.focus?.selectedName ? '[Redacted]' : '',
+      },
+    };
+  };
 
   const supportsDisplayMedia = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
 
@@ -225,7 +251,6 @@ export async function openFeedbackModal({
         const strokeWidth = Math.max(4, Math.round(w / 180));
         for (const pts of strokes) {
           if (!pts || pts.length < 2) continue;
-          // White halo + vivid coral-red stroke for WCAG visibility on both dark & light themes
           ctx.beginPath();
           ctx.moveTo(pts[0].x, pts[0].y);
           for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -307,6 +332,10 @@ export async function openFeedbackModal({
 
   function draw() {
     const activeCat = FEEDBACK_CATEGORIES.find(c => c.id === category) || FEEDBACK_CATEGORIES[0];
+    const isPrivateDest = Boolean(destination === 'private' && targetPrivateVaultId);
+    const destLabel = isPrivateDest
+      ? `${targetVaultTitle} (Private Vault)`
+      : 'Family Tree Studio Repo & Triage Inbox';
     const methodBadge = strokes.length > 0
       ? 'Annotated'
       : screenshot?.method === 'screen-capture'
@@ -321,12 +350,15 @@ export async function openFeedbackModal({
     const sizeKb = screenshot?.bytesApprox ? `${Math.max(1, Math.round(screenshot.bytesApprox / 1024))} KB` : '';
 
     if (submittedResult) {
+      const sentToApp = submittedResult.target === 'app' || !isPrivateDest;
       overlay.innerHTML = `
         <div class="modal-card fb-modal-card">
           <div class="modal-header">
             <div>
-              <h2 id="fb-modal-title" class="modal-title">✅ Feedback Sent — Thank You!</h2>
-              <p class="modal-subtitle">Saved privately to ${esc(targetVaultTitle)}</p>
+              <h2 id="fb-modal-title" class="modal-title">✅ Feedback Stored — Thank You!</h2>
+              <p class="modal-subtitle">${sentToApp
+                ? `Logged directly to <strong>${esc(submittedResult.repo || 'family-tree-studio')}</strong> &amp; Studio Triage Inbox`
+                : `Saved privately to <strong>${esc(targetVaultTitle)}</strong>`}</p>
             </div>
             <button id="fb-close-x" class="icon-close" type="button" aria-label="Close feedback dialog">✕</button>
           </div>
@@ -334,17 +366,16 @@ export async function openFeedbackModal({
             <div class="ws-success" role="status">
               <strong>Report ID: <code>${esc(submittedResult.feedback?.id || 'saved')}</code></strong>
               <div style="margin-top:4px;font-size:12.5px">
-                Captured your exact page context${submittedResult.screenshotCommitted || submittedResult.feedback?.screenshotPreview ? ' and screenshot' : ''}.
-                Vault admins can inspect it right inside <strong>Apps → Feedback Inbox</strong>.
+                Stored your exact page context${submittedResult.screenshotCommitted || submittedResult.feedback?.screenshotPreview ? ' and screenshot' : ''} for review and triage in <strong>Apps → Admin Feedback Inbox</strong>.
               </div>
-              ${submittedResult.issueUrl ? `<div style="margin-top:6px"><a class="ext-link" href="${esc(submittedResult.issueUrl)}" target="_blank" rel="noopener noreferrer">Open Private Archive Issue ↗</a></div>` : ''}
+              ${submittedResult.issueUrl ? `<div style="margin-top:6px"><a class="ext-link" href="${esc(submittedResult.issueUrl)}" target="_blank" rel="noopener noreferrer">${sentToApp ? 'Open GitHub Triage Issue ↗' : 'Open Private Archive Issue ↗'}</a></div>` : ''}
             </div>
             <div class="fb-context-chip" style="margin-top:10px">
               <span aria-hidden="true">📍</span>
               <span>${esc(context.humanSummary)}</span>
             </div>
             <div class="fb-footer-actions" style="margin-top:14px">
-              <button id="fb-done-copy-btn" class="btn-pill btn-pill-secondary" type="button">📋 Copy Copy of Report</button>
+              <button id="fb-done-copy-btn" class="btn-pill btn-pill-secondary" type="button">📋 Copy Report Markdown</button>
               <button id="fb-done-close-btn" class="btn-pill btn-pill-primary" type="button">Done</button>
             </div>
           </div>
@@ -376,15 +407,23 @@ export async function openFeedbackModal({
         <div class="modal-header">
           <div>
             <h2 id="fb-modal-title" class="modal-title">💬 Send Feedback</h2>
-            <p class="modal-subtitle">${targetPrivateVaultId
-              ? `Sends privately to <strong>${esc(targetVaultTitle)}</strong> admins with your screen &amp; page context.`
-              : 'Auto-captures your current screen &amp; page context locally (nothing leaves your device without your click).'}</p>
+            <p class="modal-subtitle">Stored directly in <strong>${esc(destLabel)}</strong> for review &amp; triage — no local download needed.</p>
           </div>
           <button id="fb-close-x" class="icon-close" type="button" aria-label="Close feedback dialog">✕</button>
         </div>
 
         <div class="modal-body fb-modal-body">
           ${errorMsg ? `<div class="ws-alert" role="alert">${esc(errorMsg)}</div>` : ''}
+
+          ${targetPrivateVaultId && canSubmitToAppRepo ? `
+            <div class="fb-field-group">
+              <label class="fb-label">Where should this report be stored?</label>
+              <div class="seg-control seg-2">
+                <button class="seg-btn ${isPrivateDest ? 'active' : ''}" type="button" data-fb-dest="private">🔐 ${esc(targetVaultTitle)} (Private)</button>
+                <button class="seg-btn ${!isPrivateDest ? 'active' : ''}" type="button" data-fb-dest="app">🛠️ Studio App (Public Repo)</button>
+              </div>
+            </div>
+          ` : ''}
 
           <!-- 1. Category Pills -->
           <div class="fb-cat-grid" role="radiogroup" aria-label="Feedback category">
@@ -399,7 +438,7 @@ export async function openFeedbackModal({
           <!-- 2. Summary & Message -->
           <div class="fb-field-group">
             <label class="fb-label" for="fb-summary-input">Short headline <span class="fb-opt">(optional)</span></label>
-            <input id="fb-summary-input" class="studio-input" type="text" maxlength="160" value="${esc(summary)}" placeholder="e.g. Pin shows wrong place, or text overlaps on phone" />
+            <input id="fb-summary-input" class="studio-input" type="text" maxlength="160" value="${esc(summary)}" placeholder="e.g. Pin shows wrong place, or text overlaps in dropdown" />
           </div>
 
           <div class="fb-field-group">
@@ -416,6 +455,11 @@ export async function openFeedbackModal({
               </label>
               <span class="fb-shot-meta">${esc(methodBadge)}${sizeKb ? ` · ${sizeKb}` : ''}</span>
             </div>
+            ${(!isPrivateDest && !isDemoTree && includeScreenshot) ? `
+              <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:6px">
+                ℹ️ Submitting to the public Studio repo — uncheck <strong>Include screenshot</strong> above if your screen shows private family details (tree names in metadata are redacted automatically).
+              </div>
+            ` : ''}
 
             ${screenshot && includeScreenshot ? `
               <div class="fb-canvas-wrap ${drawMode ? 'is-drawing' : ''}">
@@ -466,15 +510,18 @@ export async function openFeedbackModal({
 
           <!-- 5. Action Bar -->
           <div class="fb-footer">
-            <div class="fb-footer-secondary">
-              <button id="fb-copy-btn" class="btn-pill btn-pill-secondary" type="button">📋 Copy Report</button>
-              <button id="fb-download-btn" class="btn-pill btn-pill-secondary" type="button">⬇️ Save Report</button>
-            </div>
+            <details class="fb-footer-secondary" style="font-size:12px">
+              <summary style="cursor:pointer;color:var(--ink-secondary)">Offline copy options</summary>
+              <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+                <button id="fb-copy-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">📋 Copy Markdown</button>
+                <button id="fb-download-btn" class="btn-pill btn-pill-secondary" type="button" style="height:30px;font-size:11.5px">⬇️ Download Offline HTML</button>
+              </div>
+            </details>
             <div class="fb-footer-primary">
               <button id="fb-cancel-btn" class="btn-pill btn-pill-secondary" type="button">Cancel</button>
-              ${targetPrivateVaultId ? `
+              ${(isPrivateDest || canSubmitToAppRepo) ? `
                 <button id="fb-submit-btn" class="btn-pill btn-pill-primary" type="button" ${submitting ? 'disabled' : ''}>
-                  ${submitting ? 'Sending…' : 'Send Feedback'}
+                  ${submitting ? 'Submitting…' : (isPrivateDest ? '🔐 Submit to Private Vault' : '🚀 Submit to Studio Repo')}
                 </button>
               ` : `
                 <button id="fb-save-local-btn" class="btn-pill btn-pill-primary" type="button">
@@ -495,6 +542,19 @@ export async function openFeedbackModal({
 
     overlay.querySelector('#fb-close-x')?.addEventListener('click', close);
     overlay.querySelector('#fb-cancel-btn')?.addEventListener('click', close);
+
+    overlay.querySelectorAll('[data-fb-dest]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextDest = btn.dataset.fbDest;
+        if (nextDest === destination) return;
+        destination = nextDest;
+        if (destination === 'app' && !isDemoTree) {
+          includeScreenshot = false;
+          drawMode = false;
+        }
+        draw();
+      });
+    });
 
     overlay.querySelectorAll('[data-fb-cat]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -593,7 +653,7 @@ export async function openFeedbackModal({
         await navigator.clipboard.writeText(md);
         showToast('📋 Copied feedback + page context to clipboard!');
       } catch {
-        showToast('Unable to copy to clipboard — try Save Report instead.');
+        showToast('Unable to copy to clipboard — try Download Offline HTML instead.');
       }
     };
 
@@ -609,7 +669,7 @@ export async function openFeedbackModal({
       const ts = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
       downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), `family-tree-feedback-${ts}.html`);
       saveLocalFeedbackEntry({ category, summary, message, context, screenshotDataUrl: finalShot });
-      showToast('⬇️ Downloaded feedback report with screenshot!');
+      showToast('⬇️ Downloaded offline copy of feedback report!');
     };
 
     overlay.querySelector('#fb-copy-btn')?.addEventListener('click', copyReport);
@@ -641,19 +701,32 @@ export async function openFeedbackModal({
       draw();
       try {
         const finalShot = getFinalScreenshotDataUrl();
-        const res = await bridgeClient.submitFeedback(targetPrivateVaultId, {
-          category,
-          summary: summary.trim(),
-          message: cleanMessage,
-          context,
-          screenshotDataUrl: finalShot,
-        });
+        let res;
+        if (isPrivateDest) {
+          res = await bridgeClient.submitFeedback(targetPrivateVaultId, {
+            category,
+            summary: summary.trim(),
+            message: cleanMessage,
+            context,
+            screenshotDataUrl: finalShot,
+          });
+          showToast('🔐 Feedback stored privately in your vault!');
+        } else {
+          const outboundCtx = buildSanitizedPublicContext(context);
+          res = await bridgeClient.submitAppFeedback({
+            category,
+            summary: summary.trim(),
+            message: cleanMessage,
+            context: outboundCtx,
+            screenshotDataUrl: finalShot,
+          });
+          showToast('🚀 Feedback stored in Family Tree Studio repo for triage!');
+        }
         saveLocalFeedbackEntry({ id: res?.feedback?.id, category, summary, message: cleanMessage, context, screenshotDataUrl: finalShot });
         submittedResult = res;
-        showToast('💬 Feedback sent privately to vault admins!');
         if (typeof onSubmitted === 'function') onSubmitted(res);
       } catch (err) {
-        errorMsg = err?.message || 'Could not send feedback right now. You can still Copy or Save Report below.';
+        errorMsg = err?.message || 'Could not submit feedback right now. Expand "Offline copy options" below to save a copy.';
       } finally {
         submitting = false;
         draw();

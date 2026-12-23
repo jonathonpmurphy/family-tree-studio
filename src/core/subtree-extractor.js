@@ -10,6 +10,12 @@
 import { compileMergedGedcom } from './gedcom-compiler.js';
 
 export const BRANCH_MODES = {
+  entire_tree: {
+    id: 'entire_tree',
+    label: 'Entire Loaded Tree (All Branches & Pets)',
+    shortLabel: 'Entire Tree',
+    description: 'Includes every person, family, pet, story, portrait, and trip in the selected tree — ideal for hosting a locally imported CSV or GEDCOM tree in your private cloud archive.',
+  },
   own_lineage: {
     id: 'own_lineage',
     label: 'Own Lineage (Ancestors & Descendants)',
@@ -145,6 +151,12 @@ export function selectSubtreeIds(tree, anchorId, options = {}) {
   const keptPeople = new Set();
   const stubPeople = new Set();
 
+  if (mode === 'entire_tree' && tree?.individuals?.size > 0) {
+    for (const id of tree.individuals.keys()) keptPeople.add(id);
+    const keptFamilies = new Set(tree.families ? tree.families.keys() : []);
+    return { keptPeople, stubPeople, keptFamilies, mode };
+  }
+
   if (!tree?.individuals?.has(anchorId)) {
     return { keptPeople, stubPeople, keptFamilies: new Set(), mode };
   }
@@ -261,13 +273,18 @@ export function slugifyVaultId(rawTitle, fallback = 'family-archive') {
  *   3. Download as an offline portable bundle!
  */
 export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
-  if (!tree?.individuals?.has(anchorId)) {
+  const effectiveAnchorId = (anchorId && tree?.individuals?.has(anchorId))
+    ? anchorId
+    : (options.mode === 'entire_tree' ? (tree?.list?.[0]?.id || tree?.individuals?.keys?.()?.next?.()?.value || '') : anchorId);
+  if (!tree?.individuals?.has(effectiveAnchorId)) {
     throw new Error(`Anchor person ${anchorId} not found in source tree`);
   }
-  const anchor = tree.individuals.get(anchorId);
-  const { keptPeople, stubPeople, keptFamilies, mode } = selectSubtreeIds(tree, anchorId, options);
+  const anchor = tree.individuals.get(effectiveAnchorId);
+  const { keptPeople, stubPeople, keptFamilies, mode } = selectSubtreeIds(tree, effectiveAnchorId, options);
 
-  const defaultTitle = `${anchor.surname || anchor.preferredName || anchor.given || 'Family'} Family Archive`;
+  const defaultTitle = mode === 'entire_tree'
+    ? (tree.meta?.treeName || `${anchor.surname || anchor.given || 'Family'} Family Archive`)
+    : `${anchor.surname || anchor.preferredName || anchor.given || 'Family'} Family Archive`;
   const title = String(options.title || defaultTitle).trim() || defaultTitle;
   const vaultId = slugifyVaultId(options.vaultId || title, 'family-archive');
   const admins = Array.isArray(options.admins) && options.admins.length > 0
@@ -430,12 +447,19 @@ export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
     filesObj.relations.push('relations/seeded-relations.json');
     repoFiles.push({ path: 'relations/seeded-relations.json', contentUtf8: JSON.stringify(seededRelations, null, 2) + '\n' });
   }
+  const seededTrips = mode === 'entire_tree' && Array.isArray(tree.trips) && tree.trips.length > 0
+    ? tree.trips
+    : [];
+  if (seededTrips.length > 0) {
+    filesObj.trips.push('trips/seeded-trips.json');
+    repoFiles.push({ path: 'trips/seeded-trips.json', contentUtf8: JSON.stringify(seededTrips, null, 2) + '\n' });
+  }
 
   const manifest = {
     schema: 'family-tree-studio.vault.v1',
     vaultId,
     title,
-    defaultRootId: anchorId,
+    defaultRootId: effectiveAnchorId,
     defaultTheme: options.defaultTheme || 'parchment',
     crestPack: options.crestPack || 'classic',
     access: {
@@ -468,20 +492,20 @@ export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
   repoFiles.unshift({ path: 'tree.manifest.json', contentUtf8: JSON.stringify(manifest, null, 2) + '\n' });
   repoFiles.push({
     path: 'README.md',
-    contentUtf8: `# ${title}\n\nPrivate hermetic family archive powered by **Family Tree Studio**.\n\n- **People:** ${subIndividuals.size}\n- **Families:** ${subFamilies.size}\n- **Root Person:** \`${anchorId}\`\n- **Created:** ${new Date().toISOString().slice(0, 10)}\n\nAll family contributions are stored as merge-safe sidecars (\`patches/\`, \`stories/\`, \`pets/\`, \`works/\`, \`media/\`) and reviewed via Pull Requests.\n`,
+    contentUtf8: `# ${title}\n\nPrivate hermetic family archive powered by **Family Tree Studio**.\n\n- **People:** ${subIndividuals.size}\n- **Families:** ${subFamilies.size}\n- **Root Person:** \`${effectiveAnchorId}\`\n- **Created:** ${new Date().toISOString().slice(0, 10)}\n\nAll family contributions are stored as merge-safe sidecars (\`patches/\`, \`stories/\`, \`pets/\`, \`works/\`, \`media/\`) and reviewed via Pull Requests.\n`,
   });
 
   const sourceVaultId = options.sourceVaultId || tree.meta?.vaultId || 'local';
-  const suggestedBridge = {
-    left: `${sourceVaultId}:${anchorId}`,
-    right: `${vaultId}:${anchorId}`,
+  const suggestedBridge = sourceVaultId !== 'shire-demo' ? {
+    left: `${sourceVaultId}:${effectiveAnchorId}`,
+    right: `${vaultId}:${effectiveAnchorId}`,
     type: 'same_person',
-  };
+  } : null;
 
   return {
     vaultId,
     title,
-    anchorId,
+    anchorId: effectiveAnchorId,
     mode,
     manifest,
     gedcom,
@@ -492,6 +516,7 @@ export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
       works: seededWorks,
       dna: seededDna,
       relations: seededRelations,
+      trips: seededTrips,
       portraits: portraitBundle,
     },
     repoFiles,
@@ -507,3 +532,43 @@ export function extractSubtreeVaultBundle(tree, anchorId, options = {}) {
     },
   };
 }
+
+/**
+ * Generates a clean 1-person standards-compliant GEDCOM starter tree so users can start a
+ * completely blank tree without pre-filling from any loaded demo or archive.
+ */
+export function createBlankStarterGedcom({
+  title = 'My Family Tree',
+  rootName = 'First Relative',
+  sex = 'U',
+  birthDate = '',
+  birthPlace = '',
+} = {}) {
+  const cleanFull = String(rootName || '').trim() || 'First Relative';
+  const parts = cleanFull.split(/\s+/);
+  const given = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0];
+  const surname = parts.length > 1 ? parts[parts.length - 1] : '';
+  const gedName = surname ? `${given} /${surname}/` : given;
+  const lines = [
+    '0 HEAD',
+    '1 SOUR Family Tree Studio',
+    `2 _TREE ${String(title || 'My Family Tree').replace(/\r?\n/g, ' ')}`,
+    '1 GEDC',
+    '2 VERS 5.5.1',
+    '2 FORM LINEAGE-LINKED',
+    '1 CHAR UTF-8',
+    '0 @I1@ INDI',
+    `1 NAME ${gedName}`,
+    `2 GIVN ${given}`,
+  ];
+  if (surname) lines.push(`2 SURN ${surname}`);
+  if (sex === 'M' || sex === 'F' || sex === 'X') lines.push(`1 SEX ${sex}`);
+  if (birthDate || birthPlace) {
+    lines.push('1 BIRT');
+    if (birthDate) lines.push(`2 DATE ${birthDate}`);
+    if (birthPlace) lines.push(`2 PLAC ${birthPlace}`);
+  }
+  lines.push('0 TRLR');
+  return lines.join('\n') + '\n';
+}
+

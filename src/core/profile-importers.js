@@ -8,13 +8,21 @@ function normName(s) {
 }
 
 function formatIsoDateForGed(raw) {
-  const clean = String(raw || '').trim().replace(/[^0-9-]/g, '');
+  const s = String(raw || '').trim();
+  const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const noYr = s.match(/^--(\d{2})-?(\d{2})$/);
+  if (noYr) {
+    const mo = parseInt(noYr[1], 10);
+    const d = parseInt(noYr[2], 10);
+    return (mo >= 1 && mo <= 12) ? `${d} ${months[mo]}` : '';
+  }
+  const clean = s.replace(/[^0-9-]/g, '');
   const m = clean.match(/^(\d{4})-?(\d{2})-?(\d{2})$/);
   if (!m) return '';
-  const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const mo = parseInt(m[2], 10);
   const d = parseInt(m[3], 10);
   if (mo < 1 || mo > 12) return m[1];
+  if (parseInt(m[1], 10) === 1604) return `${d} ${months[mo]}`;
   return `${d} ${months[mo]} ${m[1]}`;
 }
 

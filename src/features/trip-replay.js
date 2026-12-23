@@ -861,7 +861,7 @@ export function renderTripReplayModal({
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <span style="font-size:11.5px;font-weight:700;color:var(--ink-secondary)">👥 Tagged Family Travelers (${taggedIds.length})</span>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:210px;flex:1;justify-content:flex-end">
-            <select id="trip-tag-person" class="studio-input" style="max-width:230px;height:30px;font-size:12px">
+            <select id="trip-tag-person" class="studio-input" style="max-width:230px;padding:4px 8px;font-size:12px">
               <option value="">+ Tag a family member on this trip…</option>
             </select>
           </div>

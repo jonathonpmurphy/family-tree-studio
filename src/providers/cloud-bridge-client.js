@@ -108,10 +108,10 @@ export class CloudBridgeClient {
     return `${this.config.bridgeUrl}/api/vaults/${encodeURIComponent(vaultId)}/file`;
   }
 
-  async submitDraftPr(vaultId, draft) {
+  async submitDraftPr(vaultId, draft, { autoMerge = false } = {}) {
     return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/submit-pr`, {
       method: 'POST',
-      body: JSON.stringify({ draft }),
+      body: JSON.stringify({ draft, ...(autoMerge ? { autoMerge: true } : {}) }),
     });
   }
 
@@ -187,6 +187,34 @@ export class CloudBridgeClient {
 
   async updateFeedback(vaultId, feedbackId, patch) {
     return this._apiJson(`/api/vaults/${encodeURIComponent(vaultId)}/feedback/${encodeURIComponent(feedbackId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  async submitAppFeedback(payload) {
+    const base = this.config.bridgeUrl || (typeof window !== 'undefined' && window.location?.protocol?.startsWith('http') ? window.location.origin : '');
+    if (!base) throw new Error('App feedback endpoint unavailable in offline file:// mode.');
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(this.idToken ? { Authorization: `Bearer ${this.idToken}` } : {}),
+    };
+    const res = await fetch(`${base}/api/feedback`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Feedback submission failed (${res.status})`);
+    return data;
+  }
+
+  async listAppFeedback() {
+    return this._apiJson('/api/feedback');
+  }
+
+  async updateAppFeedback(feedbackId, patch) {
+    return this._apiJson(`/api/feedback/${encodeURIComponent(feedbackId)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });

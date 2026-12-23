@@ -25,7 +25,7 @@ function walkFiles(dir, out = []) {
     if (ent.name === '.git' || ent.name === 'node_modules' || ent.name === 'dist') continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) walkFiles(full, out);
-    else if (/\.(js|html|css|json|md|yml|yaml|py|ged|gedcom)$/i.test(ent.name)) out.push(full);
+    else if (/\.(js|mjs|html|css|json|md|yml|yaml|py|ged|gedcom)$/i.test(ent.name)) out.push(full);
   }
   return out;
 }

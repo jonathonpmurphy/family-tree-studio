@@ -6,7 +6,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPrPlanFromDraft, createGitHubClient } from './github-client.mjs';
+import { buildPrPlanFromDraft, createGitHubClient, mergeManifestJson } from './github-client.mjs';
+
+function isFirestoreVault(v) {
+  return Boolean(v?.storage === 'firestore' || String(v?.repo || '').startsWith('firestore://'));
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -143,8 +147,49 @@ function tryServeStatic(staticDir, pathname, res) {
   return true;
 }
 
-export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '*', staticDir = null, publicConfig = {}, sendEmail = defaultSendEmail, shareRateLimit = null }) {
+export function createBridgeHandler({
+  store,
+  github,
+  verifyToken,
+  corsOrigin = '*',
+  staticDir = null,
+  publicConfig = {},
+  sendEmail = defaultSendEmail,
+  shareRateLimit = null,
+  appFeedbackRepo = process.env.APP_FEEDBACK_REPO || process.env.PUBLIC_STUDIO_REPO || '',
+  publicFeedbackRepo = '',
+  appAdminEmails = (process.env.APP_ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+}) {
   const allowShareRequest = createRateLimiter(shareRateLimit || { windowMs: 10 * 60 * 1000, max: 25 });
+  const allowFeedbackRequest = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20 });
+  const appAdminSet = new Set((appAdminEmails || []).map(s => String(s || '').trim().toLowerCase()).filter(Boolean));
+  let resolvedFeedbackRepo = publicFeedbackRepo || appFeedbackRepo || '';
+
+  async function getAppFeedbackRepo() {
+    if (resolvedFeedbackRepo) return resolvedFeedbackRepo;
+    if (typeof github?.getCapabilities === 'function' && github.hasToken !== false) {
+      try {
+        const caps = await github.getCapabilities();
+        if (caps?.ownerLogin) {
+          resolvedFeedbackRepo = `${caps.ownerLogin}/family-tree-studio`;
+        }
+      } catch {}
+    }
+    return resolvedFeedbackRepo;
+  }
+
+  async function isStudioAppAdmin(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!clean) return false;
+    if (appAdminSet.has(clean)) return true;
+    const memberships = await store.listVaultsForEmail(clean);
+    for (const m of memberships) {
+      if (m.role !== 'admin' || m.vaultId === '_app_public') continue;
+      const v = await store.getVault(m.vaultId);
+      if (v && !isFirestoreVault(v)) return true;
+    }
+    return false;
+  }
 
   return async function handleRequest(req, res) {
     const url = new URL(req.url || '/', 'http://localhost');
@@ -170,7 +215,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
     }
 
     if (method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.0.0' }, corsOrigin);
+      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.26.0' }, corsOrigin);
       return;
     }
 
@@ -232,6 +277,170 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       return;
     }
 
+    // Public / Studio App Feedback Endpoint — stores reports & screenshots on the public Studio repo
+    // (`feedback-triage` branch + GitHub Issue) and in Firestore `_app_public` for in-app triage!
+    if (method === 'POST' && pathname === '/api/feedback') {
+      try {
+        if (!allowFeedbackRequest(getClientIp(req))) {
+          sendJson(res, 429, { error: 'Too many feedback reports submitted recently. Please wait a few minutes and try again.' }, corsOrigin);
+          return;
+        }
+        const body = await readJsonBody(req, 4 * 1024 * 1024);
+        const rawCategory = String(body.category || 'bug').trim().toLowerCase();
+        const category = ['bug', 'data', 'design', 'idea', 'other'].includes(rawCategory) ? rawCategory : 'bug';
+        const summary = String(body.summary || '').trim().slice(0, 180);
+        const message = String(body.message || body.note || '').trim().slice(0, 4000);
+        if (!message && !summary) {
+          sendJson(res, 400, { error: 'Feedback message or summary is required.' }, corsOrigin);
+          return;
+        }
+
+        let reporterEmail = '';
+        let reporterName = 'Studio User';
+        const authHdr = req.headers.authorization || '';
+        if (authHdr.startsWith('Bearer ')) {
+          try {
+            const u = await verifyToken(authHdr.slice(7).trim());
+            if (u?.email) {
+              reporterEmail = u.email;
+              reporterName = u.name || u.email.split('@')[0];
+            }
+          } catch {}
+        }
+
+        const context = body.context && typeof body.context === 'object' ? body.context : {};
+        const screenshotDataUrl = typeof body.screenshotDataUrl === 'string' ? body.screenshotDataUrl.trim() : '';
+        const shotMatch = screenshotDataUrl
+          ? screenshotDataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i)
+          : null;
+
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const feedbackId = `fb-${ts}-${Math.random().toString(36).slice(2, 6)}`;
+        const triageBranch = 'feedback-triage';
+        const targetFeedbackRepo = await getAppFeedbackRepo();
+
+        let screenshotPath = '';
+        let screenshotCommitted = false;
+        let reportPath = '';
+        let reportCommitted = false;
+        let issueUrl = '';
+        let issueNumber = null;
+
+        if (targetFeedbackRepo && github && github.hasToken !== false) {
+          let targetBranch = triageBranch;
+          try {
+            await github.getBranchSha(targetFeedbackRepo, triageBranch);
+          } catch {
+            try {
+              const mainSha = await github.getBranchSha(targetFeedbackRepo, 'main');
+              await github.createBranch(targetFeedbackRepo, triageBranch, mainSha);
+            } catch {
+              targetBranch = 'main';
+            }
+          }
+
+          if (shotMatch) {
+            const ext = shotMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+            const candidateShotPath = `feedback/screenshots/${feedbackId}.${ext}`;
+            try {
+              await github.putFile(targetFeedbackRepo, targetBranch, candidateShotPath, {
+                contentBase64: shotMatch[2].replace(/\s+/g, ''),
+                message: `feedback(${feedbackId}): attach ${category} screenshot`,
+              });
+              screenshotPath = candidateShotPath;
+              screenshotCommitted = true;
+            } catch {}
+          }
+
+          const candidateReportPath = `feedback/reports/${feedbackId}.json`;
+          try {
+            const reportDoc = {
+              id: feedbackId,
+              target: 'app-public',
+              repo: targetFeedbackRepo,
+              category,
+              summary,
+              message,
+              reporterName,
+              createdAt: new Date().toISOString(),
+              screenshotPath,
+              context,
+            };
+            await github.putFile(targetFeedbackRepo, targetBranch, candidateReportPath, {
+              contentUtf8: JSON.stringify(reportDoc, null, 2) + '\n',
+              message: `feedback(${feedbackId}): ${category} report (${summary || message.slice(0, 48)})`,
+            });
+            reportPath = candidateReportPath;
+            reportCommitted = true;
+          } catch {}
+
+          if (typeof github.createIssue === 'function') {
+            try {
+              const ctxSummary = context?.humanSummary || `${context?.view?.name || 'unknown'} view`;
+              const issueTitle = `[${category.toUpperCase()}] ${summary || message.slice(0, 72)}`;
+              const rawImgUrl = screenshotCommitted
+                ? `https://github.com/${targetFeedbackRepo}/blob/${targetBranch}/${screenshotPath}?raw=true`
+                : '';
+              const reportBlobUrl = reportCommitted
+                ? `https://github.com/${targetFeedbackRepo}/blob/${targetBranch}/${reportPath}`
+                : '';
+              const issueBody = [
+                `Submitted via **Family Tree Studio** in-app feedback (${reporterName}).`,
+                '',
+                message || summary,
+                '',
+                rawImgUrl ? `### Captured Screenshot\n![Feedback Screenshot](${rawImgUrl})\n` : '',
+                '---',
+                `**Context:** ${ctxSummary}`,
+                `**URL Path:** \`${context?.urlPath || '/'}\``,
+                reportBlobUrl ? `**Structured Report:** [\`${reportPath}\`](${reportBlobUrl})` : '',
+              ].filter(Boolean).join('\n');
+              const issue = await github.createIssue(targetFeedbackRepo, {
+                title: issueTitle,
+                body: issueBody,
+              });
+              if (issue?.html_url) {
+                issueUrl = issue.html_url;
+                issueNumber = issue.number || null;
+              }
+            } catch {}
+          }
+        }
+
+        const screenshotPreview = (shotMatch && screenshotDataUrl.length <= 380000) ? screenshotDataUrl : '';
+        const saved = typeof store.createFeedback === 'function'
+          ? await store.createFeedback('_app_public', {
+              id: feedbackId,
+              category,
+              summary,
+              message,
+              reporterEmail,
+              reporterName,
+              context,
+              screenshotPath,
+              screenshotPreview,
+              reportPath,
+              issueUrl,
+              issueNumber,
+            })
+          : { id: feedbackId, category, summary, message, status: 'open', reporterName, context, screenshotPath, reportPath, issueUrl, issueNumber, createdAt: new Date().toISOString() };
+
+        sendJson(res, 201, {
+          ok: true,
+          target: 'app',
+          repo: targetFeedbackRepo,
+          repoStored: Boolean(reportCommitted || screenshotCommitted || issueUrl),
+          feedback: saved,
+          screenshotCommitted,
+          reportCommitted,
+          issueUrl,
+        }, corsOrigin);
+      } catch (err) {
+        sendJson(res, err.status || 500, { error: err.message }, corsOrigin);
+      }
+      return;
+    }
+
     // Zero-PII public vault teaser for Private QR Landing Cards (never exposes emails, repo names, or tree data!)
     const publicMetaMatch = pathname.match(/^\/api\/vaults\/([^/]+)\/public-meta$/);
     if (method === 'GET' && publicMetaMatch) {
@@ -248,7 +457,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           vaultId: v.vaultId || vid,
           title: v.title || vid,
           private: true,
-          repoConnected: github?.hasToken !== false,
+          repoConnected: isFirestoreVault(v) || github?.hasToken !== false,
         }, corsOrigin);
       } catch (err) {
         sendJson(res, 500, { error: err.message }, corsOrigin);
@@ -275,9 +484,48 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
     try {
       if (method === 'GET' && pathname === '/api/me') {
-        const vaults = await store.listVaultsForEmail(user.email);
+        const vaults = (await store.listVaultsForEmail(user.email)).filter(v => v.vaultId !== '_app_public');
         const prefs = await store.getUserPrefs(user.email);
         sendJson(res, 200, { email: user.email, name: user.name || user.email.split('@')[0], vaults, prefs }, corsOrigin);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/feedback') {
+        const isAdmin = await isStudioAppAdmin(user.email);
+        if (!isAdmin) {
+          sendJson(res, 403, { error: 'Studio App admin privileges required to view app feedback triage.' }, corsOrigin);
+          return;
+        }
+        const items = typeof store.listFeedback === 'function' ? await store.listFeedback('_app_public', 60) : [];
+        sendJson(res, 200, { ok: true, items }, corsOrigin);
+        return;
+      }
+
+      const appFbPatch = pathname.match(/^\/api\/feedback\/([^/]+)$/);
+      if (method === 'PATCH' && appFbPatch) {
+        const isAdmin = await isStudioAppAdmin(user.email);
+        if (!isAdmin) {
+          sendJson(res, 403, { error: 'Studio App admin privileges required to triage app feedback.' }, corsOrigin);
+          return;
+        }
+        const feedbackId = decodeURIComponent(appFbPatch[1]);
+        const body = await readJsonBody(req, 16 * 1024);
+        if (body.status && !['open', 'resolved'].includes(body.status)) {
+          sendJson(res, 400, { error: 'status must be "open" or "resolved"' }, corsOrigin);
+          return;
+        }
+        const updated = typeof store.updateFeedbackStatus === 'function'
+          ? await store.updateFeedbackStatus('_app_public', feedbackId, {
+              status: body.status,
+              resolvedBy: user.email,
+              adminNote: body.adminNote,
+            })
+          : null;
+        if (!updated) {
+          sendJson(res, 404, { error: 'Feedback entry not found' }, corsOrigin);
+          return;
+        }
+        sendJson(res, 200, { ok: true, feedback: updated }, corsOrigin);
         return;
       }
 
@@ -296,17 +544,15 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       }
 
       if (method === 'GET' && pathname === '/api/vaults/capabilities') {
-        const isAdmin = typeof store.isAnyVaultAdmin === 'function'
-          ? await store.isAnyVaultAdmin(user.email)
-          : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
+        const isAdmin = await isStudioAppAdmin(user.email);
         if (!isAdmin) {
-          sendJson(res, 200, { ok: true, hasToken: false, ownerLogin: '', canCreateRepo: false }, corsOrigin);
+          sendJson(res, 200, { ok: true, hasToken: false, ownerLogin: '', canCreateRepo: false, canCreateCloudVault: true }, corsOrigin);
           return;
         }
         const caps = typeof github?.getCapabilities === 'function'
           ? await github.getCapabilities()
           : { hasToken: Boolean(github?.hasToken), ownerLogin: '', canCreateRepo: false };
-        sendJson(res, 200, { ok: true, ...caps }, corsOrigin);
+        sendJson(res, 200, { ok: true, canCreateCloudVault: true, ...caps }, corsOrigin);
         return;
       }
 
@@ -318,7 +564,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         const repoName = String(body.repoName || vaultId || '').trim();
         const existingRepo = String(body.existingRepo || '').trim();
         const organization = String(body.organization || '').trim();
-        const repoFiles = Array.isArray(body.repoFiles) ? body.repoFiles : [];
+        const requestedStorage = String(body.storage || '').trim().toLowerCase();
+        const repoFiles = Array.isArray(body.repoFiles)
+          ? body.repoFiles
+          : (Array.isArray(body.files) ? body.files : []);
 
         if (!vaultId) { sendJson(res, 400, { error: 'Valid vaultId / repository name is required.' }, corsOrigin); return; }
         if (repoFiles.length === 0) { sendJson(res, 400, { error: 'Initial vault files (tree.manifest.json & tree.ged) are required.' }, corsOrigin); return; }
@@ -329,8 +578,16 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
 
         const existingVault = await store.getVault(vaultId);
         if (existingVault) {
-          sendJson(res, 409, { error: `Vault "${vaultId}" is already registered. Pick a unique repository name.` }, corsOrigin);
+          sendJson(res, 409, { error: `Vault "${vaultId}" is already registered. Pick a unique tree slug.` }, corsOrigin);
           return;
+        }
+
+        if (typeof store.countVaultsCreatedBy === 'function') {
+          const userCount = await store.countVaultsCreatedBy(user.email);
+          if (userCount >= 15) {
+            sendJson(res, 429, { error: 'Maximum number of private cloud vaults (15) reached for this account.' }, corsOrigin);
+            return;
+          }
         }
 
         // CRITICAL SECURITY GUARD 1: Never allow binding an existingRepo already registered to another private vault!
@@ -342,69 +599,95 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           }
         }
 
-        // CRITICAL SECURITY GUARD 2: Server GITHUB_TOKEN may ONLY be used by an existing vault Admin.
-        // Non-admin users must supply their own per-request X-GitHub-Token (never stored/logged) or create locally.
         const userGhToken = String(req.headers['x-github-token'] || '').trim();
-        if (!userGhToken) {
-          const isAdmin = typeof store.isAnyVaultAdmin === 'function'
-            ? await store.isAnyVaultAdmin(user.email)
-            : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
-          if (!isAdmin) {
-            sendJson(res, 403, { error: 'Only an existing vault Admin may provision repositories with the server GitHub token. Supply your own GitHub token or create locally.' }, corsOrigin);
-            return;
-          }
-        }
-        const gh = userGhToken ? createGitHubClient({ token: userGhToken }) : github;
-        if (!gh || gh.hasToken === false) {
-          sendJson(res, 503, { error: 'No GitHub token available to create a private repository. Connect a token or create locally.' }, corsOrigin);
-          return;
-        }
+        let useFirestoreStorage = requestedStorage === 'firestore' && !existingRepo && !userGhToken;
 
         let targetRepo = existingRepo;
         let defaultBranch = 'main';
         let repoUrl = existingRepo ? `https://github.com/${existingRepo}` : '';
-
-        if (!targetRepo) {
-          try {
-            const created = await gh.createPrivateRepo({
-              name: repoName,
-              description: `Private hermetic family archive for ${title} (Family Tree Studio)`,
-              organization,
-            });
-            targetRepo = created.fullName;
-            defaultBranch = created.defaultBranch || 'main';
-            repoUrl = created.htmlUrl || `https://github.com/${targetRepo}`;
-          } catch (err) {
-            const scopeHint = err.status === 403 || err.status === 404
-              ? ' The attached GitHub token is scoped to existing repositories only (lacks repository creation permission). You can either link an empty private repo you created on GitHub, supply a repo-creation token, or open this branched tree locally now!'
-              : '';
-            sendJson(res, err.status === 422 ? 422 : 403, {
-              error: `Could not create private GitHub repo "${repoName}": ${err.message}.${scopeHint}`,
-              code: 'REPO_CREATE_FAILED',
-            }, corsOrigin);
-            return;
-          }
-        }
-
-        if (typeof store.findVaultByRepo === 'function') {
-          const boundAfterCreate = await store.findVaultByRepo(targetRepo);
-          if (boundAfterCreate) {
-            sendJson(res, 409, { error: `GitHub repository "${targetRepo}" is already attached to an existing private family vault.` }, corsOrigin);
-            return;
-          }
-        }
-
-        // Commit initial vault files safely (manifest, tree.ged, portraits-bundle, sidecars, README)
         let committed = 0;
-        for (const f of repoFiles) {
-          const safe = safeVaultPath(f?.path);
-          if (!safe) continue;
-          await gh.putFile(targetRepo, defaultBranch, safe, {
-            contentUtf8: f.contentUtf8,
-            contentBase64: f.contentBase64,
-            message: `init(${vaultId}): seed ${safe} via Family Tree Studio`,
-          });
-          committed++;
+
+        if (!useFirestoreStorage) {
+          // CRITICAL SECURITY GUARD 2: Server GITHUB_TOKEN may ONLY be used by an existing vault Admin.
+          if (!userGhToken) {
+            const isAdmin = typeof store.isAnyVaultAdmin === 'function'
+              ? await store.isAnyVaultAdmin(user.email)
+              : (await store.listVaultsForEmail(user.email)).some(v => v.role === 'admin');
+            if (!isAdmin) {
+              sendJson(res, 403, { error: 'Only an existing vault Admin may provision repositories with the server GitHub token. Supply your own GitHub token or create a Private Cloud Vault.' }, corsOrigin);
+              return;
+            }
+          }
+          const gh = userGhToken ? createGitHubClient({ token: userGhToken }) : github;
+          if (!gh || gh.hasToken === false) {
+            if (!existingRepo && !userGhToken && typeof store.putVaultFile === 'function') {
+              useFirestoreStorage = true;
+            } else {
+              sendJson(res, 503, { error: 'No GitHub token available to create a private repository. Connect a token or create a Private Cloud Vault.' }, corsOrigin);
+              return;
+            }
+          } else if (!targetRepo) {
+            try {
+              const created = await gh.createPrivateRepo({
+                name: repoName,
+                description: `Private hermetic family archive for ${title} (Family Tree Studio)`,
+                organization,
+              });
+              targetRepo = created.fullName;
+              defaultBranch = created.defaultBranch || 'main';
+              repoUrl = created.htmlUrl || `https://github.com/${targetRepo}`;
+            } catch (err) {
+              // If using server fine-grained PAT (which lacks Administration:Write), fall back seamlessly to isolated Firestore Cloud Vault!
+              if (!userGhToken && (err.status === 403 || err.status === 404) && typeof store.putVaultFile === 'function') {
+                useFirestoreStorage = true;
+              } else {
+                const scopeHint = err.status === 403 || err.status === 404
+                  ? ' The attached GitHub token is scoped to existing repositories only (lacks repository creation permission).'
+                  : '';
+                sendJson(res, err.status === 422 ? 422 : 403, {
+                  error: `Could not create private GitHub repo "${repoName}": ${err.message}.${scopeHint}`,
+                  code: 'REPO_CREATE_FAILED',
+                }, corsOrigin);
+                return;
+              }
+            }
+          }
+
+          if (!useFirestoreStorage) {
+            if (typeof store.findVaultByRepo === 'function') {
+              const boundAfterCreate = await store.findVaultByRepo(targetRepo);
+              if (boundAfterCreate) {
+                sendJson(res, 409, { error: `GitHub repository "${targetRepo}" is already attached to an existing private family vault.` }, corsOrigin);
+                return;
+              }
+            }
+            for (const f of repoFiles) {
+              const safe = safeVaultPath(f?.path);
+              if (!safe) continue;
+              await gh.putFile(targetRepo, defaultBranch, safe, {
+                contentUtf8: f.contentUtf8,
+                contentBase64: f.contentBase64,
+                message: `init(${vaultId}): seed ${safe} via Family Tree Studio`,
+              });
+              committed++;
+            }
+          }
+        }
+
+        if (useFirestoreStorage) {
+          targetRepo = `firestore://${vaultId}`;
+          repoUrl = '';
+          for (const f of repoFiles) {
+            const safe = safeVaultPath(f?.path);
+            if (!safe) continue;
+            await store.putVaultFile(vaultId, safe, {
+              contentUtf8: f.contentUtf8,
+              contentBase64: f.contentBase64,
+              message: `init(${vaultId}): seed ${safe} via Family Tree Studio`,
+              updatedBy: user.email,
+            });
+            committed++;
+          }
         }
 
         const admins = Array.isArray(body.admins) ? body.admins : [];
@@ -413,6 +696,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           vaultId,
           title,
           repo: targetRepo,
+          storage: useFirestoreStorage ? 'firestore' : 'github',
           defaultBranch,
           admins,
           invites,
@@ -424,6 +708,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           vaultId: createdVault.vaultId,
           title: createdVault.title,
           repo: createdVault.repo,
+          storage: useFirestoreStorage ? 'firestore' : 'github',
           repoUrl,
           defaultBranch,
           committedFiles: committed,
@@ -444,26 +729,62 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       const membership = await store.getMembership(vaultId, user.email);
       if (!membership) { sendJson(res, 403, { error: 'You are not allowlisted for this private family archive.' }, corsOrigin); return; }
 
+      const fsVault = isFirestoreVault(vault);
+
       if (method === 'GET' && subPath.startsWith('file/')) {
-        if (github?.hasToken === false) {
-          sendJson(res, 503, {
-            error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet. Ask a vault Admin to connect a fine-grained GitHub token scoped to this archive.',
-          }, corsOrigin);
-          return;
-        }
         const rel = safeVaultPath(subPath.slice(5));
         if (!rel) { sendJson(res, 400, { error: 'Invalid file path' }, corsOrigin); return; }
-        const file = await github.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
+        let file;
+        if (fsVault) {
+          file = await store.getVaultFile(vaultId, rel);
+        } else {
+          if (github?.hasToken === false) {
+            sendJson(res, 503, {
+              error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet. Ask a vault Admin to connect a fine-grained GitHub token scoped to this archive.',
+            }, corsOrigin);
+            return;
+          }
+          file = await github.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
+        }
         res.writeHead(200, {
           ...SECURITY_HEADERS,
           'Content-Type': file.contentType,
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'Access-Control-Allow-Origin': corsOrigin,
-          'Cache-Control': 'private, max-age=60',
+          'Cache-Control': fsVault ? 'no-store' : 'private, max-age=60',
         });
         res.end(file.buffer);
         return;
       }
+
+      const applyFirestorePrCommits = async (commits, portraitPaths = {}, actorEmail = '') => {
+        for (const c of commits || []) {
+          const safe = safeVaultPath(c?.path);
+          if (!safe) continue;
+          await store.putVaultFile(vaultId, safe, {
+            contentUtf8: c.contentUtf8,
+            contentBase64: c.contentBase64,
+            message: c.message || '',
+            updatedBy: actorEmail,
+          });
+        }
+        try {
+          const mfRaw = await store.getVaultFile(vaultId, 'tree.manifest.json');
+          const baseManifest = JSON.parse(mfRaw.buffer.toString('utf8'));
+          const headFiles = { portraits: { ...(portraitPaths || {}) } };
+          for (const c of commits || []) {
+            if (!c?.kind || c.kind === 'portraits' || c.kind === 'documents' || c.kind === 'gedcom') continue;
+            headFiles[c.kind] = headFiles[c.kind] || [];
+            if (!headFiles[c.kind].includes(c.path)) headFiles[c.kind].push(c.path);
+          }
+          const mergedMf = mergeManifestJson(baseManifest, { files: headFiles });
+          await store.putVaultFile(vaultId, 'tree.manifest.json', {
+            contentUtf8: JSON.stringify(mergedMf, null, 2) + '\n',
+            message: 'manifest: register merged contribution files',
+            updatedBy: actorEmail,
+          });
+        } catch {}
+      };
 
       if (method === 'POST' && subPath === 'submit-pr') {
         if (!['contributor', 'admin'].includes(membership.role)) {
@@ -478,50 +799,78 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
           sendJson(res, 400, { error: 'Draft basket has no valid changes to submit.' }, corsOrigin);
           return;
         }
-        const baseBranch = vault.defaultBranch || 'main';
-        const baseSha = await github.getBranchSha(vault.repo, baseBranch);
-        await github.createBranch(vault.repo, plan.branchName, baseSha);
-        for (const c of plan.commits) {
-          await github.putFile(vault.repo, plan.branchName, c.path, c);
-        }
-        try {
-          const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', plan.branchName);
-          const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
-          manifest.files = manifest.files || { gedcom: 'tree.ged', patches: [], stories: [], pets: [], works: [], heirlooms: [], dna: [], relations: [], trips: [], events: [], portraits: {} };
-          for (const c of plan.commits) {
-            if (c.kind === 'portraits' || c.kind === 'documents' || c.kind === 'gedcom') continue;
-            manifest.files[c.kind] = manifest.files[c.kind] || [];
-            if (!manifest.files[c.kind].includes(c.path)) manifest.files[c.kind].push(c.path);
-          }
-          manifest.files.portraits = { ...(manifest.files.portraits || {}), ...plan.portraitPaths };
-          await github.putFile(vault.repo, plan.branchName, 'tree.manifest.json', {
-            contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
-            message: `manifest: register ${plan.commits.length} contribution file(s) from ${contributor.name}`,
-          });
-        } catch {}
 
-        const pr = await github.openPullRequest(vault.repo, { title: plan.prTitle, body: plan.prBody, head: plan.branchName, base: baseBranch });
+        let pr;
+        let autoMerged = false;
+        if (fsVault) {
+          pr = await store.createVaultPr(vaultId, {
+            title: plan.prTitle,
+            body: plan.prBody,
+            branchName: plan.branchName,
+            commits: plan.commits,
+            portraitPaths: plan.portraitPaths,
+            authorEmail: user.email,
+            authorName: contributor.name,
+          });
+          if (body.autoMerge === true && membership.role === 'admin') {
+            await applyFirestorePrCommits(plan.commits, plan.portraitPaths, user.email);
+            await store.updateVaultPrState(vaultId, pr.number, { state: 'merged', reviewedBy: user.email, comment: 'Auto-published by Vault Admin' });
+            autoMerged = true;
+          }
+        } else {
+          const baseBranch = vault.defaultBranch || 'main';
+          const baseSha = await github.getBranchSha(vault.repo, baseBranch);
+          await github.createBranch(vault.repo, plan.branchName, baseSha);
+          for (const c of plan.commits) {
+            await github.putFile(vault.repo, plan.branchName, c.path, c);
+          }
+          try {
+            const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', plan.branchName);
+            const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
+            manifest.files = manifest.files || { gedcom: 'tree.ged', patches: [], stories: [], pets: [], works: [], heirlooms: [], dna: [], relations: [], trips: [], events: [], portraits: {} };
+            for (const c of plan.commits) {
+              if (c.kind === 'portraits' || c.kind === 'documents' || c.kind === 'gedcom') continue;
+              manifest.files[c.kind] = manifest.files[c.kind] || [];
+              if (!manifest.files[c.kind].includes(c.path)) manifest.files[c.kind].push(c.path);
+            }
+            manifest.files.portraits = { ...(manifest.files.portraits || {}), ...plan.portraitPaths };
+            await github.putFile(vault.repo, plan.branchName, 'tree.manifest.json', {
+              contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
+              message: `manifest: register ${plan.commits.length} contribution file(s) from ${contributor.name}`,
+            });
+          } catch {}
+          pr = await github.openPullRequest(vault.repo, { title: plan.prTitle, body: plan.prBody, head: plan.branchName, base: baseBranch });
+        }
+
         if (typeof store.appendAuditEvent === 'function') {
-          await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_submitted', detail: `Opened PR #${pr.number} (${plan.commits.length} file(s))` });
+          await store.appendAuditEvent(vaultId, {
+            actor: user.email,
+            action: autoMerged ? 'pr_merged' : 'pr_submitted',
+            detail: autoMerged
+              ? `Published ${plan.commits.length} update(s) directly as Admin (#${pr.number})`
+              : `Opened PR #${pr.number} (${plan.commits.length} file(s))`,
+          });
         }
         let adminsNotified = false;
-        try {
-          const allMembers = await store.listMembers(vaultId);
-          const adminEmails = allMembers
-            .filter(m => m.role === 'admin' && m.email && m.email.toLowerCase() !== user.email.toLowerCase())
-            .map(m => m.email);
-          if (adminEmails.length > 0 && typeof sendEmail === 'function') {
-            const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
-            const vaultLink = origin ? `${origin}/?vaults=${encodeURIComponent(vaultId)}` : '';
-            const em = await sendEmail({
-              to: adminEmails,
-              subject: `[${vault.title || vaultId}] New family update from ${contributor.name} (PR #${pr.number})`,
-              html: `<p><strong>${escEmailHtml(contributor.name)}</strong> submitted ${plan.commits.length} update(s) to <strong>${escEmailHtml(vault.title || vaultId)}</strong>.</p><p>${vaultLink ? `<a href="${escEmailHtml(vaultLink)}">Open Admin Review Queue</a>` : 'Open Family Tree Studio → Apps → Admin Review Queue to review and approve.'}</p>`,
-            });
-            adminsNotified = Boolean(em?.sent);
-          }
-        } catch {}
-        sendJson(res, 201, { ok: true, prNumber: pr.number, prUrl: pr.html_url, branch: plan.branchName, commitCount: plan.commits.length, adminsNotified }, corsOrigin);
+        if (!autoMerged) {
+          try {
+            const allMembers = await store.listMembers(vaultId);
+            const adminEmails = allMembers
+              .filter(m => m.role === 'admin' && m.email && m.email.toLowerCase() !== user.email.toLowerCase())
+              .map(m => m.email);
+            if (adminEmails.length > 0 && typeof sendEmail === 'function') {
+              const origin = req.headers.origin || (req.headers.host ? `https://${req.headers.host}` : '');
+              const vaultLink = origin ? `${origin}/?vaults=${encodeURIComponent(vaultId)}` : '';
+              const em = await sendEmail({
+                to: adminEmails,
+                subject: `[${vault.title || vaultId}] New family update from ${contributor.name} (PR #${pr.number})`,
+                html: `<p><strong>${escEmailHtml(contributor.name)}</strong> submitted ${plan.commits.length} update(s) to <strong>${escEmailHtml(vault.title || vaultId)}</strong>.</p><p>${vaultLink ? `<a href="${escEmailHtml(vaultLink)}">Open Admin Review Queue</a>` : 'Open Family Tree Studio → Apps → Admin Review Queue to review and approve.'}</p>`,
+              });
+              adminsNotified = Boolean(em?.sent);
+            }
+          } catch {}
+        }
+        sendJson(res, 201, { ok: true, prNumber: pr.number, prUrl: pr.html_url || '', branch: plan.branchName, commitCount: plan.commits.length, merged: autoMerged, adminsNotified }, corsOrigin);
         return;
       }
 
@@ -558,7 +907,43 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         let issueUrl = '';
         let issueNumber = null;
 
-        if (github && github.hasToken !== false) {
+        if (fsVault) {
+          if (shotMatch) {
+            const ext = shotMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
+            const candidateShotPath = `feedback/screenshots/${feedbackId}.${ext}`;
+            try {
+              await store.putVaultFile(vaultId, candidateShotPath, {
+                contentBase64: shotMatch[2].replace(/\s+/g, ''),
+                message: `feedback(${feedbackId}): attach screenshot from ${reporterName}`,
+                updatedBy: user.email,
+              });
+              screenshotPath = candidateShotPath;
+              screenshotCommitted = true;
+            } catch {}
+          }
+          const candidateReportPath = `feedback/reports/${feedbackId}.json`;
+          try {
+            const reportDoc = {
+              id: feedbackId,
+              vaultId,
+              category,
+              summary,
+              message,
+              reporterName,
+              reporterEmail: user.email,
+              createdAt: new Date().toISOString(),
+              screenshotPath,
+              context,
+            };
+            await store.putVaultFile(vaultId, candidateReportPath, {
+              contentUtf8: JSON.stringify(reportDoc, null, 2) + '\n',
+              message: `feedback(${feedbackId}): ${category} report from ${reporterName}`,
+              updatedBy: user.email,
+            });
+            reportPath = candidateReportPath;
+            reportCommitted = true;
+          } catch {}
+        } else if (github && github.hasToken !== false) {
           if (shotMatch) {
             const ext = shotMatch[1].toLowerCase() === 'png' ? 'png' : 'jpg';
             const candidateShotPath = `feedback/screenshots/${feedbackId}.${ext}`;
@@ -727,7 +1112,7 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       }
 
       if (method === 'POST' && subPath === 'direct-portrait') {
-        if (github?.hasToken === false) {
+        if (!fsVault && github?.hasToken === false) {
           sendJson(res, 503, { error: 'Private repository sync token (GITHUB_TOKEN) is not attached on Cloud Run yet.' }, corsOrigin);
           return;
         }
@@ -749,32 +1134,63 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         const baseBranch = vault.defaultBranch || 'main';
         const actorName = user.name || user.email.split('@')[0];
 
-        await github.putFile(vault.repo, baseBranch, relPath, {
-          contentBase64: dm[2],
-          message: `media(${personId}): admin updated profile portrait (${actorName})\n\nCo-authored-by: ${actorName} <${user.email}>`,
-        });
-
-        try {
-          const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', baseBranch);
-          const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
-          manifest.files = manifest.files || {};
-          manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
-          if (manifest.files.portraitBundle) {
-            try {
-              const pbRaw = await github.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
-              const pb = JSON.parse(pbRaw.buffer.toString('utf8'));
-              pb[personId] = dataUrl;
-              await github.putFile(vault.repo, baseBranch, manifest.files.portraitBundle, {
-                contentUtf8: JSON.stringify(pb, null, 2) + '\n',
-                message: `media(${personId}): sync portrait bundle thumbnail`,
-              });
-            } catch {}
-          }
-          await github.putFile(vault.repo, baseBranch, 'tree.manifest.json', {
-            contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
-            message: `manifest: update portrait reference for ${personId}`,
+        if (fsVault) {
+          await store.putVaultFile(vaultId, relPath, {
+            contentBase64: dm[2],
+            message: `media(${personId}): admin updated profile portrait (${actorName})`,
+            updatedBy: user.email,
           });
-        } catch {}
+          try {
+            const mfRaw = await store.getVaultFile(vaultId, 'tree.manifest.json');
+            const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
+            manifest.files = manifest.files || {};
+            manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
+            if (manifest.files.portraitBundle) {
+              try {
+                const pbRaw = await store.getVaultFile(vaultId, manifest.files.portraitBundle);
+                const pb = JSON.parse(pbRaw.buffer.toString('utf8'));
+                pb[personId] = dataUrl;
+                await store.putVaultFile(vaultId, manifest.files.portraitBundle, {
+                  contentUtf8: JSON.stringify(pb, null, 2) + '\n',
+                  message: `media(${personId}): sync portrait bundle thumbnail`,
+                  updatedBy: user.email,
+                });
+              } catch {}
+            }
+            await store.putVaultFile(vaultId, 'tree.manifest.json', {
+              contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
+              message: `manifest: update portrait reference for ${personId}`,
+              updatedBy: user.email,
+            });
+          } catch {}
+        } else {
+          await github.putFile(vault.repo, baseBranch, relPath, {
+            contentBase64: dm[2],
+            message: `media(${personId}): admin updated profile portrait (${actorName})\n\nCo-authored-by: ${actorName} <${user.email}>`,
+          });
+
+          try {
+            const mfRaw = await github.getRawFile(vault.repo, 'tree.manifest.json', baseBranch);
+            const manifest = JSON.parse(mfRaw.buffer.toString('utf8'));
+            manifest.files = manifest.files || {};
+            manifest.files.portraits = { ...(manifest.files.portraits || {}), [personId]: relPath };
+            if (manifest.files.portraitBundle) {
+              try {
+                const pbRaw = await github.getRawFile(vault.repo, manifest.files.portraitBundle, baseBranch);
+                const pb = JSON.parse(pbRaw.buffer.toString('utf8'));
+                pb[personId] = dataUrl;
+                await github.putFile(vault.repo, baseBranch, manifest.files.portraitBundle, {
+                  contentUtf8: JSON.stringify(pb, null, 2) + '\n',
+                  message: `media(${personId}): sync portrait bundle thumbnail`,
+                });
+              } catch {}
+            }
+            await github.putFile(vault.repo, baseBranch, 'tree.manifest.json', {
+              contentUtf8: JSON.stringify(manifest, null, 2) + '\n',
+              message: `manifest: update portrait reference for ${personId}`,
+            });
+          } catch {}
+        }
 
         if (typeof store.appendAuditEvent === 'function') {
           await store.appendAuditEvent(vaultId, { actor: user.email, action: 'portrait_updated', detail: `Updated profile portrait for ${personId}` });
@@ -784,7 +1200,10 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
       }
 
       if (method === 'GET' && subPath === 'prs') {
-        sendJson(res, 200, { prs: await github.listPullRequests(vault.repo, 'open') }, corsOrigin);
+        const prs = fsVault
+          ? await store.listVaultPrs(vaultId, 'open')
+          : await github.listPullRequests(vault.repo, 'open');
+        sendJson(res, 200, { prs }, corsOrigin);
         return;
       }
 
@@ -793,13 +1212,29 @@ export function createBridgeHandler({ store, github, verifyToken, corsOrigin = '
         const prNumber = parseInt(prMatch[1], 10);
         const body = await readJsonBody(req);
         if (body.action === 'merge') {
-          const result = await github.mergePullRequest(vault.repo, prNumber, body.comment || '');
+          let result;
+          if (fsVault) {
+            const prDetail = await store.getVaultPrDetail(vaultId, prNumber);
+            if (!prDetail) {
+              sendJson(res, 404, { error: `PR #${prNumber} not found` }, corsOrigin);
+              return;
+            }
+            await applyFirestorePrCommits(prDetail.commits || [], prDetail.portraitPaths || {}, user.email);
+            await store.updateVaultPrState(vaultId, prNumber, { state: 'merged', reviewedBy: user.email, comment: body.comment || '' });
+            result = { merged: true };
+          } else {
+            result = await github.mergePullRequest(vault.repo, prNumber, body.comment || '');
+          }
           if (typeof store.appendAuditEvent === 'function') {
             await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_merged', detail: `Approved & merged PR #${prNumber}` });
           }
           sendJson(res, 200, { ok: true, merged: true, prNumber, result }, corsOrigin);
         } else if (body.action === 'close') {
-          await github.closePullRequest(vault.repo, prNumber);
+          if (fsVault) {
+            await store.updateVaultPrState(vaultId, prNumber, { state: 'closed', reviewedBy: user.email, comment: body.comment || '' });
+          } else {
+            await github.closePullRequest(vault.repo, prNumber);
+          }
           if (typeof store.appendAuditEvent === 'function') {
             await store.appendAuditEvent(vaultId, { actor: user.email, action: 'pr_closed', detail: `Declined/closed PR #${prNumber}` });
           }
