@@ -5206,7 +5206,12 @@ async function boot() {
         if (pendingPrivateGate) renderVaultGateActions({ busy: false });
       }
     });
-    initFirebaseFromServer(apiOrigin).then(() => syncAccountBadge()).catch(() => {});
+    initFirebaseFromServer(apiOrigin).then((fbSnap) => {
+      if (fbSnap?.configured && !bridgeClient.isConfigured()) {
+        bridgeClient.setBridgeUrl(apiOrigin);
+      }
+      syncAccountBadge();
+    }).catch(() => {});
   }
 
   if (linkSpec.view) {

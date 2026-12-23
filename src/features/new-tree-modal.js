@@ -140,7 +140,7 @@ export function openUnifiedNewTreeModal({
   let ghShowTokenBox = false;
   let ghTokenDraft = '';
   let ghRememberDevice = false;
-  let ghDirectBrowserMode = !fbInit.configured || !bridgeClient?.isConfigured();
+  let ghDirectBrowserMode = !fbInit.configured;
   let ghDeviceFlow = null; // { flowId, userCode, verificationUri, interval }
   let ghPollTimer = null;
   let ghAdminClientId = '';
@@ -663,7 +663,7 @@ export function openUnifiedNewTreeModal({
         </div>
       `;
     } else if (storageDest === 'cloud') {
-      if (!fb.configured || !bridgeClient?.isConfigured()) {
+      if (!fb.configured) {
         destinationDetailsHtml = `
           <div style="margin-top:8px;padding:9px 11px;border-radius:8px;background:rgba(30,63,53,0.07);font-size:12px;color:var(--ink-primary)">
             Cloud Archive requires a deployed Cloud Run server. On a static fork or local browser instance, choose <strong>GitHub Repo</strong> (creates a private repo directly in your GitHub account) or <strong>This Browser</strong>.
