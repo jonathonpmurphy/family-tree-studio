@@ -3205,6 +3205,20 @@ function openIntegrationsHub(initialTab = 'account') {
     },
     onOpenUtilitiesTab: (tab) => openUtilitiesHub(tab),
     onOpenGeneratedTrip: (trip) => openTripReplay(null, trip),
+    onStageCalendarBirthdays: (items) => {
+      for (const item of items || []) {
+        const person = state.tree?.individuals?.get?.(item.personId);
+        registry.addDraftFact(item.personId, {
+          tag: 'BIRT',
+          label: 'Birth',
+          date: item.date || item.proposedDate || '',
+          value: `Imported from Google Calendar (${item.calendarLabel || 'Calendar'})`,
+          place: person?.birth?.place || '',
+        });
+      }
+      syncDraftBadge();
+      renderDiagram(true);
+    },
     onHandlePickedFile: (file) => handleFileObject(file),
     onOpenDrafts: () => renderDraftBasketModal({ registry, bridgeClient, openModal, showToast }),
     onJumpToFeedbackContext: jumpToFeedbackContext,

@@ -4,7 +4,7 @@
  * NEVER caches /api/ routes or private vault payloads (strict zero-leakage boundary!).
  */
 
-const CACHE_NAME = 'fts-shell-v3-24-5';
+const CACHE_NAME = 'fts-shell-v3-24-6';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -47,6 +47,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });

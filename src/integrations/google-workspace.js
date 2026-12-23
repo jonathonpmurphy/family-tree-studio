@@ -17,12 +17,32 @@ import { exportHouseholdMailingCsv } from './family-utilities.js';
 import { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng } from '../core/geo-atlas.js';
 import { inferTransportMode } from '../core/analytics.js';
 
+export const WORKSPACE_SCOPE_GROUPS = {
+  docs: [
+    'https://www.googleapis.com/auth/documents',
+    'https://www.googleapis.com/auth/drive.file',
+  ],
+  sheets: [
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/drive.file',
+  ],
+  calendar: [
+    'https://www.googleapis.com/auth/calendar.events.readonly',
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  ],
+  drivePicker: [
+    'https://www.googleapis.com/auth/drive.file',
+    'https://www.googleapis.com/auth/drive.metadata.readonly',
+  ],
+};
+
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
   'https://www.googleapis.com/auth/drive.metadata.readonly',
   'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/calendar.events.readonly',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
 ];
 
 const DEFAULT_EXPIRY_S = 3599;
@@ -34,11 +54,14 @@ let tokenClient = null;
 let inFlightRequest = null;
 let authInitialized = false;
 let activeClientId = '';
+let serverConfiguredClientId = '';
 // In-memory only: NEVER localStorage, sessionStorage, or IndexedDB.
 let cachedAccessToken = null;
 let tokenExpiryTime = null;
+let grantedScopes = new Set();
 let pendingResolve = null;
 let pendingReject = null;
+let pendingRequestedScopes = [];
 
 /* ---------- Official Google Sign-In / Workspace Branded Button Markup ---------- */
 
@@ -54,47 +77,82 @@ export function renderGoogleBrandButtonHtml(id, label = 'Sign in with Google') {
   </button>`;
 }
 
-/* ---------- Client-Side GSI Token Manager ---------- */
+/* ---------- Client-Side GSI Token Manager (Incremental Least-Privilege Scopes) ---------- */
+
+export function isServerConfiguredGoogleClientId() {
+  return Boolean(serverConfiguredClientId && !serverConfiguredClientId.includes('YOUR_CLIENT_ID'));
+}
 
 export function getSavedGoogleClientId() {
   if (activeClientId) return activeClientId;
   try {
-    return (typeof localStorage !== 'undefined' && localStorage.getItem(CLIENT_ID_STORAGE_KEY)) || '';
-  } catch {
-    return '';
-  }
+    const saved = (typeof localStorage !== 'undefined' && localStorage.getItem(CLIENT_ID_STORAGE_KEY)) || '';
+    if (saved) return saved;
+  } catch {}
+  return serverConfiguredClientId || '';
 }
 
-export function setGoogleClientId(clientId) {
+export function setGoogleClientId(clientId, { fromServer = false } = {}) {
   const cleaned = String(clientId || '').trim();
+  if (fromServer) {
+    serverConfiguredClientId = cleaned;
+  }
   if (cleaned !== activeClientId) {
     activeClientId = cleaned;
     authInitialized = false;
     tokenClient = null;
   }
-  try {
-    if (typeof localStorage !== 'undefined') {
-      if (cleaned) localStorage.setItem(CLIENT_ID_STORAGE_KEY, cleaned);
-      else localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
-    }
-  } catch {}
+  if (!fromServer) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (cleaned) localStorage.setItem(CLIENT_ID_STORAGE_KEY, cleaned);
+        else localStorage.removeItem(CLIENT_ID_STORAGE_KEY);
+      }
+    } catch {}
+  }
 }
 
-export function setAccessToken(token, expiresInSeconds = DEFAULT_EXPIRY_S) {
+function normalizeScopeList(scopes) {
+  if (!scopes) return [];
+  const raw = Array.isArray(scopes) ? scopes : String(scopes).split(/\s+/);
+  return Array.from(new Set(raw.map(s => String(s || '').trim()).filter(Boolean)));
+}
+
+export function setAccessToken(token, expiresInSeconds = DEFAULT_EXPIRY_S, scopes = null) {
   cachedAccessToken = token || null;
   tokenExpiryTime = token ? Date.now() + (expiresInSeconds - EXPIRY_BUFFER_S) * 1000 : null;
+  if (!token) {
+    grantedScopes = new Set();
+  } else {
+    const list = normalizeScopeList(scopes);
+    if (list.length > 0) {
+      for (const sc of list) grantedScopes.add(sc);
+    } else if (grantedScopes.size === 0) {
+      for (const sc of SCOPES) grantedScopes.add(sc);
+    }
+  }
 }
 
-export function hasValidAccessToken() {
-  return Boolean(cachedAccessToken && tokenExpiryTime && Date.now() < tokenExpiryTime);
+export function getGrantedWorkspaceScopes() {
+  if (!cachedAccessToken || !tokenExpiryTime || Date.now() >= tokenExpiryTime) return [];
+  return Array.from(grantedScopes);
+}
+
+export function hasValidAccessToken(requiredScopes = null) {
+  if (!cachedAccessToken || !tokenExpiryTime || Date.now() >= tokenExpiryTime) return false;
+  const req = normalizeScopeList(requiredScopes);
+  if (req.length === 0) return true;
+  return req.every(sc => grantedScopes.has(sc));
 }
 
 export function clearAccessToken() {
   cachedAccessToken = null;
   tokenExpiryTime = null;
+  grantedScopes = new Set();
   const reject = pendingReject;
   pendingResolve = null;
   pendingReject = null;
+  pendingRequestedScopes = [];
   inFlightRequest = null;
   if (reject) reject(new Error('Authentication cleared'));
 }
@@ -117,20 +175,38 @@ export function initGoogleAuth(clientId = getSavedGoogleClientId()) {
   tokenClient = window.google.accounts.oauth2.initTokenClient({
     client_id: cid,
     scope: SCOPES.join(' '),
+    include_granted_scopes: true,
     callback: (res) => {
       const resolve = pendingResolve;
       const reject = pendingReject;
+      const requested = pendingRequestedScopes.slice();
       pendingResolve = null;
       pendingReject = null;
-      if (res.error) return reject?.(new Error(res.error_description || res.error));
+      pendingRequestedScopes = [];
+      if (res.error) {
+        const rawErr = res.error_description || res.error;
+        if (String(res.error).toLowerCase().includes('access_denied')) {
+          return reject?.(new Error('Google declined access (access_denied). If this app is in Testing mode, add your Gmail under GCP OAuth Audience → Test Users, or approve the requested permissions.'));
+        }
+        return reject?.(new Error(rawErr));
+      }
       if (!res.access_token) return reject?.(new Error('No access_token returned by Google Identity Services.'));
-      setAccessToken(res.access_token, res.expires_in || DEFAULT_EXPIRY_S);
+      const returnedScopes = normalizeScopeList(res.scope);
+      const effectiveScopes = returnedScopes.length > 0 ? returnedScopes : requested;
+      setAccessToken(res.access_token, res.expires_in || DEFAULT_EXPIRY_S, effectiveScopes);
+      if (requested.length > 0 && returnedScopes.length > 0) {
+        const missing = requested.filter(sc => !grantedScopes.has(sc));
+        if (missing.length > 0) {
+          return reject?.(new Error('Some required Google permissions were unchecked. Please approve the requested permission to continue.'));
+        }
+      }
       resolve?.(res.access_token);
     },
     error_callback: (err) => {
       const reject = pendingReject;
       pendingResolve = null;
       pendingReject = null;
+      pendingRequestedScopes = [];
       reject?.(new Error(err?.message || err?.type || 'popup_closed_or_blocked'));
     },
   });
@@ -139,32 +215,46 @@ export function initGoogleAuth(clientId = getSavedGoogleClientId()) {
 }
 
 export async function getAccessToken(options = { interactive: true }) {
-  if (hasValidAccessToken() && cachedAccessToken) return cachedAccessToken;
+  const requestedScopes = normalizeScopeList(options.scopes);
+  const targetScopes = requestedScopes.length > 0 ? requestedScopes : SCOPES;
+  if (hasValidAccessToken(targetScopes) && cachedAccessToken) return cachedAccessToken;
   if (!options.interactive) throw new Error('Not authenticated');
   if (!authInitialized) initGoogleAuth(options.clientId || getSavedGoogleClientId());
   if (!tokenClient) {
-    throw new Error('Google Workspace Client ID not configured yet. Enter your Web OAuth Client ID (ending in .apps.googleusercontent.com) below.');
+    throw new Error('Google Workspace OAuth is still initializing or needs a Web OAuth Client ID (.apps.googleusercontent.com).');
   }
   if (inFlightRequest) return inFlightRequest;
 
   const client = tokenClient;
+  const mergedScopes = Array.from(new Set([...getGrantedWorkspaceScopes(), ...targetScopes]));
+  const loginHint = options.hint || firebaseState.currentUser?.email || '';
+
   inFlightRequest = new Promise((resolve, reject) => {
     const tid = setTimeout(() => {
       if (!pendingReject) return;
       pendingResolve = null;
       pendingReject = null;
+      pendingRequestedScopes = [];
       inFlightRequest = null;
       reject(new Error('timeout: Google authorization popup timed out.'));
     }, AUTH_TIMEOUT_MS);
 
+    pendingRequestedScopes = targetScopes;
     pendingResolve = (t) => { clearTimeout(tid); inFlightRequest = null; resolve(t); };
     pendingReject = (e) => { clearTimeout(tid); inFlightRequest = null; reject(e); };
     try {
-      client.requestAccessToken(options.prompt !== undefined ? { prompt: options.prompt } : {});
+      const reqCfg = {
+        scope: mergedScopes.join(' '),
+        include_granted_scopes: true,
+      };
+      if (loginHint) reqCfg.hint = loginHint;
+      if (options.prompt !== undefined) reqCfg.prompt = options.prompt;
+      client.requestAccessToken(reqCfg);
     } catch (err) {
       clearTimeout(tid);
       pendingResolve = null;
       pendingReject = null;
+      pendingRequestedScopes = [];
       inFlightRequest = null;
       reject(err instanceof Error ? err : new Error(String(err)));
     }
@@ -173,7 +263,11 @@ export async function getAccessToken(options = { interactive: true }) {
 }
 
 export async function fetchWorkspaceApi(url, init = {}, options = { interactive: true }) {
-  const token = await getAccessToken({ interactive: options.interactive !== false });
+  const token = await getAccessToken({
+    interactive: options.interactive !== false,
+    scopes: options.scopes,
+    prompt: options.prompt,
+  });
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -237,8 +331,14 @@ export async function initFirebaseFromServer(apiBase = '') {
     const res = await fetch(`${base}/api/config`);
     if (!res.ok) return getFirebaseAuthState();
     const data = await res.json();
-    if (data.googleClientId && !getSavedGoogleClientId()) {
-      setGoogleClientId(data.googleClientId);
+    if (data.googleClientId) {
+      const hasManualOverride = Boolean(getSavedGoogleClientId());
+      if (!hasManualOverride) {
+        setGoogleClientId(data.googleClientId, { fromServer: true });
+      } else {
+        serverConfiguredClientId = String(data.googleClientId).trim();
+      }
+      initGoogleAuth(getSavedGoogleClientId());
     }
     if (!data.firebase?.apiKey) return getFirebaseAuthState();
 
@@ -383,17 +483,18 @@ export function buildKeepsakeDocContent(tree, people, opts = {}) {
 
 export async function exportKeepsakeToGoogleDoc(tree, people, opts = {}, apiCall = fetchWorkspaceApi) {
   const payload = buildKeepsakeDocContent(tree, people, opts);
+  const scopeOpts = { interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.docs };
   const created = await apiCall('https://docs.googleapis.com/v1/documents', {
     method: 'POST',
     body: JSON.stringify({ title: payload.title }),
-  });
+  }, scopeOpts);
   const docId = created.documentId;
   await apiCall(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`, {
     method: 'POST',
     body: JSON.stringify({
       requests: [{ insertText: { location: { index: 1 }, text: payload.text } }],
     }),
-  });
+  }, scopeOpts);
   return {
     documentId: docId,
     title: payload.title,
@@ -415,10 +516,11 @@ export function buildHouseholdSheetRows(tree, opts = {}) {
 export async function exportHouseholdsToGoogleSheet(tree, opts = {}, apiCall = fetchWorkspaceApi) {
   const title = opts.title || `${tree.meta?.treeName || 'Family'} — Household Mailing Directory`;
   const rows = buildHouseholdSheetRows(tree, opts);
+  const scopeOpts = { interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.sheets };
   const created = await apiCall('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST',
     body: JSON.stringify({ properties: { title } }),
-  });
+  }, scopeOpts);
   const sheetId = created.spreadsheetId;
   // Never hardcode 'Sheet1' — resolve actual first tab title dynamically!
   const firstTab = created.sheets?.[0]?.properties?.title;
@@ -429,7 +531,8 @@ export async function exportHouseholdsToGoogleSheet(tree, opts = {}, apiCall = f
     {
       method: 'PUT',
       body: JSON.stringify({ range, majorDimension: 'ROWS', values: rows }),
-    }
+    },
+    scopeOpts
   );
   return {
     spreadsheetId: sheetId,
@@ -447,7 +550,7 @@ export async function importTripsFromGoogleCalendar(opts = {}, apiCall = fetchWo
   const timeMax = opts.timeMax || new Date(now.getFullYear() + 1, 11, 31).toISOString();
   const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}`;
 
-  const data = await apiCall(url, { method: 'GET' });
+  const data = await apiCall(url, { method: 'GET' }, { interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.calendar });
   const items = Array.isArray(data?.items) ? data.items : [];
 
   const rawStops = [];
@@ -515,7 +618,7 @@ export async function importTripsFromGoogleCalendar(opts = {}, apiCall = fetchWo
 /* ---------- Workspace Action 4: Google Drive Picker (Starter Tier Safe — No Developer Key!) ---------- */
 
 export async function openGoogleDrivePicker({ onFileLoaded, onError }) {
-  const token = await getAccessToken({ interactive: true });
+  const token = await getAccessToken({ interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.drivePicker });
   if (typeof window === 'undefined' || !window.gapi) {
     throw new Error('Google Picker script (apis.google.com/js/api.js) is still loading — please try again in a second.');
   }
@@ -660,3 +763,587 @@ export async function launchGooglePhotosPickerSession({ onStatus, maxPollMs = 18
   }));
   return { items, cancelled: false, sessionId: session.id };
 }
+
+/* ---------- Workspace Action 6: Import Family Birthdays from Google Calendar (Read-Only) ---------- */
+
+const GED_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const GIVEN_NAME_ALIASES = new Map([
+  ['andy', 'andrew'], ['drew', 'andrew'],
+  ['bob', 'robert'], ['rob', 'robert'], ['bobby', 'robert'], ['robbie', 'robert'],
+  ['will', 'william'], ['bill', 'william'], ['billy', 'william'], ['liam', 'william'],
+  ['tom', 'thomas'], ['tommy', 'thomas'],
+  ['ron', 'ronald'], ['ronnie', 'ronald'],
+  ['jim', 'james'], ['jimmy', 'james'], ['jamie', 'james'],
+  ['abe', 'abraham'],
+  ['bev', 'beverly'],
+  ['jen', 'jennifer'], ['jenny', 'jennifer'],
+  ['kathy', 'kathleen'], ['kate', 'katherine'], ['katie', 'katherine'], ['cathy', 'catherine'],
+  ['nick', 'nicholas'],
+  ['mike', 'michael'],
+  ['jon', 'jonathan'], ['johnny', 'john'], ['jack', 'john'],
+  ['dan', 'daniel'], ['danny', 'daniel'],
+  ['dave', 'david'],
+  ['joe', 'joseph'], ['joey', 'joseph'],
+  ['chris', 'christopher'],
+  ['matt', 'matthew'],
+  ['pat', 'patrick'],
+  ['sam', 'samuel'],
+  ['steve', 'steven'],
+  ['doug', 'douglas'],
+  ['greg', 'gregory'],
+  ['jeff', 'jeffrey'],
+  ['sherry', 'sharon'],
+  ['liz', 'elizabeth'], ['lizzie', 'elizabeth'], ['beth', 'elizabeth'],
+  ['maggie', 'margaret'], ['meg', 'margaret'], ['peggy', 'margaret'],
+]);
+
+function normBdayToken(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function canonicalGiven(tok) {
+  const clean = normBdayToken(tok);
+  return GIVEN_NAME_ALIASES.get(clean) || clean;
+}
+
+/**
+ * Returns true if two tokens (length >= 4) differ by at most 1 edit or 1 adjacent transposition
+ * (catches common genealogy spelling variants and typos without hardcoding names).
+ */
+function isNearSpellingMatch(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length < 4 || b.length < 4) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diffs = [];
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) diffs.push(i);
+      if (diffs.length > 2) return false;
+    }
+    if (diffs.length === 1) return true;
+    if (diffs.length === 2 && diffs[1] === diffs[0] + 1 && a[diffs[0]] === b[diffs[1]] && a[diffs[1]] === b[diffs[0]]) {
+      return true;
+    }
+    return false;
+  }
+  const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+    } else {
+      edits++;
+      if (edits > 1) return false;
+      j++;
+    }
+  }
+  return true;
+}
+
+export function formatBirthdayGedcomDate({ day, month, year = null }) {
+  if (!month || !day || month < 1 || month > 12 || day < 1 || day > 31) return '';
+  const md = `${day} ${GED_MONTHS[month - 1]}`;
+  return year ? `${md} ${year}` : md;
+}
+
+function parseIsoYmd(raw) {
+  const m = String(raw || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const year = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  const day = parseInt(m[3], 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day };
+}
+
+function cleanBirthdaySubjectName(summary) {
+  let s = String(summary || '').trim();
+  if (!s) return '';
+  // Skip generic self-reminders or planning/shopping tasks
+  if (/^(happy\s+birthday!?|birthday!?|b-?day!?)$/i.test(s)) return '';
+  if (/^(plan|buy|get|order|shop|send|call|pick\s+up|make)\b/i.test(s)) return '';
+  // Strip emoji prefixes/suffixes
+  s = s.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ').trim();
+  // Strip trailing ordinal/birthday/party markers ("Clara's 4th Birthday", "Arthur's birthday", "Sam’s Bday", "Ben's Bday Party")
+  s = s.replace(/\s*[-–—:]?\s*(?:\d+(?:st|nd|rd|th)\s+)?(?:happy\s+)?(?:birth\s*day|b-?day)\b.*$/i, '').trim();
+  // Strip leading "Birthday:" / "Bday -"
+  s = s.replace(/^(?:happy\s+)?(?:birth\s*day|b-?day)\s*[-–—:of\s]+/i, '').trim();
+  // Strip possessive "'s" / "’s" / trailing "'"
+  s = s.replace(/['’]s$/i, '').replace(/s['’]$/i, 's').trim();
+  // Strip trailing punctuation
+  s = s.replace(/[-–—:,!]+$/, '').trim();
+  return s;
+}
+
+function isPartyOrApproxSummary(summary, description = '') {
+  const combined = `${summary || ''} ${description || ''}`;
+  return /\b(party|dinner|lunch|brunch|celebration|celebrate|zoom|happy\s*hour|\bhh\b|drinks|cake|bbq|evite|punchbowl)\b/i.test(combined);
+}
+
+/**
+ * Identifies years >= 2006 that appear >= 3 times across native Google Calendar birthday masters.
+ * When Google Contacts lacks a birth year, Calendar stamps the sync year (e.g., 2009, 2023, 2025)
+ * onto every contact imported in that wave — stripping those bulk-sync years prevents false birth years.
+ */
+export function detectBulkSyncBirthdayYears(rawEvents = []) {
+  const counts = new Map();
+  for (const ev of rawEvents) {
+    if (ev?.eventType !== 'birthday') continue;
+    if (ev?.birthdayProperties?.type && ev.birthdayProperties.type !== 'birthday') continue;
+    const ymd = parseIsoYmd(ev?.start?.date || ev?.start?.dateTime);
+    if (!ymd || ymd.year < 2006) continue;
+    counts.set(ymd.year, (counts.get(ymd.year) || 0) + 1);
+  }
+  const bulk = new Set();
+  for (const [yr, cnt] of counts.entries()) {
+    if (cnt >= 3) bulk.add(yr);
+  }
+  return bulk;
+}
+
+/**
+ * Parses a single Google Calendar event into a normalized birthday candidate, or null if not a birthday.
+ */
+export function parseBirthdayEventRecord(ev, calendarMeta = {}, bulkSyncYears = new Set()) {
+  if (!ev || ev.status === 'cancelled') return null;
+  const summary = String(ev.summary || '').trim();
+  const description = String(ev.description || '').trim();
+  const isNative = ev.eventType === 'birthday';
+
+  // Skip anniversaries even if Google returned them under eventType=birthday
+  if (ev.birthdayProperties?.type && ev.birthdayProperties.type !== 'birthday') return null;
+  if (/\banniversary\b/i.test(summary) && !/\bbirthday\b/i.test(summary)) return null;
+
+  const looksLikeBirthday = isNative || /\b(birth\s*day|b-?day)\b|🎂/i.test(summary);
+  if (!looksLikeBirthday) return null;
+
+  const name = cleanBirthdaySubjectName(summary);
+  if (!name || name.length < 2) return null;
+
+  const ymd = parseIsoYmd(ev.start?.date || ev.start?.dateTime);
+  if (!ymd) return null;
+
+  const nowYear = new Date().getFullYear();
+  const isPartyOrApprox = !isNative && isPartyOrApproxSummary(summary, description);
+
+  // Determine whether we have a trustworthy birth year
+  let verifiedYear = null;
+  let yearSource = 'none';
+
+  // 1) Explicit "born YYYY" in title/description
+  const bornMatch = `${summary} ${description}`.match(/\bborn\s+(?:in\s+)?(19\d{2}|20\d{2})\b/i);
+  if (bornMatch) {
+    const yr = parseInt(bornMatch[1], 10);
+    if (yr >= 1880 && yr <= nowYear) {
+      verifiedYear = yr;
+      yearSource = 'explicit';
+    }
+  }
+
+  // 2) Explicit ordinal age in title ("Clara's 4th Birthday" in 2024 -> born 2020)
+  if (!verifiedYear) {
+    const ordMatch = summary.match(/\b(\d{1,3})(?:st|nd|rd|th)\s+(?:birth\s*day|b-?day)\b/i);
+    if (ordMatch && ymd.year >= 1950 && ymd.year <= nowYear + 1) {
+      const age = parseInt(ordMatch[1], 10);
+      if (age >= 1 && age <= 115) {
+        verifiedYear = ymd.year - age;
+        yearSource = 'ordinal';
+      }
+    }
+  }
+
+  // 3) Native Google Calendar birthday master start year (guarded against epoch & bulk-sync years!)
+  if (!verifiedYear && isNative) {
+    const isPlaceholder = ymd.year === 1900 || ymd.year === 1970 || ymd.year > nowYear;
+    const isBulkSync = ymd.year >= 2006 && bulkSyncYears.has(ymd.year);
+    if (!isPlaceholder && !isBulkSync && ymd.year >= 1880) {
+      verifiedYear = ymd.year;
+      yearSource = 'native';
+    }
+  }
+
+  const displayDate = formatBirthdayGedcomDate({
+    day: ymd.day,
+    month: ymd.month,
+    year: verifiedYear,
+  });
+
+  return {
+    id: ev.id || `${calendarMeta.id || 'cal'}_${normBdayToken(name)}_${ymd.month}_${ymd.day}`,
+    name,
+    rawSummary: summary,
+    month: ymd.month,
+    day: ymd.day,
+    year: verifiedYear,
+    rawStartYear: ymd.year,
+    yearSource,
+    displayDate,
+    isNativeBirthday: isNative,
+    isPartyOrApprox,
+    calendarId: calendarMeta.id || 'primary',
+    calendarLabel: calendarMeta.summary || (calendarMeta.primary ? 'Primary Calendar' : 'Calendar'),
+    isSharedCalendar: Boolean(!calendarMeta.primary && calendarMeta.id && !String(calendarMeta.id).includes('#contacts')),
+  };
+}
+
+function dedupeCalendarBirthdays(records) {
+  const byKey = new Map();
+  for (const r of records) {
+    const key = `${normBdayToken(r.name)}|${r.month}|${r.day}`;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, r);
+      continue;
+    }
+    // Prefer native birthday > exact non-party > verified year
+    const score = (x) => (x.isNativeBirthday ? 4 : 0) + (x.year ? 2 : 0) + (x.isPartyOrApprox ? 0 : 1);
+    if (score(r) > score(prev)) byKey.set(key, r);
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.month - b.month || a.day - b.day || a.name.localeCompare(b.name));
+}
+
+function scorePersonMatch(calItem, person) {
+  const calName = typeof calItem === 'string' ? calItem : calItem?.name;
+  const qNorm = normBdayToken(calName);
+  const qToks = qNorm.split(' ').filter(Boolean);
+  if (qToks.length === 0) return 0;
+
+  // Strip kinship prefixes ("Dad Arthur", "Grandma Nora", "Uncle Rob") for fallback matching
+  const stripped = qNorm.replace(/^(dad|mom|grandma|grandpa|grammy|papa|nana|uncle|aunt|cousin)\s+/i, '').trim();
+  const sToks = stripped.split(' ').filter(Boolean);
+
+  const candidateNames = [
+    person.name,
+    person.preferredName,
+    ...(person.nicknames || []),
+    person.given && person.surname ? `${person.given} ${person.surname}` : '',
+    ...(person.nicknames || []).map(n => (person.surname ? `${n} ${person.surname}` : n)),
+  ].filter(Boolean);
+
+  let best = 0;
+  for (const cand of candidateNames) {
+    const cNorm = normBdayToken(cand);
+    if (!cNorm) continue;
+    if (cNorm === qNorm || (stripped && cNorm === stripped)) {
+      best = Math.max(best, 100);
+      continue;
+    }
+    const cToks = cNorm.split(' ').filter(Boolean);
+    const qFirst = qToks[0];
+    const qLast = qToks.length >= 2 ? qToks[qToks.length - 1] : '';
+    const sFirst = sToks[0];
+    const sLast = sToks.length >= 2 ? sToks[sToks.length - 1] : '';
+    const cFirst = cToks[0];
+    const cLast = cToks.length >= 2 ? cToks[cToks.length - 1] : '';
+
+    // Two-token (First + Last) match against First/Middle + Last (including aliases & 1-edit spelling variants)
+    if (qLast && cLast && (qLast === cLast || isNearSpellingMatch(qLast, cLast))) {
+      if (qFirst === cFirst || cToks.includes(qFirst)) {
+        best = Math.max(best, 94);
+      } else if (canonicalGiven(qFirst) === canonicalGiven(cFirst)) {
+        best = Math.max(best, 86);
+      } else if (isNearSpellingMatch(qFirst, cFirst)) {
+        best = Math.max(best, 82);
+      } else if (sLast && sFirst && (sFirst === cFirst || canonicalGiven(sFirst) === canonicalGiven(cFirst) || isNearSpellingMatch(sFirst, cFirst))) {
+        best = Math.max(best, 78);
+      }
+    }
+
+    // Single-token exact nickname/given match (only high confidence if surname omitted in calendar, e.g. "Owen's Birthday")
+    if (qToks.length === 1 && sToks.length === 1) {
+      if (cFirst === qFirst || (person.nicknames || []).some(n => normBdayToken(n) === qFirst)) {
+        best = Math.max(best, 52);
+      }
+    }
+  }
+
+  if (best === 0) return 0;
+  // Tie-breakers: living relatives and matching birth dates strongly outrank 1800s ancestors with identical names
+  if (person.isLiving) best += 14;
+  else if (person.birth?.date?.year && person.birth.date.year >= 1920) best += 4;
+
+  const tb = person.birth?.date;
+  if (calItem && typeof calItem === 'object' && tb) {
+    if (tb.month && tb.day && tb.month === calItem.month && tb.day === calItem.day) best += 15;
+    if (tb.year && calItem.year && tb.year === calItem.year) best += 10;
+  }
+  return best;
+}
+
+/**
+ * Matches parsed Google Calendar birthdays against an active family tree and classifies
+ * each item into missingInTree (including year-only upgrades), mismatches, alreadyMatched, or notInTree.
+ */
+export function matchCalendarBirthdaysToTree(tree, calBirthdays = []) {
+  const people = tree?.list || Array.from(tree?.individuals?.values?.() || []);
+  const treeSurnames = new Set(
+    people.map(p => normBdayToken(p.surname)).filter(s => s && s.length >= 2)
+  );
+
+  const missingInTree = [];
+  const mismatches = [];
+  const alreadyMatched = [];
+  const notInTree = [];
+
+  for (const item of calBirthdays) {
+    let bestPerson = null;
+    let bestScore = 0;
+    let secondScore = 0;
+
+    for (const p of people) {
+      const sc = scorePersonMatch(item, p);
+      if (sc > bestScore) {
+        secondScore = bestScore;
+        bestScore = sc;
+        bestPerson = p;
+      } else if (sc > secondScore) {
+        secondScore = sc;
+      }
+    }
+
+    // Require strong match (>= 78 for multi-word names, or unique single-name match >= 58)
+    const isConfidentMatch = bestPerson && (bestScore >= 78 || (bestScore >= 58 && secondScore < 50));
+
+    if (!isConfidentMatch) {
+      const toks = normBdayToken(item.name).split(' ').filter(Boolean);
+      const lastTok = toks.length >= 2 ? toks[toks.length - 1] : '';
+      notInTree.push({
+        ...item,
+        likelyFamily: Boolean((lastTok && treeSurnames.has(lastTok)) || item.isSharedCalendar),
+      });
+      continue;
+    }
+
+    const tb = bestPerson.birth?.date || null;
+    const treeHasMd = Boolean(tb?.month && tb?.day);
+    const treeYear = tb?.year || null;
+    const treeDisplay = tb?.display || (tb?.year ? formatBirthdayGedcomDate(tb) || String(tb.year) : '');
+
+    if (!treeHasMd) {
+      // Upgrade year-only GEDCOM birth ("1955" -> "11 Dec 1955") or fill blank birth date
+      const mergedYear = treeYear || item.year || null;
+      const proposedDate = formatBirthdayGedcomDate({
+        day: item.day,
+        month: item.month,
+        year: mergedYear,
+      });
+      missingInTree.push({
+        ...item,
+        personId: bestPerson.id,
+        personName: displayName(bestPerson, false),
+        treeBirthDisplay: treeDisplay || 'Missing',
+        proposedDate,
+        upgradedFromYearOnly: Boolean(treeYear),
+        matchScore: bestScore,
+      });
+    } else {
+      const mdSame = tb.month === item.month && tb.day === item.day;
+      const yearConflict = Boolean(treeYear && item.year && treeYear !== item.year);
+      if (mdSame && !yearConflict) {
+        alreadyMatched.push({
+          ...item,
+          personId: bestPerson.id,
+          personName: displayName(bestPerson, false),
+          treeBirthDisplay: treeDisplay,
+        });
+      } else {
+        const mergedYear = item.year || treeYear || null;
+        mismatches.push({
+          ...item,
+          personId: bestPerson.id,
+          personName: displayName(bestPerson, false),
+          treeBirthDisplay: treeDisplay,
+          proposedDate: formatBirthdayGedcomDate({ day: item.day, month: item.month, year: mergedYear }),
+          reason: !mdSame ? 'Different month/day' : `Different year (Tree: ${treeYear}, Calendar: ${item.year})`,
+        });
+      }
+    }
+  }
+
+  return {
+    totalFound: calBirthdays.length,
+    missingInTree,
+    mismatches,
+    alreadyMatched,
+    notInTree,
+  };
+}
+
+/**
+ * Scans the user's primary & shared Google Calendars (read-only) for birthdays and matches
+ * them against the active tree.
+ */
+export async function importBirthdaysFromGoogleCalendar(tree, opts = {}, apiCall = fetchWorkspaceApi) {
+  const scopeOpts = { interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.calendar };
+  let calendars = [{ id: 'primary', summary: 'Primary Calendar', primary: true, accessRole: 'owner' }];
+
+  try {
+    const listData = await apiCall(
+      'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=100',
+      { method: 'GET' },
+      scopeOpts
+    );
+    const rawCals = Array.isArray(listData?.items) ? listData.items : [];
+    const filtered = rawCals.filter(c => {
+      const id = String(c.id || '');
+      if (!id) return false;
+      if (id.includes('#holiday@') || id.includes('#weeknum@') || id.includes('@import.calendar.google.com')) return false;
+      if (opts.calendarIds && Array.isArray(opts.calendarIds) && opts.calendarIds.length > 0) {
+        return opts.calendarIds.includes(id);
+      }
+      return true;
+    });
+    if (filtered.length > 0) {
+      calendars = filtered.slice(0, opts.maxCalendars || 10);
+    }
+  } catch {
+    // Fallback cleanly to primary calendar if calendarList was skipped or unavailable
+  }
+
+  const parsedAll = [];
+  const scannedCalendars = [];
+
+  for (const cal of calendars) {
+    const encCal = encodeURIComponent(cal.id);
+    const calEvents = [];
+    const seenEventIds = new Set();
+    const pushUnique = (items) => {
+      for (const ev of items || []) {
+        const eid = ev?.id || `${ev?.summary}|${ev?.start?.date || ev?.start?.dateTime}`;
+        if (seenEventIds.has(eid)) continue;
+        seenEventIds.add(eid);
+        calEvents.push(ev);
+      }
+    };
+
+    // 1) Native Google Calendar birthday master series (primary / owned / contacts birthday calendars)
+    if (cal.primary || cal.accessRole === 'owner' || String(cal.id).includes('#contacts')) {
+      try {
+        const nativeRes = await apiCall(
+          `https://www.googleapis.com/calendar/v3/calendars/${encCal}/events?eventTypes=birthday&singleEvents=false&maxResults=250`,
+          { method: 'GET' },
+          scopeOpts
+        );
+        pushUnique(nativeRes?.items);
+      } catch {
+        // Secondary calendars may not support eventTypes=birthday
+      }
+    }
+
+    // 2) Custom & shared calendar birthday/bday events (non-expanded masters + one-off past reminders)
+    for (const q of ['birthday', 'bday']) {
+      try {
+        const qRes = await apiCall(
+          `https://www.googleapis.com/calendar/v3/calendars/${encCal}/events?q=${encodeURIComponent(q)}&singleEvents=false&maxResults=150`,
+          { method: 'GET' },
+          scopeOpts
+        );
+        pushUnique(qRes?.items);
+      } catch {
+        // Ignore individual calendar read errors so other calendars still succeed
+      }
+    }
+
+    const bulkSyncYears = detectBulkSyncBirthdayYears(calEvents);
+    let calCount = 0;
+    for (const ev of calEvents) {
+      const rec = parseBirthdayEventRecord(ev, cal, bulkSyncYears);
+      if (rec) {
+        parsedAll.push(rec);
+        calCount++;
+      }
+    }
+    scannedCalendars.push({
+      id: cal.id,
+      summary: cal.summary || (cal.primary ? 'Primary Calendar' : cal.id),
+      primary: Boolean(cal.primary),
+      birthdayCount: calCount,
+    });
+  }
+
+  const deduped = dedupeCalendarBirthdays(parsedAll);
+  const audit = matchCalendarBirthdaysToTree(tree, deduped);
+  return {
+    ...audit,
+    scannedCalendars,
+    allBirthdays: deduped,
+  };
+}
+
+/**
+ * Formats calendar birthday records into the 16-column Family Tree Studio Starter Sheet schema
+ * so relatives can paste or import them straight into a new Starter Sheet.
+ */
+export function buildStarterSheetRowsFromBirthdays(items = []) {
+  const headers = [
+    'Person ID', 'Full Name', 'Nickname', 'Sex', 'Birth Date', 'Birth Place',
+    'Death Date', 'Death Place', 'Burial Place', 'Parent 1', 'Parent 2',
+    'Spouse', 'Marriage Date', 'Current City', 'Occupation', 'Notes',
+  ];
+  const rows = [headers];
+  items.forEach((it, idx) => {
+    const pid = `C${idx + 1}`;
+    const bday = it.proposedDate || it.displayDate || '';
+    const noteBits = [`Imported from Google Calendar (${it.calendarLabel || 'Calendar'})`];
+    if (!it.year) noteBits.push('add birth year');
+    if (it.isPartyOrApprox) noteBits.push('party/event date — verify exact day');
+    rows.push([
+      pid,
+      it.personName || it.name || '',
+      '',
+      '',
+      bday,
+      '', '', '', '', '', '', '', '', '', '',
+      noteBits.join('; '),
+    ]);
+  });
+  return rows;
+}
+
+export function exportBirthdaysStarterSheetCsv(items = []) {
+  const esc = (v) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return buildStarterSheetRowsFromBirthdays(items)
+    .map(r => r.map(esc).join(','))
+    .join('\r\n') + '\r\n';
+}
+
+export async function exportBirthdaysToGoogleSheet(items = [], opts = {}, apiCall = fetchWorkspaceApi) {
+  const title = opts.title || 'Google Calendar Birthdays — Family Tree Starter Sheet';
+  const rows = buildStarterSheetRowsFromBirthdays(items);
+  const scopeOpts = { interactive: true, scopes: WORKSPACE_SCOPE_GROUPS.sheets };
+  const created = await apiCall('https://sheets.googleapis.com/v4/spreadsheets', {
+    method: 'POST',
+    body: JSON.stringify({ properties: { title } }),
+  }, scopeOpts);
+  const sheetId = created.spreadsheetId;
+  const firstTab = created.sheets?.[0]?.properties?.title;
+  const range = firstTab ? `'${firstTab.replace(/'/g, "''")}'!A1` : 'A1';
+  await apiCall(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ range, majorDimension: 'ROWS', values: rows }),
+    },
+    scopeOpts
+  );
+  return {
+    spreadsheetId: sheetId,
+    title,
+    rowCount: Math.max(0, rows.length - 1),
+    url: `https://docs.google.com/spreadsheets/d/${sheetId}/edit`,
+  };
+}
+
