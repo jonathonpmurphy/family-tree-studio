@@ -46,7 +46,7 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html guide.html styles.css sw.js manifest.webmanifest _site/
-          cp -R src styles vaults templates docs _site/
+          cp -R src vaults templates docs _site/
 
       - name: Upload static site artifact
         if: steps.check_pages.outputs.enabled == 'true'
