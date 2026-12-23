@@ -176,23 +176,23 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
   const maxYear = Math.max(minYear + 30, Math.ceil(rawMax / 10) * 10);
 
   const leftColW = 268;
-  const rightPad = 76;
+  const rightPad = 148;
   const sidePad = 48;
   const chartW = Math.max(760, Math.min(1320, (maxYear - minYear) * 5.2));
   const width = sidePad * 2 + leftColW + chartW + rightPad;
-  const topOffset = 148;
+  const topOffset = 152;
   const rowH = 44;
   const petRowH = 34;
   const rowGap = 7;
 
-  let curY = topOffset + 32;
+  let curY = topOffset + 38;
   const rowTops = [];
   for (const r of rows) {
     rowTops.push(curY);
     curY += (r.kind === 'pet' ? petRowH : rowH) + rowGap;
   }
   const hasLensLegend = opts.colorLens && opts.colorLens !== 'branch';
-  const height = Math.max(520, curY + (hasLensLegend ? 78 : 56));
+  const height = Math.max(520, curY + (hasLensLegend ? 88 : 56));
   const axisX0 = sidePad + leftColW;
   const yearToX = (yr) => axisX0 + ((yr - minYear) / Math.max(1, maxYear - minYear)) * chartW;
 
@@ -207,7 +207,7 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
     bodySvg += `<text x="${tx.toFixed(1)}" y="${topOffset + 4}" text-anchor="middle" class="poster-mono" font-size="10.5" font-weight="600" fill="${theme.textMuted}">${yr}</text>`;
   }
 
-  // Historical / Cultural Milestone markers
+  // Historical / Cultural Milestone markers (staggered on 2 lanes when close together so labels never collide!)
   const milestones = isShire
     ? [
         { year: 1341, label: 'Bilbo’s Quest' },
@@ -221,12 +221,17 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
         { year: 1969, label: 'Moon Landing' },
         { year: 2000, label: 'Millennium' },
       ];
+  let lastLane0Right = -Infinity;
   for (const ms of milestones) {
     if (ms.year < minYear + 3 || ms.year > maxYear - 3) continue;
     const mx = yearToX(ms.year);
-    bodySvg += `<line x1="${mx.toFixed(1)}" y1="${topOffset + 16}" x2="${mx.toFixed(1)}" y2="${curY}" stroke="${theme.accentGold}" stroke-opacity="0.45" stroke-dasharray="4 4" stroke-width="1.2"/>
-      <rect x="${(mx - 42).toFixed(1)}" y="${topOffset + 12}" width="84" height="15" rx="7.5" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-opacity="0.4" stroke-width="0.8"/>
-      <text x="${mx.toFixed(1)}" y="${topOffset + 22.5}" text-anchor="middle" class="poster-ui" font-size="8.2" font-weight="700" fill="${theme.headerText}">${esc(ms.label)}</text>`;
+    const pillW = Math.max(82, ms.label.length * 5.2 + 16);
+    const useSecondLane = (mx - pillW / 2) < lastLane0Right + 6;
+    if (!useSecondLane) lastLane0Right = mx + pillW / 2;
+    const pillY = useSecondLane ? topOffset + 24 : topOffset + 8;
+    bodySvg += `<line x1="${mx.toFixed(1)}" y1="${pillY + 14}" x2="${mx.toFixed(1)}" y2="${curY}" stroke="${theme.accentGold}" stroke-opacity="0.45" stroke-dasharray="4 4" stroke-width="1.2"/>
+      <rect x="${(mx - pillW / 2).toFixed(1)}" y="${pillY}" width="${pillW.toFixed(1)}" height="14.5" rx="7.2" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-opacity="0.45" stroke-width="0.8"/>
+      <text x="${mx.toFixed(1)}" y="${(pillY + 10.2).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.1" font-weight="700" fill="${theme.headerText}">${esc(ms.label)}</text>`;
   }
 
   // Focus Person Golden Lifespan Overlap Band (instantly reveals who overlapped your life!)
@@ -234,7 +239,7 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
   if (focusItem) {
     const fx1 = yearToX(focusItem.span.start);
     const fx2 = yearToX(focusItem.span.end);
-    bodySvg += `<rect x="${fx1.toFixed(1)}" y="${topOffset + 26}" width="${Math.max(4, fx2 - fx1).toFixed(1)}" height="${Math.max(40, curY - topOffset - 26).toFixed(1)}" fill="${theme.accentGold}" fill-opacity="0.11"/>`;
+    bodySvg += `<rect x="${fx1.toFixed(1)}" y="${topOffset + 32}" width="${Math.max(4, fx2 - fx1).toFixed(1)}" height="${Math.max(40, curY - topOffset - 32).toFixed(1)}" fill="${theme.accentGold}" fill-opacity="0.11"/>`;
   }
 
   const nodePositions = {};
@@ -248,15 +253,14 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
       const bx2 = Math.max(bx1 + 16, yearToX(row.span.end));
       const bw = bx2 - bx1;
       const petLabel = `${row.pet.name || 'Pet'}${row.pet.species ? ` (${row.pet.species})` : ''}`;
-      let av = '';
-      if (row.pet.photoDataUrl) {
+      const petImg = row.pet.photoDataUrl || (row.pet.photoUrl && !/\/api\/vaults\//.test(row.pet.photoUrl) ? row.pet.photoUrl : '');
+      let av = `<circle cx="${sidePad + 28}" cy="${cy.toFixed(1)}" r="11" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.2"/>
+        <text x="${sidePad + 28}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle" font-size="10">🐾</text>`;
+      if (petImg) {
         const cid = `tlpet_${getNextClipId()}`;
-        av = `<defs><clipPath id="${cid}"><circle cx="${sidePad + 28}" cy="${cy.toFixed(1)}" r="11"/></clipPath></defs>
-          <image href="${esc(row.pet.photoDataUrl)}" x="${sidePad + 17}" y="${(cy - 11).toFixed(1)}" width="22" height="22" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+        av += `<defs><clipPath id="${cid}"><circle cx="${sidePad + 28}" cy="${cy.toFixed(1)}" r="11"/></clipPath></defs>
+          <image href="${esc(petImg)}" x="${sidePad + 17}" y="${(cy - 11).toFixed(1)}" width="22" height="22" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
           <circle cx="${sidePad + 28}" cy="${cy.toFixed(1)}" r="11" fill="none" stroke="${theme.accentGold}" stroke-width="1.3"/>`;
-      } else {
-        av = `<circle cx="${sidePad + 28}" cy="${cy.toFixed(1)}" r="11" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.2"/>
-          <text x="${sidePad + 28}" y="${(cy + 3.5).toFixed(1)}" text-anchor="middle" font-size="10">🐾</text>`;
       }
       bodySvg += `<g class="pet-tree-node" data-pet-id="${esc(row.pet.id || row.pet.name || '')}" data-pet-owner="${esc(row.ownerId)}" style="cursor:pointer">
         <rect x="${sidePad + 12}" y="${ry}" width="${leftColW - 22}" height="${rh}" rx="10" fill="${theme.cardBg}" fill-opacity="0.72" stroke="${theme.accentGold}" stroke-dasharray="3 2" stroke-width="1"/>
@@ -297,17 +301,15 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
       bodySvg += `<rect x="${axisX0}" y="${ry}" width="${chartW + rightPad - 12}" height="${rh}" rx="6" fill="${theme.cardBg}" fill-opacity="0.35"/>`;
     }
 
-    // Left avatar
-    let av = '';
-    if (p.photoDataUrl) {
+    // Left avatar (monogram layered underneath image as graceful fallback)
+    const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(s => s[0]).join('').toUpperCase() || '?';
+    let av = `<circle cx="${sidePad + 22}" cy="${cy.toFixed(1)}" r="14" fill="${barFill}" stroke="${barAccent}" stroke-width="1.3"/>
+      <text x="${sidePad + 22}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" class="poster-title" font-size="10.5" font-weight="700" fill="${barAccent}">${esc(initials)}</text>`;
+    if (p.photoDataUrl && !(opts.maskLiving && p.isLiving)) {
       const cid = `tlav_${getNextClipId()}`;
-      av = `<defs><clipPath id="${cid}"><circle cx="${sidePad + 22}" cy="${cy.toFixed(1)}" r="14"/></clipPath></defs>
+      av += `<defs><clipPath id="${cid}"><circle cx="${sidePad + 22}" cy="${cy.toFixed(1)}" r="14"/></clipPath></defs>
         <image href="${esc(p.photoDataUrl)}" x="${sidePad + 8}" y="${(cy - 14).toFixed(1)}" width="28" height="28" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
         <circle cx="${sidePad + 22}" cy="${cy.toFixed(1)}" r="14" fill="none" stroke="${barAccent}" stroke-width="${row.isFocus ? 2 : 1.3}"/>`;
-    } else {
-      const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map(s => s[0]).join('').toUpperCase() || '?';
-      av = `<circle cx="${sidePad + 22}" cy="${cy.toFixed(1)}" r="14" fill="${barFill}" stroke="${barAccent}" stroke-width="1.3"/>
-        <text x="${sidePad + 22}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" class="poster-title" font-size="10.5" font-weight="700" fill="${barAccent}">${esc(initials)}</text>`;
     }
 
     bodySvg += `<g class="node-card" data-person-id="${esc(p.id)}" style="cursor:pointer">
@@ -316,7 +318,7 @@ export function renderTimelineChart(tree, rootId, opts, theme, helpers) {
       <text x="${sidePad + 44}" y="${(cy - (subParts ? 3 : -4)).toFixed(1)}" class="poster-title" font-size="12.5" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, 22))}</text>
       ${subParts ? `<text x="${sidePad + 44}" y="${(cy + 11.5).toFixed(1)}" class="poster-ui" font-size="9.5" fill="${theme.textSecondary}">${esc(truncate(subParts, 30))}</text>` : ''}
       <rect x="${bx1.toFixed(1)}" y="${(cy - 11).toFixed(1)}" width="${bw.toFixed(1)}" height="22" rx="11" fill="${barFill}" fill-opacity="${row.isFocus ? 0.35 : 0.92}" stroke="${isSel ? theme.selectedStroke : barAccent}" stroke-width="${isSel || row.isFocus ? 2 : 1.4}" ${row.span.estimatedEnd ? 'stroke-dasharray="4 2"' : ''}/>
-      <text x="${(bw > 120 ? bx1 + 10 : bx2 + 8).toFixed(1)}" y="${(cy + 3.8).toFixed(1)}" class="poster-mono" font-size="9.8" font-weight="600" fill="${theme.textPrimary}">${esc(spanText)}</text>
+      <text x="${(bw > 128 ? bx1 + 10 : bx2 + 8).toFixed(1)}" y="${(cy + 3.8).toFixed(1)}" class="poster-mono" font-size="9.8" font-weight="600" fill="${theme.textPrimary}">${esc(spanText)}</text>
     </g>`;
 
     nodePositions[p.id] = { x: sidePad + leftColW / 2, y: cy, w: leftColW - 10, h: rh };
@@ -486,12 +488,14 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
   const heartY = badgeTop + 26;
   const centerMidX = centerColX + centerColW / 2;
 
-  // Connect wings smoothly into center heart
+  // Connect wings smoothly into center Shared Family Center pill (or first card in soloFallback)
+  const targetJoinY = soloFallback ? heartY + 37 : heartY + 12;
+  const joinInsetX = soloFallback ? 0 : 24;
   if (leftRootRect) {
-    linesSvg += `<path d="${connectorPath(leftRootRect.x + cardW, leftRootRect.cy, centerColX + 12, heartY + 34, style)}" stroke="${theme.accentGold}" stroke-width="2"/>`;
+    linesSvg += `<path d="${connectorPath(leftRootRect.x + cardW, leftRootRect.cy, centerColX + joinInsetX, targetJoinY, style)}" stroke="${theme.accentGold}" stroke-width="2"/>`;
   }
   if (rightRootRect) {
-    linesSvg += `<path d="${connectorPath(rightRootRect.x, rightRootRect.cy, centerColX + centerColW - 12, heartY + 34, style)}" stroke="${theme.accentGold}" stroke-width="2"/>`;
+    linesSvg += `<path d="${connectorPath(rightRootRect.x, rightRootRect.cy, centerColX + centerColW - joinInsetX, targetJoinY, style)}" stroke="${theme.accentGold}" stroke-width="2"/>`;
   }
 
   let cyCursor = heartY;
@@ -529,7 +533,7 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
 
   const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
   const legendSvg = opts.colorLens && opts.colorLens !== 'branch'
-    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 34, theme, isShire)
+    ? renderLensLegendSvg(opts.colorLens, width / 2, height - 38, theme, isShire, width)
     : '';
 
   const title = opts.customTitle?.trim() || (primarySpouse
@@ -668,8 +672,11 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
 
   const drawRolePill = (x, y, label, isHighlight = false) => {
     const pw = Math.max(52, label.length * 6.2 + 16);
+    const pillTextFill = isHighlight
+      ? (theme.isDark ? '#14201B' : '#1E2A23')
+      : theme.headerText;
     cardsSvg += `<rect x="${(x + cardW / 2 - pw / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="${pw.toFixed(1)}" height="14" rx="7" fill="${isHighlight ? theme.accentGold : theme.headerBg}" stroke="${theme.cardStroke}" stroke-width="0.7"/>
-      <text x="${(x + cardW / 2).toFixed(1)}" y="${(y - 6.2).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.2" font-weight="700" fill="${isHighlight ? '#FAF6EE' : theme.headerText}">${esc(label.toUpperCase())}</text>`;
+      <text x="${(x + cardW / 2).toFixed(1)}" y="${(y - 6.2).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.2" font-weight="700" fill="${pillTextFill}">${esc(label.toUpperCase())}</text>`;
   };
 
   // Tier 0: Grandparents
@@ -709,14 +716,21 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
       }
       anchors.set(u.person.id, { cx: x + cardW / 2, topY: y1, bottomY });
       if (u.isParents) parentsBottomAnchor = { cx: x + cardW / 2, bottomY };
-      // Connect from Grandparents -> Parents/Aunts/Uncles
-      const { father: gf, mother: gm } = getParentPair(u.person, tree.families, tree.individuals);
-      for (const gp of [gf, gm]) {
-        if (gp && anchors.has(gp.id)) {
-          const ga = anchors.get(gp.id);
-          linesSvg += `<path d="${connectorPathVertical(ga.cx, ga.bottomY, x + cardW / 2, y1 - 16, style)}"/>`;
+      // Connect from Grandparents -> Parents/Aunts/Uncles (including Maternal Grandparents via u.spouse on the Parents unit!)
+      const connectedGpIds = new Set();
+      const connectParentsOf = (member) => {
+        if (!member) return;
+        const { father: gf, mother: gm } = getParentPair(member, tree.families, tree.individuals);
+        for (const gp of [gf, gm]) {
+          if (gp && anchors.has(gp.id) && !connectedGpIds.has(gp.id)) {
+            connectedGpIds.add(gp.id);
+            const ga = anchors.get(gp.id);
+            linesSvg += `<path d="${connectorPathVertical(ga.cx, ga.bottomY, x + cardW / 2, y1 - 16, style)}"/>`;
+          }
         }
-      }
+      };
+      connectParentsOf(u.person);
+      if (u.isParents && u.spouse) connectParentsOf(u.spouse);
       x += cardW + colGap;
     }
   }

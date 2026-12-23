@@ -588,7 +588,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
     <div id="live-map-filters-panel" class="live-map-filters-panel hidden" role="dialog" aria-label="Map filters and visualization options">
       <div class="lmf-head">
         <strong>🎛️ Map Filters &amp; Visualization</strong>
-        <button type="button" class="icon-btn" id="lmf-close" aria-label="Close map filters" style="width:28px;height:28px">✕</button>
+        <button type="button" class="icon-close" id="lmf-close" aria-label="Close map filters" style="width:28px;height:28px">✕</button>
       </div>
 
       <div class="lmf-section">
@@ -777,7 +777,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
           </div>
           <div style="display:flex;align-items:center;gap:6px">
             ${isBurial ? `<a class="map-pin-link" href="${directionsUrl}" target="_blank" rel="noopener noreferrer" title="Open pilgrimage driving directions in Google Maps" style="font-size:11px;white-space:nowrap">🗺️ Directions ↗</a>` : ''}
-            <button type="button" class="icon-btn" id="lmr-close" aria-label="Close location roster" style="width:28px;height:28px">✕</button>
+            <button type="button" class="icon-close" id="lmr-close" aria-label="Close location roster" style="width:28px;height:28px">✕</button>
           </div>
         </div>
         ${bucket.count > 8 ? `<input id="lmr-search" class="studio-input" type="search" value="${esc(filterQuery)}" placeholder="Filter ${bucket.count} people in ${esc(bucket.label)}…" style="margin:6px 0 8px" />` : ''}
@@ -1325,6 +1325,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   if (!gl || !containerEl || trip?.mapTheme === 'middle-earth' || stops.length === 0) return null;
 
   let basemap = opts.basemap || 'atlas';
+  const isDark = Boolean(opts.isDark);
   let useGlobe = opts.useGlobe !== false;
   let cameraMode = opts.cameraMode || (opts.cinematicFly === false ? 'steady' : 'follow'); // 'follow' | 'steady' | 'fly'
   let photoDensity = opts.photoDensity || 'all'; // 'all' | 'stops' | 'active' | 'off'
@@ -1364,7 +1365,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   try {
     map = new gl.Map({
       container: mapDiv,
-      style: buildMapLibreStyle(basemap, false, useGlobe),
+      style: buildMapLibreStyle(basemap, isDark, useGlobe),
       center: [firstStop.lng, firstStop.lat],
       zoom: 5.5,
       minZoom: 0.85,
@@ -1387,7 +1388,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
 
   const cleanupResilience = attachMapResilience(map, mapDiv, {
     onRestore: () => {
-      map.setStyle(buildMapLibreStyle(basemap, false, useGlobe), { diff: false });
+      map.setStyle(buildMapLibreStyle(basemap, isDark, useGlobe), { diff: false });
     },
   });
 
@@ -1470,13 +1471,13 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   };
 
   const applyRouteLayers = () => {
-    applyGlobeProjection(map, useGlobe, false, basemap);
+    applyGlobeProjection(map, useGlobe, isDark, basemap);
     const data = buildRouteFeatures(
       activeLegState ? activeLegState.fromIdx : activeIdx,
       activeLegState,
       activeConvProgress
     );
-    const hi = basemap === 'satellite';
+    const hi = basemap === 'satellite' || isDark;
 
     const upsert = (srcId, fc) => {
       if (!map.getSource(srcId)) map.addSource(srcId, { type: 'geojson', data: fc });
@@ -1567,7 +1568,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
         e.stopPropagation();
         opts.onOpenPhoto?.(wp.photo, wp.stopIdx);
       });
-      const mk = new gl.Marker({ element: el, anchor: 'bottom' }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      const mk = new gl.Marker({ element: el, anchor: 'bottom', offset: [0, -14] }).setLngLat([wp.lng, wp.lat]).addTo(map);
       wayMarkers.push({ mk, el, wp });
     }
   };
@@ -1599,8 +1600,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     .setLngLat([firstStop.lng, firstStop.lat])
     .addTo(map);
 
-  // Temporary convergence flight markers
+  // Temporary convergence flight markers & 1-second picture spotlight state
   let activeConvPlaneMarkers = [];
+  let spotlightStopIdx = -1;
+  let spotlightTimer = null;
   const clearConvPlaneMarkers = () => {
     for (const m of activeConvPlaneMarkers) m.mk.remove();
     activeConvPlaneMarkers = [];
@@ -1612,6 +1615,11 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       cancelAnimationFrame(animFrameId);
       animFrameId = 0;
     }
+    if (spotlightTimer) {
+      clearTimeout(spotlightTimer);
+      spotlightTimer = null;
+    }
+    spotlightStopIdx = -1;
     activeLegState = null;
     activeConvProgress = -1;
     vehicleEl.classList.add('is-hidden');
@@ -1629,11 +1637,12 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     stopMarkers.forEach(({ el, stop }, i) => {
       const sp = plan.stopPhotos[i];
       const isCur = !activeLegState && activeConvProgress < 0 && i === activeIdx;
+      const isSpot = isCur && spotlightStopIdx === i;
       const isDone = activeLegState ? i <= activeLegState.fromIdx : i < activeIdx;
       const imgUrl = sp?.visibleOnMap ? safeImageUrl(sp.primary?.previewUrl || sp.primary?.photoUrl || sp.primary?.path || '') : '';
 
       if (imgUrl) {
-        el.className = `trip-gl-photo-pin ${isCur ? 'active' : isDone ? 'done' : ''}`;
+        el.className = `trip-gl-photo-pin ${isCur ? 'active' : isDone ? 'done' : ''}${isSpot ? ' is-photo-pause' : ''}`;
         const extra = sp.totalCount > 1 ? `<b class="trip-gl-photo-cnt">+${sp.totalCount - 1}</b>` : '';
         const modeChip = `<i class="trip-gl-photo-mode">${stop.mode?.emoji || '📍'}</i>`;
         el.title = isCur
@@ -1647,13 +1656,15 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       }
     });
 
-    // Update en-route postcard visibility & passing state
+    // Update en-route postcard visibility, passing state & 1-second pause spotlight
     wayMarkers.forEach(({ el, wp }) => {
       const match = plan.wayPhotos.find(x => x.id === wp.id);
       const vis = Boolean(match?.visibleOnMap);
       const passing = Boolean(match?.isPassing);
+      const pausedHere = Boolean(passing && activeLegState?.pausedWayId === wp.id);
       el.classList.toggle('is-hidden', !vis);
       el.classList.toggle('is-passing', passing);
+      el.classList.toggle('is-photo-pause', pausedHere);
     });
 
     if (badgeEl) {
@@ -1662,12 +1673,29 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       } else {
         const cur = stops[activeIdx];
         if (cur) {
-          badgeEl.innerHTML = `<strong>${cur.mode?.emoji || '📍'} ${esc(cur.title)}</strong>${cur.date ? `<span>${esc(cur.date)}</span>` : ''}`;
+          const spotNote = spotlightStopIdx === activeIdx ? '<span>📷 Viewing stop photo</span>' : (cur.date ? `<span>${esc(cur.date)}</span>` : '');
+          badgeEl.innerHTML = `<strong>${cur.mode?.emoji || '📍'} ${esc(cur.title)}</strong>${spotNote}`;
         }
       }
     }
 
     syncGeoSources();
+  };
+
+  const pulseStopPhoto = (idx, durationMs = 1000) => {
+    if (spotlightTimer) {
+      clearTimeout(spotlightTimer);
+      spotlightTimer = null;
+    }
+    spotlightStopIdx = idx;
+    renderMarkersAndBadge();
+    spotlightTimer = setTimeout(() => {
+      spotlightTimer = null;
+      if (spotlightStopIdx === idx) {
+        spotlightStopIdx = -1;
+        renderMarkersAndBadge();
+      }
+    }, Math.max(250, durationMs));
   };
 
   const fitAllStops = (animate = true, includeConv = showConvergence) => {
@@ -1731,9 +1759,9 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   /**
    * Smoothly glides the vehicle marker along the geodesic arc from `fromIdx` to `toIdx`
    * without zoom-out / zoom-in camera whiplash, progressively drawing the route line and
-   * highlighting any en-route photos along the way!
+   * pausing for 1 second (`photoPauseMs = 1000`) whenever encountering an en-route photo!
    */
-  const animateLeg = (fromIdx, toIdx, { durationMs = 2200, onProgress, onComplete } = {}) => {
+  const animateLeg = (fromIdx, toIdx, { durationMs = 2200, photoPauseMs = 1000, onProgress, onComplete } = {}) => {
     if (fromIdx < 0 || toIdx >= stops.length || toIdx !== fromIdx + 1) {
       focusStopCamera(toIdx, true);
       onComplete?.();
@@ -1759,6 +1787,18 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     vehicleMarker.setLngLat([fromStop.lng, fromStop.lat]);
     vehicleEl.classList.remove('is-hidden');
 
+    const legWayPhotos = (photoDensity === 'off' || photoDensity === 'stops')
+      ? []
+      : planTripMapPhotos(trip, { photoDensity: 'all', activeIdx: fromIdx }).wayPhotos
+          .filter(w => w.stopIdx === toIdx)
+          .sort((a, b) => a.routeProgress - b.routeProgress);
+    const pausedWayIds = new Set();
+    let pauseUntil = 0;
+    let pauseStartedAt = 0;
+    let pausedProgress = -1;
+    let pausedWayId = null;
+    let totalPausedMs = 0;
+
     const startZoom = map.getZoom();
     const targetCruiseZoom = cruiseZoomForMiles(toStop.milesFromPrev || 120);
     const startPitch = map.getPitch();
@@ -1769,14 +1809,40 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     const step = (nowTs) => {
       if (myToken !== animCancelToken) return;
       const now = typeof nowTs === 'number' ? nowTs : Date.now();
-      const rawT = Math.max(0, Math.min(1, (now - startTime) / dur));
-      const easedT = easeInOutCubic(rawT);
+
+      if (pauseUntil > 0) {
+        if (now < pauseUntil) {
+          animFrameId = requestAnimationFrame(step);
+          return;
+        }
+        totalPausedMs += (now - pauseStartedAt);
+        pauseUntil = 0;
+        pausedProgress = -1;
+        pausedWayId = null;
+      }
+
+      const elapsed = Math.max(0, now - startTime - totalPausedMs);
+      const rawT = Math.max(0, Math.min(1, elapsed / dur));
+      let easedT = easeInOutCubic(rawT);
+
+      if (photoPauseMs > 0 && legWayPhotos.length > 0) {
+        const hitWay = legWayPhotos.find(w => !pausedWayIds.has(w.id) && easedT >= w.routeProgress);
+        if (hitWay) {
+          pausedWayIds.add(hitWay.id);
+          easedT = hitWay.routeProgress;
+          pausedProgress = hitWay.routeProgress;
+          pausedWayId = hitWay.id;
+          pauseStartedAt = now;
+          pauseUntil = now + photoPauseMs;
+        }
+      }
+
       const pt = interpolateArcPoint(arc, easedT);
 
       vehicleMarker.setLngLat([pt.lng, pt.lat]);
-      activeLegState = { fromIdx, toIdx, progress: easedT };
+      activeLegState = { fromIdx, toIdx, progress: easedT, pausedWayId };
 
-      // Check if vehicle is currently passing an en-route photo
+      // Check if vehicle is currently passing / paused at an en-route photo
       const plan = planTripMapPhotos(trip, {
         photoDensity,
         activeIdx: fromIdx,
@@ -1804,7 +1870,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
 
       onProgress?.(easedT, pt);
 
-      if (rawT < 1) {
+      if (pauseUntil > 0 || rawT < 1) {
         animFrameId = requestAnimationFrame(step);
       } else {
         animFrameId = 0;
@@ -1933,13 +1999,13 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       if (next === basemap) return;
       basemap = next;
       syncBtns();
-      map.setStyle(buildMapLibreStyle(basemap, false, useGlobe), { diff: false });
+      map.setStyle(buildMapLibreStyle(basemap, isDark, useGlobe), { diff: false });
     });
   });
   containerEl.querySelector('[data-action="globe"]')?.addEventListener('click', () => {
     useGlobe = !useGlobe;
     syncBtns();
-    applyGlobeProjection(map, useGlobe, false, basemap);
+    applyGlobeProjection(map, useGlobe, isDark, basemap);
     map.easeTo({ pitch: useGlobe && cameraMode !== 'steady' ? 34 : 0, duration: 480 });
   });
   containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 260 }));
@@ -1953,6 +2019,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     focusStop: (idx, animate = true) => focusStopCamera(idx, animate),
     animateLeg,
     animateConvergence,
+    pulseStopPhoto,
     stopAnimation: () => {
       cancelRunningAnimation();
       renderMarkersAndBadge();

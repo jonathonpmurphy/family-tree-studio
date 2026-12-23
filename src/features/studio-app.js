@@ -202,6 +202,8 @@ const state = {
     groupBy: 'cities',
     era: 'all',
     showFlows: true,
+    shireRegion: 'all',
+    questOverlay: 'both',
   },
   lastRender: { svg: '', width: 1200, height: 800, focusPoint: { x: 600, y: 400 }, nodePositions: {} },
   healthCache: null,
@@ -541,13 +543,16 @@ function isCurrentThemeDark() {
 function applyBodyTheme() {
   if (state.customTheme) {
     const built = buildCustomTheme(state.customTheme);
-    document.body.dataset.theme = built.isDark ? 'emerald' : 'parchment';
+    const resolved = built.isDark ? 'emerald' : 'parchment';
+    document.body.dataset.theme = resolved;
+    document.documentElement.dataset.theme = resolved;
     document.body.style.setProperty('--canvas-bg-a', built.bg);
     document.body.style.setProperty('--canvas-bg-b', built.bg);
   } else {
     document.body.style.removeProperty('--canvas-bg-a');
     document.body.style.removeProperty('--canvas-bg-b');
     document.body.dataset.theme = state.theme;
+    document.documentElement.dataset.theme = state.theme;
   }
   activeLiveMap?.updateTheme(isCurrentThemeDark());
 }
@@ -759,6 +764,16 @@ function syncBrowserUrlForVault(entry, { fromPopState = false, initialBoot = fal
   } catch {}
 }
 
+function formatPetCountLabel(count) {
+  return count > 0 ? ` · ${count} ${count === 1 ? 'pet' : 'pets'}` : '';
+}
+
+function syncTreeMetaHeader(tree = state.tree) {
+  if (!tree || !els.treeMetaSub) return;
+  const petCount = (tree.pets || []).length;
+  els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people${formatPetCountLabel(petCount)}`;
+}
+
 function activateVaultEntry(entry, silent = false, navOpts = {}) {
   if (!entry || !entry.tree) return;
   const prevActiveId = state.activeVaultId;
@@ -770,6 +785,7 @@ function activateVaultEntry(entry, silent = false, navOpts = {}) {
   els.kinshipPathPill?.classList.add('hidden');
   document.body.classList.remove('tm-open');
   els.tmBar?.classList.add('hidden');
+  document.getElementById('th-close')?.click();
 
   const tree = entry.tree;
   state.activeVaultId = entry.id;
@@ -790,7 +806,7 @@ function activateVaultEntry(entry, silent = false, navOpts = {}) {
 
   const isDemo = Boolean(tree.meta.isDemo);
   const petCount = (tree.pets || []).length;
-  els.treeMetaSub.textContent = `${tree.meta.treeName} · ${tree.stats.people.toLocaleString()} people${petCount ? ` · ${petCount} pets` : ''}`;
+  syncTreeMetaHeader(tree);
   els.demoBanner.classList.toggle('hidden', !isDemo);
   closeInspector(false);
   closeMediaLightbox();
@@ -808,7 +824,7 @@ function activateVaultEntry(entry, silent = false, navOpts = {}) {
 
   if (!silent && !isDemo) {
     const mediaNote = tree.stats.media > 0 ? ` · ${tree.stats.media} media links` : '';
-    const petNote = petCount > 0 ? ` · ${petCount} pets 🐾` : '';
+    const petNote = petCount > 0 ? `${formatPetCountLabel(petCount)} 🐾` : '';
     showToast(`Loaded ${tree.stats.people.toLocaleString()} people${petNote}${mediaNote} (auto-saved in browser cache)`);
   }
 }
@@ -2028,6 +2044,92 @@ function renderActivePhotoWall() {
   hydratePrivateMediaImages(els.photoWallLayer);
 }
 
+function teardownShireMapToolbar() {
+  document.getElementById('shire-map-toolbar')?.remove();
+}
+
+function syncShireMapToolbar(rendered) {
+  if (state.view !== 'map' || !rendered?.isShire || !els.stage) {
+    teardownShireMapToolbar();
+    return;
+  }
+  const mf = state.mapFilters || {};
+  const region = mf.shireRegion || 'all';
+  const loc = ['birth', 'latest', 'all'].includes(mf.locationMode) ? mf.locationMode : 'birth';
+  const flows = mf.showFlows !== false;
+  const quest = mf.questOverlay || 'both';
+  const questLabels = {
+    both: '🗺️ All Quests',
+    bilbo: '🐉 Bilbo’s Quest',
+    fellowship: '💍 Fellowship',
+    none: '🗺️ Quests: Off',
+  };
+  const questOrder = ['both', 'bilbo', 'fellowship', 'none'];
+
+  let bar = document.getElementById('shire-map-toolbar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'shire-map-toolbar';
+    bar.className = 'shire-map-toolbar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', 'Middle-earth Atlas Controls');
+    els.stage.appendChild(bar);
+  }
+
+  bar.innerHTML = `
+    <div class="live-map-seg" role="group" aria-label="Middle-earth region zoom">
+      <button type="button" class="live-map-btn ${region === 'all' ? 'active' : ''}" data-shire-region="all" title="View all of Middle-earth">🌍 Middle-earth</button>
+      <button type="button" class="live-map-btn ${region === 'shire' ? 'active' : ''}" data-shire-region="shire" title="Zoom into The Shire, its Four Farthings, Hobbiton, Buckland & Tuckborough">🌿 The Shire</button>
+      <button type="button" class="live-map-btn ${region === 'wilderland' ? 'active' : ''}" data-shire-region="wilderland" title="Zoom into Rivendell, Misty Mountains, Mirkwood & Lonely Mountain">🏔️ Erebor</button>
+      <button type="button" class="live-map-btn ${region === 'gondor' ? 'active' : ''}" data-shire-region="gondor" title="Zoom into Rohan, Minas Tirith & Mordor">👑 Gondor</button>
+    </div>
+    <div class="live-map-seg" role="group" aria-label="Mapped Shire locations">
+      <button type="button" class="live-map-btn ${loc === 'birth' ? 'active' : ''}" data-shire-loc="birth" title="Show birthplaces across The Shire & Middle-earth">👶 Birth</button>
+      <button type="button" class="live-map-btn ${loc === 'latest' ? 'active' : ''}" data-shire-loc="latest" title="Show later residences, Grey Havens & Undying Lands">📍 Havens</button>
+      <button type="button" class="live-map-btn ${loc === 'all' ? 'active' : ''}" data-shire-loc="all" title="Show all life places and journeys">✨ All</button>
+    </div>
+    <button type="button" class="live-map-btn live-map-pill ${flows ? 'active' : ''}" id="shire-flows-btn" title="Toggle family migration arcs across Middle-earth">〰️ Paths</button>
+    <button type="button" class="live-map-btn live-map-pill ${quest !== 'none' ? 'active' : ''}" id="shire-quest-cycle-btn" title="Cycle canonical Hobbit & Fellowship quest route overlays">${questLabels[quest] || questLabels.both}</button>
+    <button type="button" class="live-map-btn live-map-pill shire-replay-cta" id="shire-replay-quests-btn" title="Open interactive Animated Quest Replay with painted watercolor scenes">▶ Replay Quests</button>
+  `;
+
+  bar.querySelectorAll('[data-shire-region]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.shireRegion || 'all';
+      if (next === (state.mapFilters?.shireRegion || 'all')) {
+        fitToViewport(true);
+        return;
+      }
+      state.mapFilters = { ...state.mapFilters, shireRegion: next };
+      renderAndFocus(true);
+    });
+  });
+
+  bar.querySelectorAll('[data-shire-loc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.shireLoc || 'birth';
+      state.mapFilters = { ...state.mapFilters, locationMode: next };
+      renderDiagram(true);
+    });
+  });
+
+  bar.querySelector('#shire-flows-btn')?.addEventListener('click', () => {
+    state.mapFilters = { ...state.mapFilters, showFlows: !(state.mapFilters?.showFlows !== false) };
+    renderDiagram(true);
+  });
+
+  bar.querySelector('#shire-quest-cycle-btn')?.addEventListener('click', () => {
+    const cur = state.mapFilters?.questOverlay || 'both';
+    const next = questOrder[(questOrder.indexOf(cur) + 1) % questOrder.length];
+    state.mapFilters = { ...state.mapFilters, questOverlay: next };
+    renderDiagram(true);
+  });
+
+  bar.querySelector('#shire-replay-quests-btn')?.addEventListener('click', () => {
+    openTripReplay();
+  });
+}
+
 function renderDiagram(preserveTransform = true, animateCamera = false) {
   if (!state.tree || !state.rootId) return;
   updateGenerationControls();
@@ -2035,6 +2137,7 @@ function renderDiagram(preserveTransform = true, animateCamera = false) {
 
   if (state.view === 'photos') {
     teardownLiveMap();
+    teardownShireMapToolbar();
     els.viewport?.classList.add('hidden');
     els.hudZoom?.classList.add('hidden');
     els.hudGenMobile?.classList.add('hidden');
@@ -2052,7 +2155,12 @@ function renderDiagram(preserveTransform = true, animateCamera = false) {
   els.transformLayer.innerHTML = rendered.svg;
 
   const usingLiveMap = syncLiveMigrationMap(rendered);
-  if (usingLiveMap) return;
+  if (usingLiveMap) {
+    teardownShireMapToolbar();
+    return;
+  }
+
+  syncShireMapToolbar(rendered);
 
   if (!preserveTransform) {
     if (rendered.preferFit) fitToViewport(animateCamera);
@@ -2070,8 +2178,9 @@ function getSafeCanvasInsets() {
   const mobile = isMobileViewport();
   const inspOpen = !els.inspector.classList.contains('hidden');
   const tmOpen = state.timeMachineActive;
+  const shireToolbarOpen = state.view === 'map' && Boolean(state.lastRender?.isShire);
   return {
-    top: mobile ? 96 : 104,
+    top: shireToolbarOpen ? (mobile ? 148 : 156) : (mobile ? 96 : 104),
     bottom: mobile
       ? (inspOpen ? Math.round(window.innerHeight * 0.48) : (tmOpen ? 140 : 86))
       : (tmOpen ? 144 : 86),
@@ -2238,6 +2347,7 @@ function closeDropdowns() {
 
 function closeInspector(rerender = true) {
   els.inspector.classList.add('hidden');
+  document.body.classList.remove('inspector-open');
   state.selectedId = null;
   syncBackdrop();
   if (rerender && state.tree) renderDiagram(true);
@@ -2859,6 +2969,7 @@ function openInspector(personId) {
   els.inspectorBody.dataset.plainText = story.plainText;
   hydratePrivateMediaImages(els.inspectorBody);
   els.inspector.classList.remove('hidden');
+  document.body.classList.add('inspector-open');
   syncBackdrop();
   requestAnimationFrame(() => ensureNodeVisible(personId));
 }
@@ -2913,6 +3024,9 @@ function openModal(title, subtitle, bodyHtml) {
     modalCleanupFn = null;
   }
   closeDropdowns();
+  if (!els.stylePanel.classList.contains('hidden')) {
+    setStylePanelOpen(false);
+  }
   els.modalTitle.textContent = title;
   els.modalSubtitle.textContent = subtitle;
   els.modalBody.innerHTML = bodyHtml;
@@ -3543,6 +3657,7 @@ function openContributionForPerson(person, extraOpts = {}) {
     showToast,
     onSaved: () => {
       syncDraftBadge();
+      syncTreeMetaHeader(state.tree);
       renderDiagram(true);
       if (state.tree?.individuals?.has(person.id)) openInspector(person.id);
     },
@@ -3574,7 +3689,7 @@ function openAncestrySync() {
     onReconciled: (reconciled) => {
       state.tree = reconciled;
       if (!reconciled.individuals.has(state.rootId)) state.rootId = reconciled.defaultRootId;
-      els.treeMetaSub.textContent = `${reconciled.meta.treeName} · ${reconciled.stats.people.toLocaleString()} people`;
+      syncTreeMetaHeader(reconciled);
       updateFamilyPulsePill();
       renderAndFocus(true);
     },
@@ -3620,8 +3735,7 @@ function openAddOrEditPerson(mode = 'add', personId = null) {
     showToast,
     onSaved: (targetId) => {
       syncDraftBadge();
-      const petCount = (state.tree.pets || []).length;
-      els.treeMetaSub.textContent = `${state.tree.meta.treeName} · ${state.tree.stats.people.toLocaleString()} people${petCount ? ` · ${petCount} pets` : ''}`;
+      syncTreeMetaHeader(state.tree);
       updateFamilyPulsePill();
       renderDiagram(true);
       if (targetId && state.tree.individuals.has(targetId)) openInspector(targetId);
@@ -4261,6 +4375,7 @@ function bindEvents() {
     const opening = els.insightsDropdown.classList.contains('hidden');
     closeDropdowns();
     if (opening) {
+      if (!els.stylePanel.classList.contains('hidden')) setStylePanelOpen(false);
       els.insightsDropdown.classList.remove('hidden');
       els.insightsBtn.setAttribute('aria-expanded', 'true');
     }
@@ -4270,6 +4385,7 @@ function bindEvents() {
     const opening = els.exportDropdown.classList.contains('hidden');
     closeDropdowns();
     if (opening) {
+      if (!els.stylePanel.classList.contains('hidden')) setStylePanelOpen(false);
       els.exportDropdown.classList.remove('hidden');
       els.exportBtn.setAttribute('aria-expanded', 'true');
     }
@@ -4368,7 +4484,7 @@ function bindEvents() {
       closeModal,
       onTracePath: (pathIds, label, focusId) => {
         if (focusId && state.tree?.individuals?.has(focusId) && state.rootId !== focusId) {
-          setRoot(focusId, false);
+          centerTreeOn(focusId, false);
         }
         setKinshipPathHighlight(pathIds, label);
         showToast(`✨ ${label}`);
@@ -4504,12 +4620,13 @@ function bindEvents() {
     return state.customTitle.trim() || `${state.view}-${displayName(root, state.maskLiving)}`;
   };
   const renderFramedPoster = () => renderChart(state.tree, state.rootId, buildRenderOptions(true));
+  const renderUnframedChartForPoster = () => renderChart(state.tree, state.rootId, { ...buildRenderOptions(true), posterFrame: false });
 
   els.exportPosterBtn?.addEventListener('click', () => {
     closeDropdowns();
-    const poster = renderFramedPoster();
+    const chartOnly = renderUnframedChartForPoster();
     const active = registry.getActive();
-    exportArchivalWallPoster(poster.svg, {
+    exportArchivalWallPoster(chartOnly.svg, {
       title: state.customTitle.trim() || active?.label || state.tree?.meta?.treeName || 'Family Tree Archive',
       subtitle: `${state.tree?.stats?.people?.toLocaleString() || 0} people · ${state.tree?.stats?.families?.toLocaleString() || 0} families · Family Tree Studio`,
       shareUrl: typeof window !== 'undefined' ? window.location.href : '',
@@ -4614,7 +4731,9 @@ function bindEvents() {
       const [fromId, toId] = String(traceBtn.dataset.traceKinship || '').split('::');
       const kp = computeKinshipPath(state.tree, fromId, toId);
       if (kp?.found) {
-        setKinshipPathHighlight(kp.pathIds, `${kp.shortBadge || kp.label} (${kp.hops} step${kp.hops === 1 ? '' : 's'})`);
+        const baseLbl = kp.shortBadge || kp.label;
+        const stepSuffix = /\bsteps?\b/i.test(baseLbl) ? '' : ` (${kp.hops} step${kp.hops === 1 ? '' : 's'})`;
+        setKinshipPathHighlight(kp.pathIds, `${baseLbl}${stepSuffix}`);
         showToast(`✨ Highlighted ${kp.label} connection path on the chart!`);
       }
       return;
@@ -4949,12 +5068,25 @@ function bindEvents() {
   window.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      closeDropdowns();
       if (isMobileViewport()) els.searchIsland.classList.add('mobile-open');
       els.searchInput.focus();
+      els.searchInput.select?.();
       return;
     }
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+    const tag = e.target?.tagName;
+    const inpType = tag === 'INPUT' ? String(e.target.type || 'text').toLowerCase() : '';
+    const isNonTextControl = tag === 'INPUT' && ['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color'].includes(inpType);
+    const isTextEditable = Boolean(
+      e.target?.isContentEditable ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      (tag === 'INPUT' && !isNonTextControl)
+    );
+    if (isTextEditable) return;
     if (getGuidedTour().isActive()) return;
+    if (document.getElementById('ws-confirm-overlay') || document.getElementById('trip-lb-backdrop')) return;
+    if (document.querySelector('.theater-overlay')) return;
     if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       if (e.repeat) return;
@@ -4972,39 +5104,47 @@ function bindEvents() {
       if (e.key === 'Escape') closeModal();
       return;
     }
+    const allowCanvasArrowPan = state.view !== 'photos' && !activeLiveMap;
     if (e.key === '+' || e.key === '=') {
       if (activeLiveMap) activeLiveMap.zoomIn();
-      else zoomAt(1.22, null, null, true);
+      else if (state.view !== 'photos') zoomAt(1.22, null, null, true);
     } else if (e.key === '-') {
       if (activeLiveMap) activeLiveMap.zoomOut();
-      else zoomAt(1 / 1.22, null, null, true);
+      else if (state.view !== 'photos') zoomAt(1 / 1.22, null, null, true);
     } else if (e.key === '0') {
       if (activeLiveMap) activeLiveMap.fitAll();
-      else fitToViewport(true);
+      else if (state.view !== 'photos') fitToViewport(true);
     } else if (e.key.toLowerCase() === 'r') {
       if (activeLiveMap) activeLiveMap.fitAll();
-      else focusOnRoot(true);
+      else if (state.view !== 'photos') focusOnRoot(true);
     } else if (e.key.toLowerCase() === 'o') {
-      e.preventDefault();
-      rotateTreeOrientation();
-    } else if (e.key === 'ArrowDown') {
+      if (state.view !== 'photos' && !activeLiveMap) {
+        e.preventDefault();
+        rotateTreeOrientation();
+      }
+    } else if (e.key === 'ArrowDown' && allowCanvasArrowPan) {
       e.preventDefault();
       state.ty -= 104;
       applyTransform(true);
-    } else if (e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowUp' && allowCanvasArrowPan) {
       e.preventDefault();
       state.ty += 104;
       applyTransform(true);
-    } else if (e.key === 'ArrowRight') {
+    } else if (e.key === 'ArrowRight' && allowCanvasArrowPan) {
       e.preventDefault();
       state.tx -= 104;
       applyTransform(true);
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === 'ArrowLeft' && allowCanvasArrowPan) {
       e.preventDefault();
       state.tx += 104;
       applyTransform(true);
-    } else if (e.key === '/') { e.preventDefault(); els.searchInput.focus(); }
-    else if (e.key === '?') {
+    } else if (e.key === '/') {
+      e.preventDefault();
+      closeDropdowns();
+      if (isMobileViewport()) els.searchIsland.classList.add('mobile-open');
+      els.searchInput.focus();
+      els.searchInput.select?.();
+    } else if (e.key === '?') {
       e.preventDefault();
       closeDropdowns();
       closeInspector(false);
@@ -5012,9 +5152,30 @@ function bindEvents() {
       getGuidedTour().start('welcome');
     } else if (e.key === 'Escape') {
       if (activeLightbox) { closeMediaLightbox(); return; }
-      closeModal();
-      closeDropdowns();
-      setStylePanelOpen(false);
+      if (!els.modalBackdrop.classList.contains('hidden')) { closeModal(); return; }
+      if (!els.stylePanel.classList.contains('hidden')) { setStylePanelOpen(false); return; }
+      const hasDropdownOpen = !els.insightsDropdown.classList.contains('hidden')
+        || !els.exportDropdown.classList.contains('hidden')
+        || Boolean(els.moreViewsMenu && !els.moreViewsMenu.classList.contains('hidden'));
+      if (hasDropdownOpen) { closeDropdowns(); return; }
+      const mapFiltersPanel = document.getElementById('live-map-filters-panel');
+      if (mapFiltersPanel && !mapFiltersPanel.classList.contains('hidden')) {
+        document.getElementById('lmf-close')?.click();
+        return;
+      }
+      const mapRosterPanel = document.getElementById('live-map-roster');
+      if (mapRosterPanel && !mapRosterPanel.classList.contains('hidden')) {
+        document.getElementById('lmr-close')?.click();
+        return;
+      }
+      if (els.searchIsland.classList.contains('mobile-open')) {
+        els.searchIsland.classList.remove('mobile-open');
+        els.searchResults.classList.add('hidden');
+        return;
+      }
+      if (!els.inspector.classList.contains('hidden')) {
+        closeInspector(true);
+      }
     }
   });
 

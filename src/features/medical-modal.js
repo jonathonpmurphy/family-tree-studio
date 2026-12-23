@@ -114,7 +114,7 @@ export function renderMedicalHistoryModal({
 
     const condChips = card.stats.recurringConditions.length > 0
       ? card.stats.recurringConditions.map(c =>
-          `<span class="sev-pill sev-warn" title="${esc(c.relatives.join(', '))}">${esc(c.label)} (${c.count})</span>`
+          `<span class="sev-pill sev-warning" title="${esc(c.relatives.join(', '))}">${esc(c.label)} (${c.count})</span>`
         ).join('')
       : `<span class="sev-pill sev-info">No recurring conditions flagged yet</span>`;
 

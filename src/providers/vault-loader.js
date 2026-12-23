@@ -101,6 +101,25 @@ export function loadVaultFromBundle(bundle, sourceUrl = '') {
     tree.defaultRootId = manifest.defaultRootId;
   }
   applyVaultSidecars(tree, { manifest, ...(bundle.sidecars || {}) });
+  if (sourceUrl) {
+    const cleanBase = normalizeVaultBaseUrl(sourceUrl);
+    for (const pt of tree.pets || []) {
+      if (pt && pt.photoPath && !pt.photoUrl && !pt.photoDataUrl) {
+        pt.photoUrl = joinUrl(cleanBase, pt.photoPath);
+      }
+    }
+    for (const tr of tree.trips || []) {
+      for (const st of tr?.stops || []) {
+        for (const ph of st?.photos || []) {
+          if (ph?.path && !ph.photoUrl && !ph.previewUrl) {
+            const resolved = joinUrl(cleanBase, ph.path);
+            ph.photoUrl = resolved;
+            ph.previewUrl = resolved;
+          }
+        }
+      }
+    }
+  }
 
   const faviconDataUrl = bundle?.faviconDataUrl || manifest.faviconDataUrl || '';
   if (faviconDataUrl) tree.meta.faviconDataUrl = faviconDataUrl;

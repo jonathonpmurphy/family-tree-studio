@@ -209,8 +209,8 @@ export function openPersonEditorModal({
           <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
             <div style="font-size:11.5px;color:var(--ink-secondary)">Connect <strong>${esc(anchorPerson.name)}</strong> to someone already in this tree, remove an accidental link, or merge a duplicate profile without losing any stories or photos.</div>
             <div class="kinship-grid">
-              <select id="pe-link-target" class="studio-select"></select>
-              <select id="pe-link-type" class="studio-select">
+              <select id="pe-link-target" class="studio-input"></select>
+              <select id="pe-link-type" class="studio-input">
                 <option value="spouse">Link as Spouse / Partner</option>
                 <option value="parent">Selected Person is Parent</option>
                 <option value="child">Selected Person is Child</option>

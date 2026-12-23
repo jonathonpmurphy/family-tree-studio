@@ -114,13 +114,17 @@ export function buildArchivalWallPosterSvg(chartSvg, opts = {}) {
     ? `<g transform="translate(${W / 2 - 30}, 86) scale(2.5)" color="${forest}">${crest.svg}</g>`
     : '';
 
+  const maxTitleW = W - padX * 2 - 40;
+  const estTitleW = String(title || '').length * 40;
+  const titleFontSize = estTitleW > maxTitleW ? Math.max(38, Math.floor((maxTitleW / Math.max(1, String(title || '').length)) * 1.72)) : 70;
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
   <rect width="${W}" height="${H}" fill="${bg}"/>
   <rect x="48" y="48" width="${W - 96}" height="${H - 96}" rx="18" fill="none" stroke="${gold}" stroke-width="4" stroke-opacity="0.72"/>
   <rect x="68" y="68" width="${W - 136}" height="${H - 136}" rx="12" fill="none" stroke="${gold}" stroke-width="1.8" stroke-opacity="0.42"/>
   ${crestMarkup}
-  <text x="${W / 2}" y="206" text-anchor="middle" font-family="Georgia, 'Newsreader', serif" font-size="70" font-weight="700" fill="${ink}" letter-spacing="0.5">${escXml(title)}</text>
+  <text x="${W / 2}" y="206" text-anchor="middle" font-family="Georgia, 'Newsreader', serif" font-size="${titleFontSize}" font-weight="700" fill="${ink}" letter-spacing="0.5">${escXml(title)}</text>
   <text x="${W / 2}" y="256" text-anchor="middle" font-family="system-ui, 'Plus Jakarta Sans', sans-serif" font-size="26" font-weight="500" fill="${muted}" letter-spacing="1.4">${escXml(subtitle.toUpperCase())}</text>
   <line x1="${W / 2 - 220}" y1="286" x2="${W / 2 + 220}" y2="286" stroke="${gold}" stroke-width="2.2" stroke-opacity="0.65"/>
   ${cleanChart}
@@ -140,6 +144,40 @@ export function exportArchivalWallPoster(chartSvg, opts = {}) {
   return posterSvg;
 }
 
+async function inlineSvgImageHrefs(svgString) {
+  if (!svgString || typeof fetch !== 'function') return svgString;
+  const hrefRe = /(<image\b[^>]*?\bhref=")([^"]+)(")/gi;
+  const uniqueUrls = new Set();
+  let m;
+  while ((m = hrefRe.exec(svgString)) !== null) {
+    const raw = m[2].replace(/&amp;/g, '&');
+    if (raw && !raw.startsWith('data:')) uniqueUrls.add(m[2]);
+  }
+  if (uniqueUrls.size === 0) return svgString;
+
+  const replacements = new Map();
+  await Promise.all([...uniqueUrls].map(async (escapedUrl) => {
+    try {
+      const cleanUrl = escapedUrl.replace(/&amp;/g, '&');
+      const res = await fetch(cleanUrl);
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const dataUrl = await new Promise((resolve) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = () => resolve('');
+        fr.readAsDataURL(blob);
+      });
+      if (dataUrl.startsWith('data:')) replacements.set(escapedUrl, dataUrl);
+    } catch {}
+  }));
+
+  if (replacements.size === 0) return svgString;
+  return svgString.replace(hrefRe, (full, pre, href, post) => {
+    return replacements.has(href) ? `${pre}${replacements.get(href)}${post}` : full;
+  });
+}
+
 /**
  * Rasterize SVG onto an offscreen HiDPI canvas for a sharp, print-ready PNG.
  */
@@ -150,7 +188,8 @@ export async function exportPng(svgString, width, height, baseTitle) {
   const outW = Math.round(width * scale);
   const outH = Math.round(height * scale);
 
-  const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const selfContainedSvg = await inlineSvgImageHrefs(svgString);
+  const svgBlob = new Blob([selfContainedSvg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
 
   try {
@@ -160,6 +199,9 @@ export async function exportPng(svgString, width, height, baseTitle) {
       i.onerror = () => reject(new Error('Could not rasterize SVG to PNG'));
       i.src = url;
     });
+    if (typeof img.decode === 'function') {
+      await img.decode().catch(() => {});
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = outW;

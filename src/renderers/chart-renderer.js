@@ -19,7 +19,7 @@ import {
   renderWorldAtlasSvgLayer,
   haversineMiles,
 } from '../core/geo-atlas.js';
-import { renderMiddleEarthAtlasSvg } from './middle-earth-atlas.js';
+import { renderMiddleEarthAtlasSvg, projectMiddleEarthPoint, MIDDLE_EARTH_REGIONS } from './middle-earth-atlas.js';
 import { resolvePersonLens, getLensLegend, getHeritageOrigin } from '../core/chart-lenses.js';
 import {
   renderTimelineChart,
@@ -439,7 +439,7 @@ function getPrimaryMarriageYear(person, families) {
   return best;
 }
 
-function formatCardLifeLine(person, opts) {
+function formatCardLifeLine(person, opts, maxCh = 28) {
   const masked = opts.maskLiving && person.isLiving;
   if (masked) return 'Living';
   const bY = person.birth?.date?.year ?? null;
@@ -451,17 +451,35 @@ function formatCardLifeLine(person, opts) {
     bits.push(`m. ${mY}`);
     if (dY) bits.push(`d. ${dY}`);
     else if (person.isLiving) bits.push('Living');
-    return bits.join(' · ');
+    const full = bits.join(' · ');
+    if (full.length <= maxCh) return full;
+    if (bY && dY) {
+      const compactWithM = `${bY}–${dY} · m. ${mY}`;
+      return compactWithM.length <= maxCh ? compactWithM : `${bY}–${dY}`;
+    }
+    if (bY && person.isLiving) {
+      const compactLiv = `b. ${bY} · m. ${mY}`;
+      return compactLiv.length <= maxCh ? compactLiv : `b. ${bY}`;
+    }
+    return full;
   }
-  return formatLifespan(person, opts.maskLiving);
+  const base = formatLifespan(person, opts.maskLiving);
+  if (base.length <= maxCh) return base;
+  if (bY && dY) return `${bY}–${dY}`;
+  if (bY) return `b. ${bY}`;
+  if (dY) return `d. ${dY}`;
+  return base;
 }
 
 function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, maskLiving, useFlagFallback = false) {
   const photo = !maskLiving && person?.photoDataUrl ? person.photoDataUrl : null;
+  const monogramBase = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}" stroke="${accent}" stroke-opacity="${isRoot ? '0.6' : '0.32'}" stroke-width="${isRoot ? '1.5' : '1'}"/>
+  <text x="${cx}" y="${cy + (r >= 16 ? 5 : 3.8)}" text-anchor="middle" class="poster-title" font-size="${r >= 16 ? 13.5 : 10.5}" font-weight="700" fill="${accent}">${esc(initials)}</text>`;
   if (photo) {
     const cid = `avc_${++avatarClipSeq}`;
-    return `<defs><clipPath id="${cid}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
-    <image href="${photo}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+    return `${monogramBase}
+    <defs><clipPath id="${cid}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
+    <image href="${esc(photo)}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${accent}" stroke-opacity="${isRoot ? '0.85' : '0.45'}" stroke-width="${isRoot ? '1.8' : '1.2'}"/>`;
   }
   const flagCode = useFlagFallback && !maskLiving ? person?.origin?.countryCode : null;
@@ -475,8 +493,7 @@ function renderAvatarCircle(cx, cy, r, person, initials, accent, tint, isRoot, m
     </g>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${accent}" stroke-opacity="${isRoot ? '0.8' : '0.42'}" stroke-width="${isRoot ? '1.7' : '1.15'}"/>`;
   }
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${tint}" stroke="${accent}" stroke-opacity="${isRoot ? '0.6' : '0.32'}" stroke-width="${isRoot ? '1.5' : '1'}"/>
-  <text x="${cx}" y="${cy + (r >= 16 ? 5 : 3.8)}" text-anchor="middle" class="poster-title" font-size="${r >= 16 ? 13.5 : 10.5}" font-weight="700" fill="${accent}">${esc(initials)}</text>`;
+  return monogramBase;
 }
 
 function birthYearOf(p) {
@@ -501,16 +518,14 @@ function renderPetCompanionTile(pet, ownerId, x, y, w, h, theme) {
   const textLeft = avCx + avR + 9;
   const maxSubCh = Math.max(14, Math.floor((w - (textLeft - x) - 10) / 5.4));
 
-  let avSvg = '';
+  let avSvg = `<circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.3"/>
+    <text x="${avCx.toFixed(1)}" y="${(avCy + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🐾</text>`;
   const petPhoto = pet.photoDataUrl || (pet.photoUrl && !/\/api\/vaults\//.test(pet.photoUrl) ? pet.photoUrl : '');
   if (petPhoto) {
     const cid = `petClip_${++avatarClipSeq}`;
-    avSvg = `<defs><clipPath id="${cid}"><circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}"/></clipPath></defs>
+    avSvg += `<defs><clipPath id="${cid}"><circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}"/></clipPath></defs>
       <image href="${esc(petPhoto)}" x="${(avCx - avR).toFixed(1)}" y="${(avCy - avR).toFixed(1)}" width="${(avR * 2).toFixed(1)}" height="${(avR * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
       <circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}" fill="none" stroke="${theme.accentGold}" stroke-width="1.5"/>`;
-  } else {
-    avSvg = `<circle cx="${avCx.toFixed(1)}" cy="${avCy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.3"/>
-      <text x="${avCx.toFixed(1)}" y="${(avCy + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🐾</text>`;
   }
 
   return `<g class="pet-tree-node" data-pet-tile="1" data-pet-id="${esc(pet.id || pet.name || '')}" data-pet-owner="${esc(ownerId || '')}" style="cursor:pointer" filter="url(#cardShadow)">
@@ -526,28 +541,67 @@ function renderPetCompanionTile(pet, ownerId, x, y, w, h, theme) {
 
 /**
  * Renders a compact floating SVG legend pill at the bottom of a chart when a Smart Color Lens is active.
+ * Wraps gracefully onto multiple rows and clamps inside [16, canvasW - 16] so narrow/mobile charts never clip!
  */
-function renderLensLegendSvg(lens, centerX, centerY, theme, isShire = false) {
+function renderLensLegendSvg(lens, centerX, centerY, theme, isShire = false, svgWidth = 0) {
   const entries = getLensLegend(lens, { isDark: Boolean(theme.isDark), isShire });
   if (!entries.length) return '';
   const lensTitles = { heritage: 'Heritage Lens:', gaps: 'Research Gaps:', stories: 'Stories & Voices:' };
   const heading = lensTitles[lens] || 'Color Lens:';
-  const itemWidths = entries.map(e => Math.max(76, e.label.length * 6.0 + 26));
-  const headingW = heading.length * 6.2 + 14;
-  const totalW = Math.min(920, headingW + itemWidths.reduce((a, b) => a + b, 0) + 28);
-  const startX = centerX - totalW / 2;
-  const topY = centerY - 14;
+  const canvasW = svgWidth > 0 ? svgWidth : Math.max(360, centerX * 2);
+  const maxBoxW = Math.max(260, Math.min(440, canvasW - 32));
 
-  let itemsSvg = `<text x="${(startX + 14).toFixed(1)}" y="${(centerY + 3.5).toFixed(1)}" class="poster-ui" font-size="10.2" font-weight="700" fill="${theme.textPrimary}">${esc(heading)}</text>`;
-  let cx = startX + 14 + headingW;
-  entries.forEach((e, idx) => {
-    itemsSvg += `<circle cx="${(cx + 5).toFixed(1)}" cy="${centerY.toFixed(1)}" r="5" fill="${e.fill}" stroke="${e.accent}" stroke-width="1.4"/>
-      <text x="${(cx + 15).toFixed(1)}" y="${(centerY + 3.5).toFixed(1)}" class="poster-ui" font-size="10" font-weight="600" fill="${theme.textSecondary}">${esc(e.label)}</text>`;
-    cx += itemWidths[idx];
+  const headingW = heading.length * 6.0 + 12;
+  const tokens = [
+    { kind: 'heading', text: heading, w: headingW },
+    ...entries.map(e => ({
+      kind: 'entry',
+      entry: e,
+      label: truncate(e.label, 26),
+      w: Math.max(66, Math.min(maxBoxW - 28, truncate(e.label, 26).length * 5.8 + 24)),
+    })),
+  ];
+
+  const rows = [];
+  let curRow = [];
+  let curW = 0;
+  const innerMaxW = maxBoxW - 28;
+  for (const tok of tokens) {
+    if (curRow.length > 0 && curW + tok.w > innerMaxW) {
+      rows.push({ items: curRow, width: curW });
+      curRow = [tok];
+      curW = tok.w;
+    } else {
+      curRow.push(tok);
+      curW += tok.w;
+    }
+  }
+  if (curRow.length > 0) rows.push({ items: curRow, width: curW });
+
+  const widestRow = Math.max(...rows.map(r => r.width));
+  const boxW = Math.min(maxBoxW, Math.max(220, widestRow + 28));
+  const rowH = 18;
+  const boxH = rows.length === 1 ? 28 : (12 + rows.length * rowH);
+  const startX = Math.max(16, Math.min(canvasW - boxW - 16, centerX - boxW / 2));
+  const topY = centerY - boxH / 2;
+
+  let itemsSvg = '';
+  rows.forEach((row, rIdx) => {
+    const ry = rows.length === 1 ? centerY : (topY + 14 + rIdx * rowH);
+    let cx = startX + (boxW - row.width) / 2;
+    for (const item of row.items) {
+      if (item.kind === 'heading') {
+        itemsSvg += `<text x="${cx.toFixed(1)}" y="${(ry + 3.5).toFixed(1)}" class="poster-ui" font-size="10" font-weight="700" fill="${theme.textPrimary}">${esc(item.text)}</text>`;
+      } else {
+        itemsSvg += `<circle cx="${(cx + 5).toFixed(1)}" cy="${ry.toFixed(1)}" r="4.8" fill="${item.entry.fill}" stroke="${item.entry.accent}" stroke-width="1.35"/>
+          <text x="${(cx + 14).toFixed(1)}" y="${(ry + 3.5).toFixed(1)}" class="poster-ui" font-size="9.6" font-weight="600" fill="${theme.textSecondary}">${esc(item.label)}</text>`;
+      }
+      cx += item.w;
+    }
   });
 
   return `<g class="lens-legend-pill">
-    <rect x="${startX.toFixed(1)}" y="${topY.toFixed(1)}" width="${totalW.toFixed(1)}" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.94" stroke="${theme.cardStroke}" stroke-width="1"/>
+    <rect x="${startX.toFixed(1)}" y="${topY.toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="${Math.min(14, Math.round(boxH / 2))}" fill="${theme.cardBg}" fill-opacity="0.95" stroke="${theme.cardStroke}" stroke-width="1"/>
     ${itemsSvg}
   </g>`;
 }
@@ -657,8 +711,20 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const avCx = x + 14 + avR;
     const avCy = y + h / 2;
     const textLeft = avCx + avR + 12;
-    const maxTextW = w - (textLeft - x) - 14;
-    const maxNameCh = Math.max(12, Math.floor(maxTextW / 8.0));
+    const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
+    const petsRenderedExternally = Boolean(opts.petTilesExternalIds && opts.petTilesExternalIds.has(person.id));
+    const sibCount = opts.showSiblingPills && !masked && h >= 66 ? countSiblingsFor(opts._families, person) : 0;
+    const hasTopRightAge = Boolean(tmInfo && !masked && tmInfo.status === 'alive');
+    const hasTopRightSrc = Boolean(opts.showSources && !masked && h >= 68);
+    const hasTopRightSib = Boolean(sibCount > 0 && !opts.showSources && !tmInfo);
+    const hasBottomRightPets = Boolean(opts.showPets !== false && !petsRenderedExternally && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources && !tmInfo);
+
+    const topBadgeReserve = hasTopRightAge ? 52 : (hasTopRightSrc ? 46 : (hasTopRightSib ? 44 : 0));
+    const botBadgeReserve = hasBottomRightPets ? 86 : 0;
+
+    const maxTextW = w - (textLeft - x) - 12;
+    const maxNameCh = Math.max(11, Math.floor((maxTextW - topBadgeReserve) / 7.9));
+    const maxLifeCh = Math.max(14, Math.floor(maxTextW / 5.45));
 
     content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving, flagInAvatar);
 
@@ -667,12 +733,13 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     rows.push({ type: 'name', text: truncate(name, maxNameCh) });
 
     if (opts.showDates) {
-      const life = formatCardLifeLine(person, opts);
+      const life = formatCardLifeLine(person, opts, maxLifeCh);
       if (life) rows.push({ type: 'life', text: life });
     }
 
+    const placeMaxCh = Math.max(12, Math.floor((maxTextW - botBadgeReserve) / 5.7));
     if (opts.showPlaces && !masked) {
-      const pl = compactPlace(person.birth?.place || person.death?.place || '', Math.max(18, Math.floor(maxTextW / 5.7)));
+      const pl = compactPlace(person.birth?.place || person.death?.place || '', placeMaxCh);
       if (pl) rows.push({ type: 'place', text: pl, flag: inlinePlaceFlag });
       else if (showFlag && person.origin?.countryName) {
         rows.push({ type: 'place', text: person.origin.countryName, flag: inlinePlaceFlag });
@@ -686,10 +753,10 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
 
     for (const r of rows) {
       if (r.type === 'name') {
-        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-title" font-size="15.2" font-weight="700" fill="${theme.textPrimary}">${esc(r.text)}</text>`;
+        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-title" font-size="15.0" font-weight="700" fill="${theme.textPrimary}">${esc(r.text)}</text>`;
         curY += 18;
       } else if (r.type === 'life') {
-        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.8" font-weight="500" fill="${theme.textSecondary}">${esc(truncate(r.text, Math.max(16, Math.floor(maxTextW / 5.4))))}</text>`;
+        content += `<text x="${textLeft}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.8" font-weight="500" fill="${theme.textSecondary}">${esc(truncate(r.text, maxLifeCh))}</text>`;
         curY += 16;
       } else if (r.type === 'place') {
         let px = textLeft;
@@ -697,23 +764,25 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
           content += renderSvgFlag(person.origin?.countryCode, px, curY - 9, 15, 10);
           px += 19;
         }
-        content += `<text x="${px}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.5" fill="${theme.textMuted}">${esc(truncate(r.text, Math.max(14, Math.floor((w - (px - x) - 10) / 5.6))))}</text>`;
+        const availPlaceW = Math.max(54, w - (px - x) - 10 - botBadgeReserve);
+        content += `<text x="${px}" y="${curY.toFixed(1)}" class="poster-ui" font-size="10.5" fill="${theme.textMuted}">${esc(truncate(r.text, Math.max(10, Math.floor(availPlaceW / 5.6))))}</text>`;
       }
     }
 
     // Source badge (optional)
-    if (opts.showSources && !masked && h >= 68) {
+    if (hasTopRightSrc) {
       const hasSrc = person.citationCount > 0;
       const badgeTxt = hasSrc ? `${person.citationCount} src` : 'no src';
-      const bx = x + w - 48;
+      const bx = x + w - 48 - (hasTopRightAge ? 50 : 0);
       const by = y + 8;
-      content += `<rect x="${bx}" y="${by}" width="40" height="15" rx="7.5" fill="${hasSrc ? 'rgba(25,107,74,0.14)' : 'rgba(180,100,16,0.16)'}"/>
-      <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${hasSrc ? '#196B4A' : '#A45E10'}">${badgeTxt}</text>`;
+      const srcTextCol = theme.isDark
+        ? (hasSrc ? '#6EE7B7' : '#FCD34D')
+        : (hasSrc ? '#196B4A' : '#A45E10');
+      content += `<rect x="${bx}" y="${by}" width="40" height="15" rx="7.5" fill="${hasSrc ? 'rgba(25,107,74,0.20)' : 'rgba(180,100,16,0.22)'}"/>
+      <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${srcTextCol}">${badgeTxt}</text>`;
     }
 
     // Time Machine Live Age Badge (overrides top-right corner when scrubbing a year!)
-    const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
-    const petsRenderedExternally = Boolean(opts.petTilesExternalIds && opts.petTilesExternalIds.has(person.id));
     if (tmInfo && !masked) {
       if (tmInfo.status === 'alive') {
         const label = tmInfo.age !== null ? `Age ${tmInfo.age}` : 'Alive';
@@ -722,19 +791,20 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         content += `<rect x="${bx}" y="${by}" width="46" height="16" rx="8" fill="#1E4237"/>
         <text x="${bx + 23}" y="${by + 11}" text-anchor="middle" class="poster-mono" font-size="8.5" font-weight="700" fill="#F9F6EE">${label}</text>`;
       }
-    } else if (opts.showPets !== false && !petsRenderedExternally && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources) {
+    } else if (hasBottomRightPets) {
       const petsToDraw = person.pets.slice(0, 2);
       const extraCount = person.pets.length - petsToDraw.length;
       const firstPet = petsToDraw[0];
-      const hasAnyPetPhoto = petsToDraw.some(pt => Boolean(pt.photoDataUrl));
+      const resolvePetImg = (pt) => pt.photoDataUrl || (pt.photoUrl && !/\/api\/vaults\//.test(pt.photoUrl) ? pt.photoUrl : '');
+      const hasAnyPetPhoto = petsToDraw.some(pt => Boolean(resolvePetImg(pt)));
       const pillLabel = petsToDraw.length === 1
-        ? truncate(firstPet.name || 'Pet', 11)
-        : (extraCount > 0 ? `${truncate(firstPet.name || 'Pet', 7)} +${petsToDraw.length - 1 + extraCount}` : `${petsToDraw.length} pets`);
+        ? truncate(firstPet.name || 'Pet', 13)
+        : (extraCount > 0 ? `${truncate(firstPet.name || 'Pet', 8)} +${petsToDraw.length - 1 + extraCount}` : `${petsToDraw.length} pets`);
 
       if (hasAnyPetPhoto) {
         const avR = 11.5;
         const avStackW = petsToDraw.length === 1 ? avR * 2 : avR * 2 + 14;
-        const labelW = Math.min(72, Math.max(38, pillLabel.length * 5.2 + 12));
+        const labelW = Math.min(82, Math.max(38, pillLabel.length * 5.2 + 12));
         const chipW = avStackW + labelW + 6;
         const chipH = 22;
         const bx = x + w - chipW - 5;
@@ -744,14 +814,13 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         petsToDraw.forEach((pt, pidx) => {
           const pcx = bx + avR + pidx * 14;
           const pcy = by + chipH / 2;
-          if (pt.photoDataUrl) {
+          const pPhoto = resolvePetImg(pt);
+          petAvs += `<circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.2"/>
+            <text x="${pcx.toFixed(1)}" y="${(pcy + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5">🐾</text>`;
+          if (pPhoto) {
             const pClip = `petClip_${++avatarClipSeq}`;
             petAvs += `<defs><clipPath id="${pClip}"><circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(avR - 1).toFixed(1)}"/></clipPath></defs>
-              <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.3"/>
-              <image href="${esc(pt.photoDataUrl)}" x="${(pcx - avR + 1).toFixed(1)}" y="${(pcy - avR + 1).toFixed(1)}" width="${((avR - 1) * 2).toFixed(1)}" height="${((avR - 1) * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pClip})"/>`;
-          } else {
-            petAvs += `<circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${avR.toFixed(1)}" fill="${theme.headerBg}" stroke="${theme.accentGold}" stroke-width="1.2"/>
-              <text x="${pcx.toFixed(1)}" y="${(pcy + 3.5).toFixed(1)}" text-anchor="middle" font-size="9.5">🐾</text>`;
+              <image href="${esc(pPhoto)}" x="${(pcx - avR + 1).toFixed(1)}" y="${(pcy - avR + 1).toFixed(1)}" width="${((avR - 1) * 2).toFixed(1)}" height="${((avR - 1) * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pClip})"/>`;
           }
         });
 
@@ -774,8 +843,7 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     }
 
     // Inline +N Siblings Quick Pill on Pedigree / Hourglass cards (so sisters/brothers/aunts/uncles are 1 click away!)
-    const sibCount = opts.showSiblingPills && !masked && h >= 66 ? countSiblingsFor(opts._families, person) : 0;
-    if (sibCount > 0 && !opts.showSources && !tmInfo) {
+    if (hasTopRightSib) {
       const sibTxt = `+${sibCount} sib`;
       const sw = Math.max(40, sibTxt.length * 5.5 + 12);
       const sx = x + w - sw - 6;
@@ -1123,11 +1191,25 @@ function renderPedigreeVertical(tree, rootId, opts, theme) {
   let body = '';
   if (opts.showHeaders) {
     for (let g = 0; g <= maxGen; g++) {
+      const start = Math.pow(2, g);
+      const count = Math.pow(2, g);
+      let rowMinX = Infinity;
+      for (let i = 0; i < count; i++) {
+        if (nodes.get(start + i)) {
+          const r = pos.get(start + i);
+          if (r && r.x < rowMinX) rowMinX = r.x;
+        }
+      }
+      if (!Number.isFinite(rowMinX)) {
+        const fallbackRect = pos.get(start);
+        rowMinX = fallbackRect ? fallbackRect.x : 168;
+      }
+      const pillX = Math.max(28, rowMinX - 140);
       const y = topOffset + g * (cardH + rowGap) + cardH / 2 - 13;
       const label = generationLabel(g);
       body += `<g>
-        <rect x="28" y="${y.toFixed(1)}" width="124" height="26" rx="13" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="1"/>
-        <text x="90" y="${(y + 16.5).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="10" font-weight="600" letter-spacing="0.3" fill="${theme.headerText}">${esc(truncate(label, 18))}</text>
+        <rect x="${pillX.toFixed(1)}" y="${y.toFixed(1)}" width="124" height="26" rx="13" fill="${theme.headerBg}" stroke="${theme.headerStroke}" stroke-width="1"/>
+        <text x="${(pillX + 62).toFixed(1)}" y="${(y + 16.5).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="10" font-weight="600" letter-spacing="0.3" fill="${theme.headerText}">${esc(truncate(label, 18))}</text>
       </g>`;
     }
   }
@@ -1391,18 +1473,23 @@ function renderFanChart(tree, rootId, opts, theme) {
               </g>`;
 
             const fSize = g === 1 ? 13 : g === 2 ? 11.5 : g === 3 ? 10.2 : 8.9;
-            const textArcLen = (step * Math.PI / 180) * rTxt;
-            const maxCh = Math.max(9, Math.floor(textArcLen / (fSize * 0.63)));
+            const textArcLen = Math.max(24, (step * Math.PI / 180) * rTxt - 12);
+            const maxCh = Math.max(8, Math.floor(textArcLen / (fSize * 0.63)));
+            const lifeFont = Math.max(7.8, fSize - 2);
+            const maxLifeCh = Math.max(8, Math.floor(textArcLen / (lifeFont * 0.58)));
             wedgesSvg += `<g transform="translate(${txtPos.x.toFixed(1)}, ${txtPos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
               <text x="0" y="${life ? -2.5 : 3.5}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
-              ${life ? `<text x="0" y="9.8" text-anchor="middle" class="poster-ui" font-size="${Math.max(7.8, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
+              ${life ? `<text x="0" y="9.8" text-anchor="middle" class="poster-ui" font-size="${lifeFont}" fill="${subFill}">${esc(truncate(life, maxLifeCh))}</text>` : ''}
             </g>`;
           } else {
             const fSize = g === 1 ? 14 : g === 2 ? 12.2 : g === 3 ? 10.8 : 9.6;
-            const maxCh = Math.max(10, Math.floor(arcLen / (fSize * 0.62)));
+            const usableArc = Math.max(28, arcLen - 12);
+            const maxCh = Math.max(8, Math.floor(usableArc / (fSize * 0.62)));
+            const lifeFont = Math.max(8.2, fSize - 2);
+            const maxLifeCh = Math.max(8, Math.floor(usableArc / (lifeFont * 0.58)));
             wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
               <text x="0" y="${life ? -3 : 4}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="700" fill="${textFill}">${esc(truncate(name, maxCh))}</text>
-              ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${Math.max(8.2, fSize - 2)}" fill="${subFill}">${esc(life)}</text>` : ''}
+              ${life ? `<text x="0" y="11" text-anchor="middle" class="poster-ui" font-size="${lifeFont}" fill="${subFill}">${esc(truncate(life, maxLifeCh))}</text>` : ''}
             </g>`;
           }
         } else {
@@ -1411,8 +1498,12 @@ function renderFanChart(tree, rootId, opts, theme) {
           if (norm > 90 && norm < 270) rot += 180;
 
           const fSize = g <= 5 ? 9.6 : g === 6 ? 8.1 : g === 7 ? 6.7 : 5.5;
-          const maxCh = Math.max(10, Math.floor((r1 - r0 - 10) / (fSize * 0.56)));
-          const label = g <= 6 && life ? `${truncate(name, maxCh - 7)} (${life.replace(/\s+/g, '')})` : truncate(name, maxCh);
+          const maxCh = Math.max(10, Math.floor((r1 - r0 - 12) / (fSize * 0.58)));
+          const compactLife = life ? life.replace(/\s+/g, '') : '';
+          const lifeSuffix = g <= 6 && compactLife ? ` (${compactLife})` : '';
+          const label = lifeSuffix && maxCh > lifeSuffix.length + 5
+            ? `${truncate(name, maxCh - lifeSuffix.length)}${lifeSuffix}`
+            : truncate(name, maxCh);
           wedgesSvg += `<g transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}) rotate(${rot.toFixed(1)})">
             <text x="0" y="${fSize * 0.34}" text-anchor="middle" class="poster-ui" font-size="${fSize}" font-weight="600" fill="${textFill}">${esc(label)}</text>
           </g>`;
@@ -1460,26 +1551,26 @@ function renderFanChart(tree, rootId, opts, theme) {
   // Optional Center Pet Companion Medallion tucked gracefully on the bottom rim of the center locket
   if (opts.showPets !== false && !rootMasked && rootPerson?.pets?.length > 0) {
     const firstPet = rootPerson.pets[0];
-    const pr = 16;
-    const pcx = cx;
-    const pcy = cy + innerR - 2;
-    let pAv = '';
-    if (firstPet.photoDataUrl) {
+    const isFull360 = arcDeg >= 340;
+    const pr = isFull360 ? 13.5 : 16;
+    const pcx = isFull360 ? cx + innerR * 0.56 : cx;
+    const pcy = isFull360 ? cy + innerR * 0.56 : cy + innerR - 2;
+    const petImg = firstPet.photoDataUrl || (firstPet.photoUrl && !/\/api\/vaults\//.test(firstPet.photoUrl) ? firstPet.photoUrl : '');
+    let pAv = `<text x="${pcx.toFixed(1)}" y="${(pcy + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🐾</text>`;
+    if (petImg) {
       const pid = `fanpet_${++avatarClipSeq}`;
-      pAv = `<defs><clipPath id="${pid}"><circle cx="${pcx}" cy="${pcy}" r="${pr - 1.5}"/></clipPath></defs>
-        <image href="${esc(firstPet.photoDataUrl)}" x="${pcx - pr + 1.5}" y="${pcy - pr + 1.5}" width="${(pr - 1.5) * 2}" height="${(pr - 1.5) * 2}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pid})"/>`;
-    } else {
-      pAv = `<text x="${pcx}" y="${pcy + 5}" text-anchor="middle" font-size="13">🐾</text>`;
+      pAv += `<defs><clipPath id="${pid}"><circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${(pr - 1.5).toFixed(1)}"/></clipPath></defs>
+        <image href="${esc(petImg)}" x="${(pcx - pr + 1.5).toFixed(1)}" y="${(pcy - pr + 1.5).toFixed(1)}" width="${((pr - 1.5) * 2).toFixed(1)}" height="${((pr - 1.5) * 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${pid})"/>`;
     }
     wedgesSvg += `<g class="pet-tree-node" data-pet-id="${esc(firstPet.id || firstPet.name || '')}" data-pet-owner="${esc(rootPerson.id)}" style="cursor:pointer" filter="url(#cardShadow)">
       <title>🐾 ${esc(firstPet.name || 'Pet')}${firstPet.species ? ` (${esc(firstPet.species)})` : ''}</title>
-      <circle cx="${pcx}" cy="${pcy}" r="${pr}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.8"/>
+      <circle cx="${pcx.toFixed(1)}" cy="${pcy.toFixed(1)}" r="${pr}" fill="${theme.cardBg}" stroke="${theme.accentGold}" stroke-width="1.8"/>
       ${pAv}
     </g>`;
   }
 
   if (activeLens !== 'branch') {
-    wedgesSvg += renderLensLegendSvg(activeLens, cx, height - 30, theme, isShire);
+    wedgesSvg += renderLensLegendSvg(activeLens, cx, height - 34, theme, isShire, width);
   }
 
   wedgesSvg += '</g>';
@@ -1849,8 +1940,10 @@ function renderHourglass(tree, rootId, opts, theme) {
   const topOffset = 148;
   const totalCols = leftCols + 1 + rightCols;
   const width = Math.max(920, sidePad * 2 + totalCols * cardW + Math.max(0, totalCols - 1) * colGap);
-  const bodyH = Math.max(leftH, rightH, 280);
-  const height = topOffset + bodyH + 76;
+  const rootClusterH = cardH + (descRoot?.spouses?.length || 0) * (spouseH + 10);
+  const bodyH = Math.max(leftH, rightH, rootClusterH * 2, 280);
+  const hasLens = Boolean(opts.colorLens && opts.colorLens !== 'branch');
+  const height = topOffset + bodyH + (hasLens ? 104 : 76);
 
   const centerColX = sidePad + leftCols * (cardW + colGap);
   const centerY = topOffset + bodyH / 2;
@@ -1940,11 +2033,14 @@ function renderHourglass(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 36, theme, isShire, width) : '';
+
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'horizontal',
@@ -1999,7 +2095,8 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const descDepthH = new Map();
   function descMeasure(node) {
     if (!node) return 0;
-    const selfH = node.depth === 0 ? cardH : (cardH + node.spouses.length * (spouseH + spouseGap));
+    const rootSpH = node.spouses.length > 1 ? node.spouses.length * spouseH + (node.spouses.length - 1) * 8 : cardH;
+    const selfH = node.depth === 0 ? Math.max(cardH, rootSpH) : (cardH + node.spouses.length * (spouseH + spouseGap));
     descDepthH.set(node.depth, Math.max(descDepthH.get(node.depth) || cardH, selfH));
     if (node.children.length === 0) { node.subW = cardW; return cardW; }
     const s = node.children.reduce((a, c) => a + descMeasure(c), 0) + (node.children.length - 1) * colGap;
@@ -2026,20 +2123,22 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const centerX = width / 2;
 
   const focusRowY = topOffset + topRows * (cardH + rowGap);
+  const focusBandH = descDepthH.get(0) || cardH;
   const descRowY = new Map([[0, focusRowY]]);
-  let curDescY = focusRowY + cardH + rowGap;
+  let curDescY = focusRowY + focusBandH + rowGap;
   for (let d = 1; d <= bottomRows; d++) {
     descRowY.set(d, curDescY);
     curDescY += (descDepthH.get(d) || cardH) + rowGap;
   }
-  const height = Math.max(540, (bottomRows > 0 ? curDescY - rowGap : focusRowY + cardH) + 84);
+  const hasLens = Boolean(opts.colorLens && opts.colorLens !== 'branch');
+  const height = Math.max(540, (bottomRows > 0 ? curDescY - rowGap : focusRowY + focusBandH) + (hasLens ? 116 : 84));
 
   let headerBadges = '';
   if (topRows > 0) {
     headerBadges += `<text x="${centerX}" y="124" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">↑ ANCESTORS</text>`;
   }
   if (bottomRows > 0) {
-    headerBadges += `<text x="${centerX}" y="${height - 28}" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">↓ DESCENDANTS</text>`;
+    headerBadges += `<text x="${centerX}" y="${height - (hasLens ? 62 : 28)}" text-anchor="middle" class="poster-ui" font-size="11" font-weight="600" fill="${theme.textMuted}" letter-spacing="1.2">↓ DESCENDANTS</text>`;
   }
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
@@ -2124,11 +2223,14 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   linesSvg += '</g>';
   cardsSvg += '</g>';
 
+  const isShire = Boolean((birthYearOf(rootPerson) || 2000) < 1600);
+  const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 34, theme, isShire, width) : '';
+
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
-    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}</svg>`,
+    svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
     width,
     height,
     orientation: 'vertical',
@@ -2601,14 +2703,26 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
     };
   }).sort((a, b) => b.count - a.count);
 
-  // Build weighted migration flow corridors (aggregated cleanly so 2,600 people never turn into spaghetti!)
+  // Build weighted migration flow corridors (supports both real-world lat/lng AND fictional Middle-earth coords!)
   const corridorMap = new Map();
   const recordArc = (fromBucket, toBucket, kind, fromId, toId) => {
-    if (!fromBucket || !toBucket || fromBucket.fictional || toBucket.fictional) return;
+    if (!fromBucket || !toBucket) return;
     if (fromBucket.key === toBucket.key) return;
-    const miles = haversineMiles(fromBucket.lat, fromBucket.lng, toBucket.lat, toBucket.lng);
-    if (miles < 25) return;
-    const isOcean = miles > 1800;
+    const bothFictional = Boolean(fromBucket.fictional && toBucket.fictional);
+    if (fromBucket.fictional !== toBucket.fictional) return;
+
+    let miles = 0;
+    let isOcean = false;
+    if (bothFictional) {
+      const distPct = Math.hypot((toBucket.x ?? 50) - (fromBucket.x ?? 50), (toBucket.y ?? 50) - (fromBucket.y ?? 50));
+      if (distPct < 1.5) return;
+      miles = Math.round(distPct * 18);
+      isOcean = distPct > 28;
+    } else {
+      miles = haversineMiles(fromBucket.lat, fromBucket.lng, toBucket.lat, toBucket.lng);
+      if (miles < 25) return;
+      isOcean = miles > 1800;
+    }
     const arcKind = kind === 'resi' ? 'resi' : (isOcean ? 'ocean' : 'land');
     const cKey = `${arcKind}:${fromBucket.key}->${toBucket.key}`;
     const existing = corridorMap.get(cKey);
@@ -2620,6 +2734,11 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
         fromLng: fromBucket.lng,
         toLat: toBucket.lat,
         toLng: toBucket.lng,
+        fromX: fromBucket.x,
+        fromY: fromBucket.y,
+        toX: toBucket.x,
+        toY: toBucket.y,
+        fictional: bothFictional,
         fromLabel: fromBucket.label,
         toLabel: toBucket.label,
         miles: Math.round(miles),
@@ -2632,16 +2751,15 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
     }
   };
 
-  if (!isShire && showFlows) {
+  if (showFlows) {
     for (const item of plottedById.values()) {
-      if (item.geo.fictional) continue;
       const childBucket = item.hierarchy[bucketLevel];
 
       // 1. Generational parent -> child migration corridors
       const { father, mother } = getParentPair(item.person, tree.families, tree.individuals);
       for (const par of [father, mother].filter(Boolean)) {
         const parItem = plottedById.get(par.id);
-        if (!parItem || parItem.geo.fictional) continue;
+        if (!parItem) continue;
         recordArc(parItem.hierarchy[bucketLevel], childBucket, 'parent', par.id, item.person.id);
       }
 
@@ -2650,7 +2768,7 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
         for (let i = 0; i < item._allStops.length - 1; i++) {
           recordArc(item._allStops[i].hierarchy[bucketLevel], item._allStops[i + 1].hierarchy[bucketLevel], 'resi', item.person.id, item.person.id);
         }
-      } else if (item.resGeo && !item.resGeo.fictional) {
+      } else if (item.resGeo) {
         const resH = classifyGeoPlace(item.resGeo.label, item.resGeo);
         if (resH) recordArc(childBucket, resH[bucketLevel], 'resi', item.person.id, item.person.id);
       }
@@ -2687,7 +2805,7 @@ export function collectMigrationAtlasData(tree, rootId, opts = {}) {
 /**
  * VIEW 5: Interactive Migration Atlas — plots ancestral birthplaces, current residences,
  * migration corridors, and hierarchical City/State/Country hubs on an accurate Natural Earth
- * World/US SVG Atlas (or Middle-earth for Shire Demo), and provides `atlasData` for the live 3D MapLibre GL engine.
+ * World/US SVG Atlas (or zoomable Middle-earth Atlas for Shire Demo), and provides `atlasData` for the live 3D MapLibre GL engine.
  */
 function renderMigrationAtlas(tree, rootId, opts, theme) {
   const rootPerson = tree.individuals.get(rootId);
@@ -2701,17 +2819,25 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
 
   const atlasData = collectMigrationAtlasData(tree, rootId, opts);
   const { plotted, buckets, arcs, isShire, bounds, filters, meta } = atlasData;
+  const shireRegion = isShire && MIDDLE_EARTH_REGIONS[opts.mapFilters?.shireRegion]
+    ? opts.mapFilters.shireRegion
+    : 'all';
+  const questOverlay = isShire
+    ? (opts.mapFilters?.questOverlay ?? 'both')
+    : 'none';
   const tmSnap = opts.timeMachineSnap;
 
   const projectGeo = (g) => {
     if (g.fictional) {
+      const p = projectMiddleEarthPoint(g.x ?? 50, g.y ?? 50, mapW, mapH, shireRegion);
       return {
-        x: mapX + ((g.x ?? 50) / 100) * mapW,
-        y: mapY + ((g.y ?? 50) / 100) * mapH,
+        x: mapX + p.x,
+        y: mapY + p.y,
+        inRegion: p.inRegion,
       };
     }
     const p = projectLatLng(g.lat, g.lng, mapW, mapH, bounds, 34);
-    return { x: mapX + p.x, y: mapY + p.y };
+    return { x: mapX + p.x, y: mapY + p.y, inRegion: true };
   };
 
   // Base cartographic map background & Natural Earth countries/US states (or Middle-earth for Shire Demo)
@@ -2721,7 +2847,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
       <rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" rx="18" fill="${oceanFill}" stroke="${theme.cardStroke}" stroke-width="1.5" filter="url(#cardShadow)"/>
       ${isShire
         ? `<g transform="translate(${mapX}, ${mapY})">
-            ${renderMiddleEarthAtlasSvg(mapW, mapH, { isDark, rx: 17 })}
+            ${renderMiddleEarthAtlasSvg(mapW, mapH, { isDark, rx: 17, region: shireRegion, questOverlay })}
           </g>`
         : `<g transform="translate(${mapX}, ${mapY})">
             ${renderWorldAtlasSvgLayer(mapW, mapH, bounds, {
@@ -2735,20 +2861,25 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
           </g>`}
     </g>`;
 
-  // Render weighted migration corridor arcs
-  let arcsSvg = '<g fill="none">';
-  if (filters.showFlows && !isShire) {
+  // Render weighted migration corridor arcs (clipped inside map frame)
+  const mapBodyClipId = `atlasMapClip_${++avatarClipSeq}`;
+  let arcsSvg = `<defs><clipPath id="${mapBodyClipId}"><rect x="${mapX}" y="${mapY}" width="${mapW}" height="${mapH}" rx="17"/></clipPath></defs><g fill="none" clip-path="url(#${mapBodyClipId})">`;
+  if (filters.showFlows) {
     for (const arc of arcs) {
-      const a = projectGeo({ lat: arc.fromLat, lng: arc.fromLng, fictional: false });
-      const b = projectGeo({ lat: arc.toLat, lng: arc.toLng, fictional: false });
+      const a = arc.fictional
+        ? projectGeo({ x: arc.fromX, y: arc.fromY, fictional: true })
+        : projectGeo({ lat: arc.fromLat, lng: arc.fromLng, fictional: false });
+      const b = arc.fictional
+        ? projectGeo({ x: arc.toX, y: arc.toY, fictional: true })
+        : projectGeo({ lat: arc.toLat, lng: arc.toLng, fictional: false });
       const distPx = Math.hypot(b.x - a.x, b.y - a.y);
-      if (distPx < 16) continue;
+      if (distPx < 14) continue;
       const mx = (a.x + b.x) / 2;
       const my = Math.min(a.y, b.y) - Math.min(84, distPx * 0.24);
-      const strokeW = Math.min(4.8, 1.4 + Math.log2(1 + (arc.count || 1)) * 0.85);
+      const strokeW = Math.min(4.6, 1.45 + Math.log2(1 + (arc.count || 1)) * 0.85);
       const strokeCol = arc.kind === 'ocean' ? theme.accentGold : arc.kind === 'resi' ? theme.maleAccent : theme.lineActive;
       const dash = arc.kind === 'ocean' ? '6 4' : arc.kind === 'resi' ? '3 3' : '';
-      arcsSvg += `<path d="M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}" stroke="${strokeCol}" stroke-width="${strokeW.toFixed(1)}" stroke-opacity="${arc.kind === 'ocean' ? 0.78 : 0.55}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`;
+      arcsSvg += `<path d="M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}" stroke="${strokeCol}" stroke-width="${strokeW.toFixed(1)}" stroke-opacity="${arc.kind === 'ocean' ? 0.80 : 0.62}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`;
     }
   }
   arcsSvg += '</g>';
@@ -2758,10 +2889,10 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
   let hubsSvg = '<g pointer-events="none">';
   let focusPoint = { x: width / 2, y: height / 2 };
 
-  const useGroupedSvg = !isShire && (filters.groupBy === 'regions' || filters.groupBy === 'countries' || (filters.groupBy === 'cities' && plotted.length > 48));
+  const useGroupedSvg = filters.groupBy === 'regions' || filters.groupBy === 'countries' || (!isShire && filters.groupBy === 'cities' && plotted.length > 48);
 
   if (useGroupedSvg) {
-    const orderedBuckets = [...buckets].sort((a, b) => a.count - b.count);
+    const orderedBuckets = [...buckets].filter(b => projectGeo(b).inRegion).sort((a, b) => a.count - b.count);
     for (const b of orderedBuckets) {
       const pt = projectGeo(b);
       const cx = Math.max(mapX + 28, Math.min(mapX + mapW - 28, pt.x));
@@ -2789,30 +2920,76 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     // Individual portrait/monogram markers (Shire Demo, small trees, or People mode)
     const clusterCounts = new Map();
     const pinList = [];
-    const subset = [...plotted].sort((a, b) => {
-      const rank = (x) => (x.person.id === opts.selectedId ? 4 : x.person.id === rootId ? 3 : x.person.photoDataUrl ? 2 : x.hops <= 2 ? 1 : 0);
-      return rank(b) - rank(a);
-    }).slice(0, 180);
+    const subset = [...plotted]
+      .filter(item => projectGeo(item.geo).inRegion)
+      .sort((a, b) => {
+        const rank = (x) => (x.person.id === opts.selectedId ? 4 : x.person.id === rootId ? 3 : x.person.photoDataUrl ? 2 : x.hops <= 2 ? 1 : 0);
+        return rank(b) - rank(a);
+      })
+      .slice(0, 180);
 
+    const spreadStep = isShire && shireRegion === 'shire' ? 21 : 15;
     for (const item of subset) {
       const base = projectGeo(item.geo);
-      const key = `${Math.round(base.x / 10)},${Math.round(base.y / 10)}`;
+      const cellPx = isShire && shireRegion === 'shire' ? 16 : 12;
+      const key = `${Math.round(base.x / cellPx)},${Math.round(base.y / cellPx)}`;
       const idx = clusterCounts.get(key) || 0;
       clusterCounts.set(key, idx + 1);
       const angle = idx * 2.39996;
-      const radius = idx === 0 ? 0 : Math.min(54, 16 + Math.sqrt(idx) * 14);
+      const radius = idx === 0 ? 0 : Math.min(64, spreadStep + Math.sqrt(idx) * 14);
       const cx = Math.max(mapX + 26, Math.min(mapX + mapW - 26, base.x + Math.cos(angle) * radius));
       const cy = Math.max(mapY + 26, Math.min(mapY + mapH - 26, base.y + Math.sin(angle) * radius));
       pinList.push({ ...item, cx, cy });
     }
 
-    const topHubs = buckets.slice(0, 10);
+    // Track occupied label boxes (starting with focus/selected nameplate pills!) so hub pills NEVER overlap `[Frodo Baggins]` or each other!
+    const occupiedBoxes = [];
+    const boxesOverlap = (a, b) => !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+
+    for (const item of pinList) {
+      const p = item.person;
+      const isRoot = p.id === rootId;
+      const isSel = p.id === opts.selectedId;
+      const r = isRoot || isSel ? 19 : (item.hops <= 2 ? 14.5 : 11.5);
+      // Reserve core portrait area for root/selected pins
+      if (isRoot || isSel) {
+        occupiedBoxes.push({ x: item.cx - 68, y: item.cy - r - 25, w: 136, h: 24 });
+        occupiedBoxes.push({ x: item.cx - r - 3, y: item.cy - r - 3, w: (r + 3) * 2, h: (r + 3) * 2 });
+      }
+    }
+
+    const maxHubs = isShire && shireRegion === 'all' ? 5 : 10;
+    const topHubs = buckets.filter(b => projectGeo(b).inRegion).slice(0, maxHubs);
+    const candidateOffsets = [
+      [0, 31],
+      [0, -29],
+      [-58, 12],
+      [58, 12],
+      [0, 46],
+      [-54, -22],
+      [54, -22],
+    ];
     for (const hub of topHubs) {
+      if (isShire && shireRegion === 'all' && hub.count < 2 && topHubs.length > 3) continue;
       const pt = projectGeo(hub);
       const shortLbl = truncate(hub.label.split(',')[0], 18);
-      const pillW = Math.max(66, shortLbl.length * 6.4 + 24);
-      hubsSvg += `<g transform="translate(${pt.x.toFixed(1)}, ${(pt.y + 28).toFixed(1)})">
-        <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.93" stroke="${theme.cardStroke}" stroke-width="0.9"/>
+      const pillW = Math.max(66, shortLbl.length * 6.3 + 24);
+      const pillH = 18;
+
+      let chosen = null;
+      for (const [dx, dy] of candidateOffsets) {
+        const px = Math.max(mapX + pillW / 2 + 10, Math.min(mapX + mapW - pillW / 2 - 10, pt.x + dx));
+        const py = Math.max(mapY + 18, Math.min(mapY + mapH - 48, pt.y + dy));
+        const box = { x: px - pillW / 2 - 3, y: py - 10, w: pillW + 6, h: pillH + 4 };
+        if (!occupiedBoxes.some(ob => boxesOverlap(box, ob))) {
+          chosen = { px, py, box };
+          break;
+        }
+      }
+      if (!chosen) continue;
+      occupiedBoxes.push(chosen.box);
+      hubsSvg += `<g transform="translate(${chosen.px.toFixed(1)}, ${chosen.py.toFixed(1)})">
+        <rect x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="17" rx="8.5" fill="${theme.cardBg}" fill-opacity="0.94" stroke="${theme.cardStroke}" stroke-width="0.9"/>
         <text x="0" y="3" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="600" fill="${theme.textPrimary}">${esc(shortLbl)} (${hub.count})</text>
       </g>`;
     }
@@ -2830,6 +3007,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
       nodePositions[p.id] = { x: item.cx, y: item.cy, w: r * 2, h: r * 2 };
       if (isRoot) focusPoint = { x: item.cx, y: item.cy };
 
+      const badgeTextCol = theme.isDark ? '#14201B' : (theme.fanRootText || '#FFFFFF');
       pinsSvg += `<g class="node-card" data-person-id="${esc(p.id)}" opacity="${tmOpacity}">
         <title>${esc(chartDisplayName(p, opts))} — ${esc(item.placeText)}</title>
         ${isRoot || isSel ? `<circle cx="${item.cx.toFixed(1)}" cy="${item.cy.toFixed(1)}" r="${r + 5}" fill="${theme.selectedGlow}"/>` : ''}
@@ -2837,7 +3015,7 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
         ${renderAvatarCircle(item.cx, item.cy, r - 0.5, p, initials, accent, tint, isRoot, opts.maskLiving)}
         ${isRoot || isSel ? `<g transform="translate(${item.cx.toFixed(1)}, ${(item.cy - r - 12).toFixed(1)})">
           <rect x="-64" y="-11" width="128" height="20" rx="10" fill="${theme.selectedStroke}"/>
-          <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="${theme.fanRootText || '#FFFFFF'}">${esc(truncate(chartDisplayName(p, opts), 18))}</text>
+          <text x="0" y="2.5" text-anchor="middle" class="poster-ui" font-size="10" font-weight="700" fill="${badgeTextCol}">${esc(truncate(chartDisplayName(p, opts), 18))}</text>
         </g>` : ''}
       </g>`;
     }
@@ -2845,19 +3023,23 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
   pinsSvg += '</g>';
   hubsSvg += '</g>';
 
-  const modeLabels = { birth: 'Birthplaces', current: 'Where Are They Now', burial: 'Cemeteries & Burials', latest: 'Latest Known Places', all: 'All Life Places' };
-  const unitLabels = { cities: 'cities', regions: 'states/regions', countries: 'countries', heatmap: 'cities', people: 'cities' };
-  const legendText = `${modeLabels[filters.locationMode]} · ${meta.totalPeople} people · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows ? ` · ${arcs.length} paths` : ''}`;
-  const legendW = Math.min(540, Math.max(330, legendText.length * 6.5 + 44));
+  const modeLabels = { birth: 'Birthplaces', current: 'Residences & Now', burial: 'Cemeteries & Burials', latest: 'Residences & Havens', all: 'All Life & Migration Places' };
+  const unitLabels = { cities: isShire ? 'realms & towns' : 'cities', regions: 'regions', countries: 'realms', heatmap: 'hotspots', people: 'places' };
+  const questNote = isShire && questOverlay !== 'none'
+    ? ` · ${questOverlay === 'both' ? 'Erebor + Ring Quests' : questOverlay === 'bilbo' ? 'Bilbo’s Quest' : 'Ring-Quest'}`
+    : '';
+  const legendText = `${modeLabels[filters.locationMode] || 'Birthplaces'} · ${meta.totalPeople} people · ${meta.bucketCount} ${unitLabels[filters.groupBy]}${filters.showFlows ? ` · ${arcs.length} migration ${arcs.length === 1 ? 'path' : 'paths'}` : ''}${questNote}`;
+  const legendW = Math.min(640, Math.max(330, legendText.length * 6.3 + 44));
   const legendSvg = `<g transform="translate(${mapX + 18}, ${mapY + mapH - 42})">
-    <rect x="0" y="0" width="${legendW}" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.92" stroke="${theme.cardStroke}" stroke-width="1"/>
+    <rect x="0" y="0" width="${legendW}" height="28" rx="14" fill="${theme.cardBg}" fill-opacity="0.93" stroke="${theme.cardStroke}" stroke-width="1"/>
     <circle cx="16" cy="14" r="4.5" fill="${theme.accentGold}"/>
-    <text x="28" y="18" class="poster-ui" font-size="11.5" font-weight="600" fill="${theme.textPrimary}">${esc(legendText)}</text>
+    <text x="28" y="18" class="poster-ui" font-size="11.2" font-weight="600" fill="${theme.textPrimary}">${esc(legendText)}</text>
   </g>`;
 
-  const title = opts.customTitle?.trim() || `${modeLabels[filters.locationMode]} Atlas — ${chartDisplayName(rootPerson, opts)}`;
+  const regionTitleSuffix = isShire && shireRegion !== 'all' ? ` (${MIDDLE_EARTH_REGIONS[shireRegion].label})` : '';
+  const title = opts.customTitle?.trim() || `${modeLabels[filters.locationMode] || 'Birthplaces'} Atlas${regionTitleSuffix} — ${chartDisplayName(rootPerson, opts)}`;
   const subtitle = isShire
-    ? `Interactive Shire & Middle-earth Atlas · Tap any portrait pin · ${tree.meta.treeName}`
+    ? `Interactive Shire & Middle-earth Atlas · Tap any portrait pin or switch realms above · ${tree.meta.treeName}`
     : `${modeLabels[filters.locationMode]} · ${tree.meta.treeName}`;
 
   return {
@@ -2866,6 +3048,8 @@ function renderMigrationAtlas(tree, rootId, opts, theme) {
     height,
     preferFit: true,
     isShire,
+    shireRegion,
+    questOverlay,
     atlasData,
     focusPoint,
     nodePositions,

@@ -188,7 +188,7 @@ export function enhancePersonSelect(selectEl, people = [], opts = {}) {
     }
     closeMenu();
     selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-    opts.onSelect?.(cand.person, cand.value);
+    opts.onSelect?.(cand.value, cand.person);
   };
 
   const renderMenu = (query) => {
@@ -282,6 +282,7 @@ export function enhancePersonSelect(selectEl, people = [], opts = {}) {
     input.value = '';
     clearBtn.classList.add('hidden');
     selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    opts.onSelect?.('', null);
     input.focus();
   });
 

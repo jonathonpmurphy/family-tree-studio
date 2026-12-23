@@ -225,6 +225,20 @@ def serialize_vault_dir(vault_dir: str) -> dict:
                     b64 = base64.b64encode(img_f.read()).decode("ascii")
                 pt["photoDataUrl"] = f"data:{mime};base64,{b64}"
 
+    for tr in sidecars["trips"]:
+        if not isinstance(tr, dict):
+            continue
+        for st in tr.get("stops", []) or []:
+            for ph in (st.get("photos") or []):
+                rel_ph = ph.get("path")
+                if rel_ph and not ph.get("previewUrl"):
+                    pp = os.path.join(vault_dir, rel_ph)
+                    if os.path.exists(pp):
+                        mime = mimetypes.guess_type(pp)[0] or "image/jpeg"
+                        with open(pp, "rb") as img_f:
+                            b64 = base64.b64encode(img_f.read()).decode("ascii")
+                        ph["previewUrl"] = f"data:{mime};base64,{b64}"
+
     for pid, rel in files.get("portraits", {}).items():
         p = os.path.join(vault_dir, rel)
         if os.path.exists(p):

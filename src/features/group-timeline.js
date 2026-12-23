@@ -80,7 +80,21 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
   }
 
   function draw() {
+    const isDarkTheme = typeof document !== 'undefined' && (
+      ['emerald', 'midnight'].includes(document.documentElement?.dataset?.theme || '') ||
+      document.body?.classList?.contains('theme-dark')
+    );
+    const adaptColorForDark = (col) => {
+      if (!isDarkTheme || !col) return col;
+      const upper = String(col).toUpperCase();
+      if (upper === '#1E4237') return '#66C79F';
+      if (upper === '#2D5A70') return '#6CB4D8';
+      if (upper === '#9F5456') return '#E58A8D';
+      if (upper === '#7B5B84') return '#C49FD0';
+      return col;
+    };
     const data = buildGroupStoryTimeline(tree, selectedIds, { maskLiving });
+    for (const p of data.people) p.displayColor = adaptColorForDark(p.color);
     const span = Math.max(1, data.maxYear - data.minYear);
     const pct = (y) => Math.max(0, Math.min(100, ((y - data.minYear) / span) * 100));
     const currentProbe = probeYear ?? (data.overlap.start ? Math.round((data.overlap.start + data.overlap.end) / 2) : Math.round((data.minYear + data.maxYear) / 2));
@@ -97,15 +111,15 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
       const ageAtProbe = p.birthYear && currentProbe >= p.birthYear && currentProbe <= p.endYear
         ? `Age ${currentProbe - p.birthYear}`
         : (p.birthYear && currentProbe < p.birthYear ? 'Not yet born' : 'Passed');
-      return `<div class="swim-row">
+      return `<div class="swim-row" data-swim-pid="${esc(p.id)}" data-swim-start="${p.startYear}" data-swim-end="${p.endYear}" data-swim-living="${p.isLiving ? '1' : '0'}">
         <div class="swim-label">
-          <span class="swim-dot" style="background:${p.color}"></span>
+          <span class="swim-dot" style="background:${p.displayColor}"></span>
           <button class="swim-name-btn" data-jump-pid="${esc(p.id)}" type="button">${esc(p.name)}</button>
           <span class="swim-age">${esc(ageAtProbe)}</span>
         </div>
         <div class="swim-track">
           ${data.overlap.years > 0 ? `<div class="swim-overlap-band" style="left:${pct(data.overlap.start).toFixed(1)}%;width:${(pct(data.overlap.end) - pct(data.overlap.start)).toFixed(1)}%"></div>` : ''}
-          <div class="swim-bar" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%;background:${p.color}">
+          <div class="swim-bar" style="left:${left.toFixed(1)}%;width:${width.toFixed(1)}%;background:${p.displayColor}">
             <span>${p.startYear}–${p.endYear}</span>
           </div>
           <div class="swim-cursor" style="left:${pct(currentProbe).toFixed(1)}%"></div>
@@ -117,11 +131,12 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
       if (m.type === 'era') {
         return `<div class="gtl-era"><span>${esc(m.date)}</span><strong>${esc(m.label)}</strong></div>`;
       }
+      const mCol = adaptColorForDark(m.color);
       return `<div class="gtl-item ${m.type === 'story' ? 'gtl-story' : ''}">
-        <span class="gtl-dot" style="background:${m.color}"></span>
+        <span class="gtl-dot" style="background:${mCol}"></span>
         <div class="gtl-content">
           <div class="gtl-head">
-            <span class="gtl-who" style="color:${m.color}">${esc(m.personName)}${m.age !== null ? ` · Age ${m.age}` : ''}</span>
+            <span class="gtl-who" style="color:${mCol}">${esc(m.personName)}${m.age !== null ? ` · Age ${m.age}` : ''}</span>
             <span class="tl-date">${esc(m.date)}</span>
           </div>
           <div class="gtl-title">${esc(m.label)}</div>
@@ -141,7 +156,7 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
 
       <div class="gtl-picker-row">
         <div class="rel-chips" style="flex:1">
-          ${data.people.map(p => `<span class="rel-chip" style="border-left:3px solid ${p.color}"><span>${esc(p.name)}</span><button class="chip-x" data-rm-pid="${esc(p.id)}" type="button" aria-label="Remove ${esc(p.name)}">✕</button></span>`).join('')}
+          ${data.people.map(p => `<span class="rel-chip" style="border-left:3px solid ${p.displayColor}"><span>${esc(p.name)}</span><button class="chip-x" data-rm-pid="${esc(p.id)}" type="button" aria-label="Remove ${esc(p.name)}">✕</button></span>`).join('')}
         </div>
         <select id="gtl-add-select" class="studio-input" style="max-width:220px">
           <option value="">+ Add person to group…</option>
@@ -153,7 +168,7 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
 
       <div class="swim-box">
         <div class="swim-probe-bar">
-          <span class="section-label">Inspect Year: <strong style="color:var(--forest)">${currentProbe}</strong></span>
+          <span class="section-label">Inspect Year: <strong id="gtl-probe-readout" style="color:var(--forest)">${currentProbe}</strong></span>
           <input id="gtl-year-slider" class="studio-range" style="max-width:260px" type="range" min="${data.minYear}" max="${data.maxYear}" value="${currentProbe}" />
         </div>
         ${swimlanes}
@@ -193,7 +208,24 @@ export function renderGroupTimelineModal({ tree, rootId, maskLiving, openModal, 
     });
     container.querySelector('#gtl-year-slider')?.addEventListener('input', e => {
       probeYear = parseInt(e.target.value, 10);
-      draw();
+      const readout = container.querySelector('#gtl-probe-readout');
+      if (readout) readout.textContent = String(probeYear);
+      const curPct = pct(probeYear).toFixed(1) + '%';
+      container.querySelectorAll('.swim-row').forEach(rowEl => {
+        const cur = rowEl.querySelector('.swim-cursor');
+        if (cur) cur.style.left = curPct;
+        const ageEl = rowEl.querySelector('.swim-age');
+        if (ageEl) {
+          const sY = parseInt(rowEl.dataset.swimStart, 10);
+          const eY = parseInt(rowEl.dataset.swimEnd, 10);
+          const isLiv = rowEl.dataset.swimLiving === '1';
+          ageEl.textContent = probeYear < sY
+            ? `born in ${sY - probeYear}y`
+            : probeYear > eY && !isLiv
+              ? `passed ${probeYear - eY}y ago`
+              : `age ${probeYear - sY}`;
+        }
+      });
     });
     container.querySelectorAll('[data-jump-pid]').forEach(btn => {
       btn.addEventListener('click', () => onJumpPerson(btn.dataset.jumpPid));

@@ -51,7 +51,8 @@
       "relations/relations.json"
     ],
     "trips": [
-      "trips/bilbo-there-and-back-again.json"
+      "trips/bilbo-there-and-back-again.json",
+      "trips/fellowship-quest-of-the-ring.json"
     ],
     "portraits": {
       "@I1@": "media/portraits/I1.jpg",

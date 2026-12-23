@@ -216,7 +216,13 @@ export function applyVaultSidecars(tree, sidecars = {}) {
           sources: ev.sources || [],
           _fromPatch: true,
         };
-        person.events.push(added);
+        if (added.tag === 'OCCU' && ev.replacePrimary) {
+          const prevOccIdx = person.events.map(e => e.tag).lastIndexOf('OCCU');
+          if (prevOccIdx >= 0) person.events[prevOccIdx] = added;
+          else person.events.push(added);
+        } else {
+          person.events.push(added);
+        }
         if (added.cause && (added.tag === 'DEAT' || added.tag === 'CAUS')) {
           person.causeOfDeath = added.cause;
           if (person.death && !person.death.cause) person.death.cause = added.cause;
@@ -236,12 +242,38 @@ export function applyVaultSidecars(tree, sidecars = {}) {
     }
   }
 
-  // 2. Stories & Memories (including Voice Oral History audio attachments)
+  // 2. Stories & Memories (deduplicated against compiled [Story: ...] GEDCOM NOTE lines across reloads!)
   const stories = sidecars.stories || {};
   for (const [pid, list] of Object.entries(stories)) {
     const person = tree.individuals.get(pid);
     if (!person || !Array.isArray(list)) continue;
-    person.stories = [...(person.stories || []), ...list];
+    const seenKeys = new Set();
+    const mergedStories = [];
+    for (const st of [...(person.stories || []), ...list]) {
+      if (!st) continue;
+      const key = st.id || `${String(st.title || '').trim().toLowerCase()}::${String(st.body || '').trim().slice(0, 120).toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      mergedStories.push(st);
+    }
+    person.stories = mergedStories;
+
+    if (Array.isArray(person.notes) && person.notes.length > 0 && mergedStories.length > 0) {
+      const storyBodies = new Set(mergedStories.map(s => String(s.body || '').trim().toLowerCase()).filter(Boolean));
+      const storyTitles = new Set(mergedStories.map(s => String(s.title || '').trim().toLowerCase()).filter(Boolean));
+      person.notes = person.notes.filter(rawNote => {
+        const trimmed = String(rawNote || '').trim();
+        const m = trimmed.match(/^\[Story:\s*([^\]]+)\]\s*([\s\S]*)$/i);
+        if (!m) return true;
+        const hdr = m[1].trim().toLowerCase();
+        const body = m[2].trim().toLowerCase();
+        if (body && storyBodies.has(body)) return false;
+        for (const t of storyTitles) {
+          if (t && hdr.startsWith(t)) return false;
+        }
+        return true;
+      });
+    }
   }
 
   // 3. Pets (linked to one or more owners!)

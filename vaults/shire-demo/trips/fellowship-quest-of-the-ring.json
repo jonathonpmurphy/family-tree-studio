@@ -1,0 +1,245 @@
+{
+  "id": "fellowship-quest-of-the-ring",
+  "title": "The Quest of the Ring — Fellowship Journey Across Middle-earth",
+  "subtitle": "S.R. 1418 – 1421 (T.A. 3018 – 3021) · Council Convergence at Rivendell to Mount Doom & Grey Havens",
+  "mapTheme": "middle-earth",
+  "participants": [
+    "@I1@",
+    "@I37@",
+    "@I12@",
+    "@I19@"
+  ],
+  "companionsLabel": "Frodo, Sam, Merry, Pippin & the Nine Walkers of the Fellowship",
+  "convergenceHomes": [
+    {
+      "name": "Frodo & Sam",
+      "from": "Bag End, Hobbiton",
+      "emoji": "💍",
+      "x": 15,
+      "y": 48
+    },
+    {
+      "name": "Merry & Pippin",
+      "from": "Buckland & Tuckborough",
+      "emoji": "🌿",
+      "x": 25.5,
+      "y": 57
+    },
+    {
+      "name": "Aragorn (Strider)",
+      "from": "Bree & Northern Wilds",
+      "emoji": "⚔️",
+      "x": 34,
+      "y": 48
+    },
+    {
+      "name": "Legolas",
+      "from": "Woodland Realm, Mirkwood",
+      "emoji": "🏹",
+      "x": 75.5,
+      "y": 33.8
+    },
+    {
+      "name": "Gimli",
+      "from": "Erebor (Lonely Mountain)",
+      "emoji": "🪓",
+      "x": 87,
+      "y": 27
+    },
+    {
+      "name": "Boromir",
+      "from": "Minas Tirith, Gondor",
+      "emoji": "🛡️",
+      "x": 74.8,
+      "y": 81
+    }
+  ],
+  "stops": [
+    {
+      "id": "r1",
+      "title": "Council of Elrond — Rivendell",
+      "region": "Valley of Imladris",
+      "date": "25 Oct – 25 Dec 1418",
+      "chapter": "Book II · The Ring Goes South",
+      "mode": {
+        "id": "pony",
+        "label": "With Bill the Pony",
+        "emoji": "🐴"
+      },
+      "x": 47,
+      "y": 44,
+      "story": "Envoys of Free Peoples from The Shire, Mirkwood, Erebor, and Gondor converge on Rivendell. Frodo volunteers to bear the One Ring, joined by Sam, Merry, Pippin, Gandalf, Aragorn, Legolas, Gimli, and Boromir — plus faithful Bill the Pony.",
+      "highlight": "Nine Walkers depart Imladris at dusk on Midwinter's Day.",
+      "photos": [
+        {
+          "id": "fr_rivendell",
+          "caption": "Rivendell — Valley of Imladris",
+          "dateTaken": "25 Oct 1418",
+          "path": "media/trips/rivendell.jpg"
+        }
+      ]
+    },
+    {
+      "id": "r2",
+      "title": "Doors of Durin & Mines of Moria",
+      "region": "Khazad-dûm, Misty Mountains",
+      "date": "13 – 15 Jan 1419",
+      "chapter": "Book II · A Journey in the Dark",
+      "mode": {
+        "id": "walk",
+        "label": "Under the Mountains",
+        "emoji": "⛏️"
+      },
+      "x": 50.8,
+      "y": 55.5,
+      "story": "Turned back by blizzard on Caradhras, the Fellowship bids farewell to Bill the Pony at the West-gate of Moria and crosses the ancient subterranean halls of Khazad-dûm to the Bridge of Khazad-dûm.",
+      "highlight": "Gandalf holds the Bridge of Khazad-dûm so the company can escape.",
+      "photos": [
+        {
+          "id": "fr_moria",
+          "caption": "Subterranean Caverns Beneath the Misty Mountains",
+          "dateTaken": "14 Jan 1419",
+          "path": "media/trips/riddles-dark.jpg"
+        }
+      ]
+    },
+    {
+      "id": "r3",
+      "title": "Lothlórien — The Golden Wood",
+      "region": "Caras Galadhon",
+      "date": "17 Jan – 16 Feb 1419",
+      "chapter": "Book II · Farewell to Lórien",
+      "mode": {
+        "id": "boat",
+        "label": "Elven Boats",
+        "emoji": "🛶"
+      },
+      "x": 56.5,
+      "y": 56.5,
+      "story": "Beneath golden Mallorn boughs, Lady Galadriel and Lord Celeborn shelter the grieving company, gifting Elven cloaks, lembas waybread, Sam's box of Shire-blessing earth, and the Star-glass of Eärendil.",
+      "highlight": "Gifted three Elven boats to glide down the Great River Anduin."
+    },
+    {
+      "id": "r4",
+      "title": "The Argonath & Breaking of the Fellowship",
+      "region": "Parth Galen, Falls of Rauros",
+      "date": "25 – 26 Feb 1419",
+      "chapter": "Book II · The Breaking of the Fellowship",
+      "mode": {
+        "id": "boat",
+        "label": "Down the Anduin",
+        "emoji": "🛶"
+      },
+      "x": 66.5,
+      "y": 68.5,
+      "story": "Gliding past the towering stone Kings of old, the company lands above Rauros. Frodo resolves to cross east toward Mordor alone — until Samwise wades into the river refusing to leave his side.",
+      "highlight": "Frodo & Sam turn east toward Mordor while Merry & Pippin's path leads west into Fangorn and Rohan."
+    },
+    {
+      "id": "r5",
+      "title": "Edoras & the Riddermark",
+      "region": "Kingdom of Rohan",
+      "date": "2 – 5 Mar 1419",
+      "chapter": "Book III · The King of the Golden Hall",
+      "mode": {
+        "id": "horse",
+        "label": "Riders of Rohan",
+        "emoji": "🐎"
+      },
+      "x": 59,
+      "y": 71,
+      "story": "After rousing Treebeard and the Ents of Fangorn against Isengard, Merry pledges his sword to King Théoden of Rohan while Gandalf rides ahead with Pippin toward the beacons of Gondor.",
+      "highlight": "Merry becomes an Esquire of Rohan before the Ride of the Rohirrim."
+    },
+    {
+      "id": "r6",
+      "title": "Minas Tirith & Pelennor Fields",
+      "region": "White City of Gondor",
+      "date": "9 – 15 Mar 1419",
+      "chapter": "Book V · The Siege of Gondor",
+      "mode": {
+        "id": "horse",
+        "label": "Guard of the Citadel",
+        "emoji": "🏰"
+      },
+      "x": 74.8,
+      "y": 81,
+      "story": "Pippin serves in the Tower Guard of Minas Tirith and Merry helps Éowyn fell the Witch-king on Pelennor Fields, before Aragorn leads the Captains of the West toward the Black Gate to draw Sauron's gaze away from the Ring-bearer.",
+      "highlight": "Both Shire cousins earn knighthood in Gondor and Rohan.",
+      "photos": [
+        {
+          "id": "fr_gondor",
+          "caption": "White Citadel of Minas Tirith Looking Toward Mount Doom",
+          "dateTaken": "15 Mar 1419",
+          "path": "media/trips/mount-doom.jpg"
+        }
+      ]
+    },
+    {
+      "id": "r7",
+      "title": "Mount Doom (Orodruin)",
+      "region": "Plateau of Gorgoroth, Mordor",
+      "date": "25 Mar 1419",
+      "chapter": "Book VI · Mount Doom",
+      "mode": {
+        "id": "eagle",
+        "label": "Rescued by Great Eagles",
+        "emoji": "🦅"
+      },
+      "x": 87.2,
+      "y": 81.8,
+      "story": "Sam carries an exhausted Frodo up the smoking slopes of Orodruin. At the Cracks of Doom the One Ring falls into the fire, Barad-dûr collapses, and Gwaihir the Windlord bears Frodo and Sam out of the ruin.",
+      "highlight": "The One Ring is unmade on 25 March, marking the dawn of the Fourth Age.",
+      "photos": [
+        {
+          "id": "fr_eagles_rescue",
+          "caption": "Swept from Ruin on the Wings of the Great Eagles",
+          "dateTaken": "25 Mar 1419",
+          "path": "media/trips/eagles-flight.jpg",
+          "alongWay": true,
+          "routeProgress": 0.6
+        }
+      ]
+    },
+    {
+      "id": "r8",
+      "title": "Home to Bag End & The Golden Mallorn",
+      "region": "Hobbiton, The Shire",
+      "date": "Nov 1419 – Apr 1420",
+      "chapter": "Book VI · The Scouring of the Shire",
+      "mode": {
+        "id": "pony",
+        "label": "Home with Bill the Pony",
+        "emoji": "🐴"
+      },
+      "x": 15,
+      "y": 48,
+      "story": "Reunited with Bill the Pony at Bree, the four Travellers restore freedom to The Shire. Sam plants Galadriel's silver nut in the Party Field, ushering in the miraculous golden spring of 1420 and marrying Rosie Cotton.",
+      "highlight": "Frodo completes his chapters of the Red Book and passes the pages to Sam.",
+      "photos": [
+        {
+          "id": "fr_shire_spring",
+          "caption": "Spring Blossoms Returned to Bag End",
+          "dateTaken": "6 Apr 1420",
+          "path": "media/trips/bag-end.jpg"
+        }
+      ]
+    },
+    {
+      "id": "r9",
+      "title": "The Grey Havens (Mithlond)",
+      "region": "Gulf of Lune, Lindon",
+      "date": "29 Sep 1421",
+      "chapter": "Book VI · The Grey Havens",
+      "mode": {
+        "id": "ship",
+        "label": "White Elven Ship",
+        "emoji": "⛵"
+      },
+      "x": 5.5,
+      "y": 48,
+      "story": "At the quiet quays of Círdan the Shipwright, Frodo and Bilbo board the last White Ship with Gandalf, Elrond, and Galadriel, bidding farewell to Sam, Merry, and Pippin before Sam returns home to Rosie and little Elanor.",
+      "highlight": "\"Well, I'm back,\" Sam says at Bag End as supper waits inside."
+    }
+  ]
+}

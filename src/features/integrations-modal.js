@@ -90,7 +90,18 @@ export function openWorkspaceConfirmDialog({ title, actionSummary, targetTitle, 
   `;
 
   document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+  const onEsc = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    }
+  };
+  const close = () => {
+    window.removeEventListener('keydown', onEsc, true);
+    overlay.remove();
+  };
+  window.addEventListener('keydown', onEsc, true);
   overlay.querySelector('#ws-confirm-x')?.addEventListener('click', close);
   overlay.querySelector('#ws-confirm-cancel')?.addEventListener('click', close);
   overlay.addEventListener('click', e => { if (e.target === overlay) close(); });

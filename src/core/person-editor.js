@@ -168,13 +168,22 @@ export function editPersonInTree(tree, personId, updates = {}) {
     }
   }
 
-  if (updates.occupation !== undefined && String(updates.occupation).trim()) {
-    const occEv = makeEvent('OCCU', 'Occupation', {
-      value: String(updates.occupation).trim(),
-    });
-    if (occEv) {
-      person.events = [...(person.events || []), occEv];
-      patchEvents.push({ tag: 'OCCU', label: 'Occupation', value: occEv.value });
+  if (updates.occupation !== undefined) {
+    const cleanOccu = String(updates.occupation).trim();
+    const existingIdx = (person.events || []).map(e => e.tag).lastIndexOf('OCCU');
+    if (cleanOccu) {
+      const occEv = makeEvent('OCCU', 'Occupation', { value: cleanOccu });
+      if (occEv) {
+        if (existingIdx >= 0) {
+          person.events = [...person.events];
+          person.events[existingIdx] = { ...person.events[existingIdx], value: cleanOccu };
+        } else {
+          person.events = [...(person.events || []), occEv];
+        }
+        patchEvents.push({ tag: 'OCCU', label: 'Occupation', value: cleanOccu, replacePrimary: true });
+      }
+    } else if (existingIdx >= 0) {
+      person.events = person.events.filter((_, idx) => idx !== existingIdx);
     }
   }
 

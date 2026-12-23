@@ -237,7 +237,7 @@ export function renderTreeSwitcherModal({
         <div class="audit-row ${v.id === active?.id ? 'vault-active' : ''}" style="cursor:default;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
           <div data-pick-vault="${esc(v.id)}" role="button" tabindex="0" style="cursor:pointer;flex:1;min-width:190px">
             <strong>${isDemo ? '🌿 ' : v.kind === 'private' ? '🔐 ' : '🌳 '}${esc(v.label)}</strong>
-            <div style="font-size:12px;color:var(--ink-secondary)">${v.tree.stats.people.toLocaleString()} people · ${v.tree.stats.families.toLocaleString()} families${petCount ? ` · ${petCount} pets 🐾` : ''} · ${kindLabel(v)}</div>
+            <div style="font-size:12px;color:var(--ink-secondary)">${v.tree.stats.people.toLocaleString()} people · ${v.tree.stats.families.toLocaleString()} families${petCount ? ` · ${petCount} ${petCount === 1 ? 'pet' : 'pets'} 🐾` : ''} · ${kindLabel(v)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             ${repoUrl ? `
@@ -1149,13 +1149,13 @@ export function renderAddContributionModal({
     ? (isVaultAdmin ? '⚡ Save & Publish to Family Vault' : '💌 Share with Family')
     : 'Save to This Tree';
 
-  openModal(
+  const modalHost = openModal(
     `💌 Share a Memory for ${name}`,
     canShareLive
       ? 'Add a memory, family lore, photo, or health note — saved directly to the private family archive.'
       : 'Saved right away in your browser cache (never uploaded without your consent).',
     `
-      <div class="seg-control" style="margin-bottom:6px;grid-template-columns:repeat(6, minmax(0, 1fr))">
+      <div class="seg-control seg-control-6" style="margin-bottom:6px">
         <button class="seg-btn ${initialTab === 'story' ? 'active' : ''}" data-ctab="story" type="button">Memory</button>
         <button class="seg-btn ${initialTab === 'photo' ? 'active' : ''}" data-ctab="photo" type="button">Photo</button>
         <button class="seg-btn ${initialTab === 'fact' ? 'active' : ''}" data-ctab="fact" type="button">Fact</button>
@@ -1174,10 +1174,40 @@ export function renderAddContributionModal({
   let pickedDocDataUrl = '';
   let pickedDocName = '';
   let mediaRecorder = null;
+  let activeMediaStream = null;
+  let activeRecognition = null;
+  let suppressRecorderSave = false;
   let audioChunks = [];
   const pane = document.getElementById('contrib-form-pane');
 
+  function stopActiveVoiceRecording({ discard = false } = {}) {
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch {}
+      activeRecognition = null;
+    }
+    if (discard) suppressRecorderSave = true;
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      try { mediaRecorder.stop(); } catch {}
+    }
+    mediaRecorder = null;
+    if (activeMediaStream) {
+      try { activeMediaStream.getTracks().forEach(t => t.stop()); } catch {}
+      activeMediaStream = null;
+    }
+  }
+
+  if (typeof MutationObserver !== 'undefined' && modalHost) {
+    const obs = new MutationObserver(() => {
+      if (modalHost.classList.contains('hidden') || !pane?.isConnected) {
+        stopActiveVoiceRecording({ discard: true });
+        obs.disconnect();
+      }
+    });
+    obs.observe(modalHost, { attributes: true, attributeFilter: ['class'] });
+  }
+
   async function finalizeContribution({ applyLocal, singleDraft, itemLabel, forceLocalBatch = false, btnEl = null }) {
+    stopActiveVoiceRecording({ discard: true });
     if (canShareLive && !forceLocalBatch) {
       if (btnEl) {
         btnEl.disabled = true;
@@ -1269,12 +1299,11 @@ export function renderAddContributionModal({
           ${batchLinkHtml()}
         </div>`;
 
-      let liveRecognition = null;
       let capturedTranscript = '';
       const stopRecognition = () => {
-        if (liveRecognition) {
-          try { liveRecognition.stop(); } catch {}
-          liveRecognition = null;
+        if (activeRecognition) {
+          try { activeRecognition.stop(); } catch {}
+          activeRecognition = null;
         }
       };
 
@@ -1322,6 +1351,8 @@ export function renderAddContributionModal({
         }
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          activeMediaStream = stream;
+          suppressRecorderSave = false;
           audioChunks = [];
           capturedTranscript = '';
           const bodyEl = pane.querySelector('#cf-body');
@@ -1331,9 +1362,12 @@ export function renderAddContributionModal({
           mediaRecorder.onstop = () => {
             stopRecognition();
             stream.getTracks().forEach(t => t.stop());
+            if (activeMediaStream === stream) activeMediaStream = null;
+            if (suppressRecorderSave || !pane?.isConnected) return;
             const blob = new Blob(audioChunks, { type: 'audio/webm' });
             const fr = new FileReader();
             fr.onload = () => {
+              if (suppressRecorderSave || !pane?.isConnected) return;
               recordedAudioUrl = String(fr.result || '');
               const audioPrev = pane.querySelector('#cf-audio-preview');
               if (audioPrev) audioPrev.innerHTML = `<audio controls src="${recordedAudioUrl}" style="width:100%;height:32px"></audio>`;
@@ -1348,11 +1382,11 @@ export function renderAddContributionModal({
           const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (SpeechRec) {
             try {
-              liveRecognition = new SpeechRec();
-              liveRecognition.continuous = true;
-              liveRecognition.interimResults = true;
-              liveRecognition.lang = 'en-US';
-              liveRecognition.onresult = (ev) => {
+              activeRecognition = new SpeechRec();
+              activeRecognition.continuous = true;
+              activeRecognition.interimResults = true;
+              activeRecognition.lang = 'en-US';
+              activeRecognition.onresult = (ev) => {
                 let finalStr = '';
                 let interimStr = '';
                 for (let i = 0; i < ev.results.length; i++) {
@@ -1363,8 +1397,8 @@ export function renderAddContributionModal({
                 capturedTranscript = `${finalStr}${interimStr}`.trim();
                 if (bodyEl && capturedTranscript) bodyEl.value = `${prefixText}${capturedTranscript}`.trim();
               };
-              liveRecognition.onerror = () => {};
-              liveRecognition.start();
+              activeRecognition.onerror = () => {};
+              activeRecognition.start();
               if (statusEl) statusEl.textContent = '🗣️ Listening & transcribing live in your browser…';
             } catch {}
           } else if (statusEl) {
@@ -1865,6 +1899,9 @@ export function renderAddContributionModal({
 
   document.querySelectorAll('[data-ctab]').forEach(b => {
     b.addEventListener('click', () => {
+      if (b.dataset.ctab !== tab) {
+        stopActiveVoiceRecording({ discard: true });
+      }
       tab = b.dataset.ctab;
       document.querySelectorAll('[data-ctab]').forEach(x => x.classList.toggle('active', x === b));
       draw();

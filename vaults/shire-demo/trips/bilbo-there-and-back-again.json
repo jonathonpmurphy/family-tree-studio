@@ -1,7 +1,7 @@
 {
   "id": "hobbit-there-and-back-again",
-  "title": "There and Back Again \u2014 Bilbo's Quest of Erebor",
-  "subtitle": "S.R. 1341 \u2013 1342 (T.A. 2941 \u2013 2942) \u00b7 10 Iconic Stops Across Middle-earth",
+  "title": "There and Back Again — Bilbo's Quest of Erebor",
+  "subtitle": "S.R. 1341 – 1342 (T.A. 2941 – 2942) · 10 Iconic Stops Across Middle-earth",
   "mapTheme": "middle-earth",
   "participants": [
     "@I21@"
@@ -9,38 +9,41 @@
   "companionsLabel": "Bilbo Baggins, Gandalf & Thorin Oakenshield's Company",
   "convergenceHomes": [
     {
-      "name": "Bilbo Baggins",
-      "from": "Bag End, Hobbiton",
-      "x": 14,
-      "y": 46
-    },
-    {
       "name": "Thorin & Company",
       "from": "Blue Mountains (Ered Luin)",
-      "x": 6,
-      "y": 38
+      "emoji": "⚒️",
+      "x": 7.5,
+      "y": 34
+    },
+    {
+      "name": "Bilbo Baggins",
+      "from": "Bag End, Hobbiton",
+      "emoji": "🌿",
+      "x": 15,
+      "y": 48
     },
     {
       "name": "Gandalf the Grey",
       "from": "Bree & Eriador",
-      "x": 25,
-      "y": 44
+      "emoji": "🧙",
+      "x": 34,
+      "y": 48
     }
   ],
   "stops": [
     {
       "id": "h1",
       "title": "Bag End & The Green Dragon, Bywater",
-      "region": "The Shire",
+      "region": "Westfarthing, The Shire",
       "date": "27 Apr 1341",
-      "chapter": "Ch. 1\u20132 \u00b7 An Unexpected Party",
+      "chapter": "Ch. 1–2 · An Unexpected Party",
       "mode": {
         "id": "pony",
         "label": "By Pony",
-        "emoji": "\ud83d\udc34"
+        "emoji": "🐴"
       },
-      "x": 14,
-      "y": 46,
+      "x": 15,
+      "y": 48,
       "story": "After an unforgettable tea with thirteen Dwarves, Bilbo sprints down the Hill without hat or pocket-handkerchief to join Thorin & Company at the Green Dragon Inn.",
       "highlight": "Left Bag End on his first adventure at age 50.",
       "photos": [
@@ -48,7 +51,7 @@
           "id": "sh_bag_end",
           "caption": "Bag End Green Door, Hobbiton",
           "dateTaken": "27 Apr 1341",
-          "path": "media/trips/bag-end.svg"
+          "path": "media/trips/bag-end.jpg"
         }
       ]
     },
@@ -57,22 +60,22 @@
       "title": "The Trollshaws",
       "region": "Eastern Eriador",
       "date": "28 May 1341",
-      "chapter": "Ch. 2 \u00b7 Roast Mutton",
+      "chapter": "Ch. 2 · Roast Mutton",
       "mode": {
         "id": "pony",
         "label": "By Pony",
-        "emoji": "\ud83d\udc34"
+        "emoji": "🐴"
       },
-      "x": 31,
-      "y": 41,
-      "story": "Bilbo tries his hand as official burglar against three stone-trolls (Tom, Bert & William). Gandalf delays them until dawn turns them to stone \u2014 revealing the Elven blade Sting in their hoard.",
+      "x": 43,
+      "y": 45,
+      "story": "Bilbo tries his hand as official burglar against three stone-trolls (Tom, Bert & William). Gandalf delays them until dawn turns them to stone, revealing the Elven blade Sting in their hoard.",
       "highlight": "Discovered the Gondolin Elven-knife later named Sting.",
       "photos": [
         {
           "id": "sh_trolls",
           "caption": "Three Stone-Trolls at Dawn",
           "dateTaken": "28 May 1341",
-          "path": "media/trips/trollshaws.svg"
+          "path": "media/trips/trollshaws.jpg"
         }
       ]
     },
@@ -80,23 +83,23 @@
       "id": "h3",
       "title": "Rivendell (The Last Homely House)",
       "region": "Valley of Imladris",
-      "date": "4 \u2013 22 Jun 1341",
-      "chapter": "Ch. 3 \u00b7 A Short Rest",
+      "date": "4 – 22 Jun 1341",
+      "chapter": "Ch. 3 · A Short Rest",
       "mode": {
         "id": "pony",
         "label": "By Pony",
-        "emoji": "\ud83d\udc34"
+        "emoji": "🐴"
       },
-      "x": 42,
-      "y": 39,
-      "story": "Lord Elrond welcomes the company for a peaceful Midsummer fortnight and deciphers the hidden moon-letters on Thr\u00f3r's map, revealing the secret keyhole on Durin's Day.",
+      "x": 47,
+      "y": 44,
+      "story": "Lord Elrond welcomes the company for a peaceful Midsummer fortnight and deciphers the hidden moon-letters on Thrór's map, revealing the secret keyhole on Durin's Day.",
       "highlight": "Elrond reads the moon-letters on Midyear's Day.",
       "photos": [
         {
           "id": "sh_rivendell",
           "caption": "Moon-Letters in Rivendell",
           "dateTaken": "Midyear's Day 1341",
-          "path": "media/trips/rivendell.svg"
+          "path": "media/trips/rivendell.jpg"
         }
       ]
     },
@@ -104,15 +107,15 @@
       "id": "h4",
       "title": "High Pass & Goblin-town",
       "region": "The Misty Mountains",
-      "date": "16 \u2013 18 Jul 1341",
-      "chapter": "Ch. 4\u20135 \u00b7 Riddles in the Dark",
+      "date": "16 – 18 Jul 1341",
+      "chapter": "Ch. 4–5 · Riddles in the Dark",
       "mode": {
         "id": "walk",
         "label": "On Foot",
-        "emoji": "\ud83d\udeb6"
+        "emoji": "🥾"
       },
-      "x": 50,
-      "y": 36,
+      "x": 51.2,
+      "y": 40.5,
       "story": "Sheltering from a thunder-battle, the company is captured by Goblins. Lost alone in the dark, Bilbo finds a plain gold ring, outwits Gollum in a game of riddles, and spares him out of pity.",
       "highlight": "Found the One Ring & won the Riddle Game.",
       "photos": [
@@ -120,7 +123,7 @@
           "id": "sh_ring",
           "caption": "The Plain Gold Ring in the Dark",
           "dateTaken": "17 Jul 1341",
-          "path": "media/trips/riddles-dark.svg"
+          "path": "media/trips/riddles-dark.jpg"
         }
       ]
     },
@@ -128,15 +131,15 @@
       "id": "h5",
       "title": "The Carrock & Beorn's Hall",
       "region": "Vales of Anduin",
-      "date": "19 \u2013 22 Jul 1341",
-      "chapter": "Ch. 6\u20137 \u00b7 Queer Lodgings",
+      "date": "19 – 22 Jul 1341",
+      "chapter": "Ch. 6–7 · Queer Lodgings",
       "mode": {
         "id": "eagle",
-        "label": "Giant Eagles",
-        "emoji": "\ud83e\udd85"
+        "label": "Great Eagles",
+        "emoji": "🦅"
       },
-      "x": 59,
-      "y": 34,
+      "x": 58.8,
+      "y": 36,
       "story": "Trapped atop burning pines by Wargs and Goblins, the company is swept through the night sky by the Lord of the Eagles to the Carrock, then hosted by the skin-changer Beorn.",
       "highlight": "Rescued by the Great Eagles & outfitted with fresh ponies by Beorn.",
       "photos": [
@@ -144,7 +147,7 @@
           "id": "sh_eagles",
           "caption": "Soaring East on the Great Eagles",
           "dateTaken": "19 Jul 1341",
-          "path": "media/trips/eagles-flight.svg",
+          "path": "media/trips/eagles-flight.jpg",
           "alongWay": true,
           "routeProgress": 0.52
         }
@@ -154,55 +157,55 @@
       "id": "h6",
       "title": "Mirkwood & the Spider Clearing",
       "region": "Greenwood the Great",
-      "date": "16 Aug \u2013 1 Sep 1341",
-      "chapter": "Ch. 8 \u00b7 Flies and Spiders",
+      "date": "16 Aug – 1 Sep 1341",
+      "chapter": "Ch. 8 · Flies and Spiders",
       "mode": {
         "id": "walk",
         "label": "On Foot",
-        "emoji": "\ud83d\udeb6"
+        "emoji": "🥾"
       },
-      "x": 69,
-      "y": 37,
-      "story": "Without Gandalf, the travelers stray off the Elf-path into dark Mirkwood. Bilbo climbs above the canopy to spot blue butterflies, names his sword Sting, and single-handedly rescues the Dwarves from giant spiders.",
+      "x": 68.5,
+      "y": 39,
+      "story": "Without Gandalf, the travelers stray off the Elf-path into dark Mirkwood. Bilbo climbs above the canopy to spot blue butterflies, names his sword Sting, and rescues the Dwarves from giant spiders.",
       "highlight": "Bilbo earns the Dwarves' respect as their bravest rescuer."
     },
     {
       "id": "h7",
-      "title": "Woodland Realm \u2192 Forest River",
+      "title": "Woodland Realm → Forest River",
       "region": "Halls of Thranduil",
       "date": "22 Sep 1341",
-      "chapter": "Ch. 9 \u00b7 Barrels Out of Bond",
+      "chapter": "Ch. 9 · Barrels Out of Bond",
       "mode": {
         "id": "barrel",
         "label": "River Barrels",
-        "emoji": "\ud83d\udee2\ufe0f"
+        "emoji": "🛢️"
       },
-      "x": 76,
-      "y": 31,
+      "x": 75.5,
+      "y": 33.8,
       "story": "Captured by the Wood-elves, the Dwarves sit locked in Thranduil's caverns until invisible Bilbo steals the jailer's keys, packs all thirteen Dwarves into empty wine barrels, and rides the rapids downstream.",
-      "highlight": "The legendary barrel escape down the Forest River."
+      "highlight": "The barrel escape down the rushing Forest River."
     },
     {
       "id": "h8",
       "title": "Lake-town (Esgaroth)",
       "region": "The Long Lake",
-      "date": "24 Sep \u2013 10 Oct 1341",
-      "chapter": "Ch. 10 \u00b7 A Warm Welcome",
+      "date": "24 Sep – 10 Oct 1341",
+      "chapter": "Ch. 10 · A Warm Welcome",
       "mode": {
         "id": "boat",
         "label": "By Boat",
-        "emoji": "\u26f5"
+        "emoji": "⛵"
       },
-      "x": 82,
-      "y": 36,
+      "x": 83.2,
+      "y": 38.2,
       "story": "Waterlogged barrels float into the wooden stilt-town of Esgaroth, where ancient songs of the King under the Mountain are revived and the townsfolk equip the company with boats and supplies.",
-      "highlight": "First clear glimpse of the Lonely Mountain rising on the horizon.",
+      "highlight": "First clear glimpse of the Lonely Mountain rising across Long Lake.",
       "photos": [
         {
           "id": "sh_barrels",
           "caption": "Riding Wine Barrels to Lake-town",
           "dateTaken": "23 Sep 1341",
-          "path": "media/trips/barrels-river.svg",
+          "path": "media/trips/barrels-river.jpg",
           "alongWay": true,
           "routeProgress": 0.48
         }
@@ -210,49 +213,49 @@
     },
     {
       "id": "h9",
-      "title": "Erebor \u2014 The Lonely Mountain",
+      "title": "Erebor — The Lonely Mountain",
       "region": "Kingdom Under the Mountain",
-      "date": "22 Oct \u2013 Nov 1341",
-      "chapter": "Ch. 11\u201317 \u00b7 Smaug & Five Armies",
+      "date": "22 Oct – Nov 1341",
+      "chapter": "Ch. 11–17 · Smaug & Five Armies",
       "mode": {
         "id": "walk",
         "label": "On Foot",
-        "emoji": "\ud83d\udeb6"
+        "emoji": "🥾"
       },
       "x": 87,
-      "y": 24,
+      "y": 27,
       "story": "On Durin's Day the last autumn sun unlocks the Secret Door. Bilbo steals a golden cup from Smaug, discovers the dragon's bare patch, receives his Mithril Coat, and helps broker peace before the Battle of Five Armies.",
       "highlight": "Smaug defeated by Bard of Dale; Erebor reclaimed.",
       "photos": [
         {
           "id": "sh_erebor",
-          "caption": "Erebor \u2014 The Lonely Mountain",
+          "caption": "Erebor — The Lonely Mountain Across Long Lake",
           "dateTaken": "Durin's Day 1341",
-          "path": "media/trips/erebor.svg"
+          "path": "media/trips/erebor.jpg"
         }
       ]
     },
     {
       "id": "h10",
-      "title": "Home Again \u2014 Bag End, Hobbiton",
-      "region": "The Shire",
+      "title": "Home Again — Bag End, Hobbiton",
+      "region": "Westfarthing, The Shire",
       "date": "22 Jun 1342",
-      "chapter": "Ch. 19 \u00b7 The Last Stage",
+      "chapter": "Ch. 19 · The Last Stage",
       "mode": {
         "id": "pony",
         "label": "Home by Pony",
-        "emoji": "\ud83d\udc34"
+        "emoji": "🐴"
       },
-      "x": 14,
-      "y": 46,
-      "story": "Returning west with Gandalf and two small chests of treasure, Bilbo arrives at Bag End mid-auction just in time to reclaim his silver spoons from Lobelia Sackville-Baggins \u2014 and begin writing his memoir.",
+      "x": 15,
+      "y": 48,
+      "story": "Returning west with Gandalf and two small chests of treasure, Bilbo arrives at Bag End mid-auction just in time to reclaim his silver spoons and begin writing his Red Book memoir.",
       "highlight": "Returned 14 months later as a changed Hobbit with a lifetime of stories.",
       "photos": [
         {
           "id": "sh_home",
           "caption": "Home Again at Bag End",
           "dateTaken": "22 Jun 1342",
-          "path": "media/trips/bag-end.svg"
+          "path": "media/trips/bag-end.jpg"
         }
       ]
     }

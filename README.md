@@ -23,7 +23,7 @@ An interactive family tree viewer, 3D migration map, poster builder, and private
 
 ---
 
-## Core Features (`v3.27`)
+## Core Features (`v3.28`)
 
 ### Starting, Importing & Hosting Family Trees
 - **Unified `+ New / Open Tree` Dialog:** Every entry point across the top bar, demo banner, Explore menu, Tree Switcher, and Person Inspector opens one consistent dialog supporting:
@@ -43,9 +43,9 @@ An interactive family tree viewer, 3D migration map, poster builder, and private
   - **Radial Fan Chart** (`180°` / `240°` / `360°`, up to 8 generations) with upright portraits on the center locket and rings 1–4, plus outer-rim origin markers
   - **Hourglass View** (ancestors and descendants centered on any person)
   - **Descendant Tree** (forward cascade across generations with tethered Pet Companion Tiles)
-  - **3D Globe Migration Map** (MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, **Birthplaces**, **Where Are They Now**, and **🪦 Cemeteries & Burials** mode with Google Maps Directions & Find A Grave links, plus illustrated Middle-earth cartography on the Shire demo)
+  - **3D Globe Migration Map & Interactive Middle-earth Atlas** (MapLibre GL v5 3D Globe / 2D Flat toggle, Atlas · Satellite · Terrain basemaps, **Birthplaces**, **Where Are They Now**, and **🪦 Cemeteries & Burials** mode with Google Maps Directions & Find A Grave links; plus hand-inked Middle-earth cartography on the Shire demo with **The Shire & Four Farthings**, **Wilderland & Erebor**, and **Rohan, Gondor & Mordor** region zooms, family migration arcs, and canonical quest route overlays)
   - **4 Additional Views under `More ▾`:** **⏳ Lifespan Timeline**, **🎀 Couple's Bowtie**, **🏡 Extended Family & Cousins**, and **🖼️ Living Photo Wall** (`All / Portraits / Scans / 🐾 Pets / At My Age / 🎙️ Stories`)
-- **Color Lenses:** Recolor charts by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** with an accessible SVG legend.
+- **Color Lenses:** Recolor charts by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** with a multi-row SVG legend that stays legible on phones and desktops.
 - **Pet Companion Tiles (`🐾`):** Dedicated dashed-gold cards with circular pet portraits, species/breed, and tethers across Pedigree, Descendants, Bowtie, Extended Family, and Timeline.
 - **6 WCAG 2.1/2.2 AA Accessible Themes:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (verified in `tests/accessibility-contrast.test.js`), plus custom crests, browser tab favicons, and an installable PWA shell.
 
@@ -55,7 +55,7 @@ An interactive family tree viewer, 3D migration map, poster builder, and private
 - **Posters, Greeting Cards & Offline `.zip` Backup:** Export **24×36 Archival Wall Posters** with scannable QR codes, **5×7 Greeting Card Inserts**, vector `.svg`, high-resolution `.png`, or a self-contained **Offline `.zip` Archive** (`tree.ged`, `tree.manifest.json`, sidecars, and standalone `offline-viewer.html`).
 
 ### Stories, Trips, Contacts, Calendars & Feedback
-- **Animated Trip Replays with Route Vehicles, Stop Photos & Multi-Home Convergence:** Watch vehicles travel smoothly along great-circle or waypoint arcs with optional route and stop photo thumbnails, adjustable photo density, and multi-family convergence lines flying in from each participant's home city.
+- **Animated Trip Replays with Route Vehicles, Large Stop Photo Postcards & Multi-Home Convergence:** Watch vehicles travel smoothly along great-circle or waypoint arcs with large framed stop and en-route photo postcards, a 1-second photo-viewing pause at illustrated stops and waypoints, adjustable photo density, and multi-home convergence lines flying in from each traveler's origin (including painted watercolor quest scenes and Council of Elrond convergence on the Shire demo).
 - **Google Calendar Birthday Scanner & Calendar Chooser:** Scans your selected Google Calendars (read-only) across the full year, lets you pick which calendars to include, excludes other people's shared email calendars by default, strips bulk-sync placeholder years, and resolves kinship titles like `"Mom's Birthday"` or `"Pap's Birthday"` using your position in the tree.
 - **macOS Apple Contacts (`.abbu`), `.vcf` & Google Contacts Importer/Auditor:** Drag and drop a macOS `.abbu` Contacts Archive (or `.abbu.zip`, `.vcf`, or Google `.csv`) directly into your browser to parse SQLite/plist records (including yearless birthdays) and audit or stage missing family birthdays and addresses.
 - **Voice Oral History, Newspaper OCR, Family Showcase & Medical History Card:** Record voice memories with live captions, read text from historical obituary or census scans locally (or batch-process folders with [`scripts/ocr-scans-to-sidecars.py`](./scripts/ocr-scans-to-sidecars.py)), browse IMDb/YouTube/publication credits in **Family Showcase**, and print a **Family Medical History Card (`❤️`)**.
