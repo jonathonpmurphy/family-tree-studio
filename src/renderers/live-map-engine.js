@@ -1204,9 +1204,196 @@ export function normalizePhotoPauseMs(val, fallback = 1000) {
   return fallback;
 }
 
+function photoStableKey(ph) {
+  if (!ph || typeof ph !== 'object') return '';
+  return String(ph.id || ph.path || ph.photoUrl || ph.previewUrl || '').trim();
+}
+
+function stableHashInt(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function buildTreePhotoContext(tree, currentUserPersonId = null, rootId = null) {
+  const individuals = tree?.individuals;
+  const inTreeIds = new Set();
+  const tokenToIds = new Map();
+  if (individuals && typeof individuals.entries === 'function') {
+    for (const [id, p] of individuals.entries()) {
+      inTreeIds.add(id);
+      const rawTokens = new Set();
+      if (p?.preferredName) {
+        const pref = String(p.preferredName).trim();
+        rawTokens.add(pref);
+        const prefFirst = pref.split(/\s+/)[0] || '';
+        if (prefFirst) rawTokens.add(prefFirst);
+      }
+      if (Array.isArray(p?.nicknames)) {
+        for (const n of p.nicknames) if (n) rawTokens.add(String(n).trim());
+      }
+      const firstGiven = String(p?.given || p?.name || '').trim().split(/\s+/)[0] || '';
+      if (firstGiven) rawTokens.add(firstGiven);
+      const fullName = String(p?.name || '').trim();
+      if (fullName) rawTokens.add(fullName);
+
+      for (const tok of rawTokens) {
+        const clean = tok.toLowerCase().replace(/^["'“”]+|["'“”]+$/g, '').trim();
+        if (clean.length < 3) continue;
+        if (!tokenToIds.has(clean)) tokenToIds.set(clean, new Set());
+        tokenToIds.get(clean).add(id);
+      }
+    }
+  }
+
+  const immediateFamilyIds = new Set();
+  const collectImmediate = (anchorId) => {
+    if (!anchorId || !individuals?.get) return;
+    const p = individuals.get(anchorId);
+    if (!p) return;
+    immediateFamilyIds.add(anchorId);
+    const fams = tree?.families;
+    if (!fams?.get) return;
+    for (const fid of [...(p.famc || []), ...(p.fams || [])]) {
+      const f = fams.get(fid);
+      if (!f) continue;
+      if (f.husb) immediateFamilyIds.add(f.husb);
+      if (f.wife) immediateFamilyIds.add(f.wife);
+      for (const cid of f.children || []) immediateFamilyIds.add(cid);
+    }
+  };
+  collectImmediate(currentUserPersonId);
+  collectImmediate(rootId);
+
+  return {
+    hasTree: inTreeIds.size > 0,
+    inTreeIds,
+    tokenToIds,
+    immediateFamilyIds,
+    currentUserPersonId: (currentUserPersonId && inTreeIds.has(currentUserPersonId)) ? currentUserPersonId : null,
+    rootId: (rootId && inTreeIds.has(rootId)) ? rootId : null,
+  };
+}
+
+function analyzeTripPhotoSubjects(ph, ctx) {
+  const matchedInTree = new Set();
+  let explicitOutOfTreeCount = 0;
+
+  const explicitPeople = Array.isArray(ph?.people) ? ph.people : [];
+  for (const pid of explicitPeople) {
+    const cleanId = String(pid || '').trim();
+    if (!cleanId) continue;
+    if (!ctx.hasTree || ctx.inTreeIds.has(cleanId)) {
+      matchedInTree.add(cleanId);
+    } else {
+      explicitOutOfTreeCount++;
+    }
+  }
+
+  if (ctx.hasTree && matchedInTree.size === 0) {
+    const text = `${ph?.caption || ''} ${ph?.title || ''}`.toLowerCase();
+    if (text.trim()) {
+      for (const [tok, ids] of ctx.tokenToIds.entries()) {
+        if (ids.size > 2) continue; // skip highly ambiguous common first names
+        const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(text)) {
+          for (const id of ids) matchedInTree.add(id);
+        }
+      }
+    }
+  }
+
+  return {
+    matchedInTree: Array.from(matchedInTree),
+    explicitOutOfTreeCount,
+  };
+}
+
+/**
+ * Ranks & mixes photos for a single stop (and across consecutive stops in a trip) so:
+ * 1) Photos featuring the signed-in / current user, immediate family, and active family tree come first.
+ * 2) Photos tagged solely with people outside the active family tree are demoted.
+ * 3) Consecutive stops avoid repeating the same photo or showing the exact same person(s) back-to-back.
+ * 4) Changing `mixSeed` smoothly rotates variety among strong candidates on replay or 1-tap Mix.
+ */
+export function rankAndMixStopPhotos(validPhotos, {
+  ctx,
+  stopIdx = 0,
+  mixSeed = 0,
+  keystoneKey = '',
+  usedPhotoKeys = new Set(),
+  personAppearances = new Map(),
+  prevStopLeadKey = '',
+} = {}) {
+  if (!Array.isArray(validPhotos) || validPhotos.length <= 1) {
+    const only = validPhotos?.[0] || null;
+    if (!only) return { ordered: [], leadIds: [] };
+    const info = ctx ? analyzeTripPhotoSubjects(only, ctx) : { matchedInTree: [] };
+    return { ordered: [only], leadIds: info.matchedInTree };
+  }
+
+  const scored = validPhotos.map((ph, origIdx) => {
+    const key = photoStableKey(ph);
+    const info = ctx ? analyzeTripPhotoSubjects(ph, ctx) : { matchedInTree: [], explicitOutOfTreeCount: 0 };
+    const ids = info.matchedInTree;
+    let score = 0;
+
+    if (ctx?.hasTree) {
+      if (ctx.currentUserPersonId && ids.includes(ctx.currentUserPersonId)) score += 76;
+      if (ctx.rootId && ctx.rootId !== ctx.currentUserPersonId && ids.includes(ctx.rootId)) score += 24;
+
+      let immBonus = 0;
+      for (const id of ids) {
+        if (id !== ctx.currentUserPersonId && ctx.immediateFamilyIds.has(id)) immBonus += 16;
+      }
+      score += Math.min(32, immBonus);
+      score += Math.min(42, ids.length * 14);
+
+      if (info.explicitOutOfTreeCount > 0 && ids.length === 0) {
+        score -= 42;
+      }
+    }
+
+    // Never duplicate a photo already shown on an earlier stop or as the journey keystone when fresh active-tree alternatives exist
+    if (key && usedPhotoKeys.has(key)) score -= 145;
+    if (key && keystoneKey && key === keystoneKey) score -= 125;
+
+    // Cross-stop variety: penalize repeating the exact same featured person(s) across consecutive stops
+    const leadSig = ids.slice().sort().join(',');
+    if (leadSig && prevStopLeadKey && leadSig === prevStopLeadKey) {
+      score -= 22;
+    }
+    if (ids.length > 0) {
+      let repeatSum = 0;
+      for (const id of ids) repeatSum += (personAppearances.get(id) || 0);
+      const avgRepeats = repeatSum / ids.length;
+      score -= Math.round(avgRepeats * 18);
+    }
+
+    // Deterministic seeded mix jitter (when mixSeed > 0, rotates strong relevant choices cleanly)
+    const jitterSpan = mixSeed > 0 ? 28 : 4;
+    const seedBonus = (stableHashInt(`${mixSeed}:${stopIdx}:${key || origIdx}`) % (jitterSpan + 1));
+    score += seedBonus;
+
+    return { ph, origIdx, score, ids, leadSig };
+  });
+
+  scored.sort((a, b) => (b.score - a.score) || (a.origIdx - b.origIdx));
+  return {
+    ordered: scored.map(x => x.ph),
+    leadIds: scored[0]?.ids || [],
+    leadSig: scored[0]?.leadSig || '',
+  };
+}
+
 /**
  * Computes Stop Photo cards and En-Route ("Along the Way") Photo cards for both 3D MapLibre and SVG maps
- * according to `photoDensity` (`'all'` | `'stops'` | `'active'` | `'off'`) and `photosPerStop` (`1` | `2` | `3` | `'all'`).
+ * according to `photoDensity` (`'all'` | `'stops'` | `'active'` | `'off'`), `photosPerStop` (`1` | `2` | `3` | `'all'`),
+ * and optional active-user / family-tree relevance + variety mixing (`tree`, `currentUserPersonId`, `rootId`, `mixSeed`).
  */
 export function planTripMapPhotos(trip, {
   photoDensity = 'all',
@@ -1214,6 +1401,10 @@ export function planTripMapPhotos(trip, {
   activeIdx = 0,
   passingLegToIdx = -1,
   passingProgress = -1,
+  tree = null,
+  currentUserPersonId = null,
+  rootId = null,
+  mixSeed = 0,
 } = {}) {
   const stops = Array.isArray(trip?.stops) ? trip.stops : [];
   const density = ['all', 'stops', 'active', 'off'].includes(photoDensity) ? photoDensity : 'all';
@@ -1222,11 +1413,30 @@ export function planTripMapPhotos(trip, {
   const stopPhotos = [];
   const wayPhotos = [];
 
+  const ctx = buildTreePhotoContext(tree, currentUserPersonId, rootId);
+  const keystoneKey = trip?.keystonePhoto ? photoStableKey(trip.keystonePhoto) : '';
+  const usedPhotoKeys = new Set();
+  const personAppearances = new Map();
+  let prevStopLeadKey = '';
+
   stops.forEach((st, idx) => {
-    const validPhotos = (Array.isArray(st?.photos) ? st.photos : []).filter(ph => {
+    const rawValidPhotos = (Array.isArray(st?.photos) ? st.photos : []).filter(ph => {
       const url = safeImageUrl(ph?.previewUrl || ph?.photoUrl || ph?.path || '');
       return Boolean(url);
     });
+
+    const ranked = (ctx.hasTree || mixSeed > 0 || usedPhotoKeys.size > 0 || keystoneKey)
+      ? rankAndMixStopPhotos(rawValidPhotos, {
+          ctx,
+          stopIdx: idx,
+          mixSeed,
+          keystoneKey,
+          usedPhotoKeys,
+          personAppearances,
+          prevStopLeadKey,
+        })
+      : { ordered: rawValidPhotos, leadIds: [], leadSig: '' };
+    const validPhotos = ranked.ordered;
 
     const explicitWay = [];
     const anchored = [];
@@ -1243,6 +1453,16 @@ export function planTripMapPhotos(trip, {
     }
 
     const primary = anchored[0] || explicitWay[0] || null;
+    if (primary) {
+      const pk = photoStableKey(primary);
+      if (pk) usedPhotoKeys.add(pk);
+      const pInfo = ctx.hasTree ? analyzeTripPhotoSubjects(primary, ctx) : { matchedInTree: [] };
+      for (const pid of pInfo.matchedInTree) {
+        personAppearances.set(pid, (personAppearances.get(pid) || 0) + 1);
+      }
+      prevStopLeadKey = pInfo.matchedInTree.slice().sort().join(',');
+    }
+
     const remainingSlots = Number.isFinite(perStopCap)
       ? Math.max(0, perStopCap - (primary ? 1 : 0))
       : Infinity;
@@ -1270,6 +1490,11 @@ export function planTripMapPhotos(trip, {
       ? [primary, ...(Number.isFinite(extraStopSlots) ? extraAnchored.slice(0, extraStopSlots) : extraAnchored)]
       : [];
 
+    for (const ph of [...showcasedPhotos, ...legCandidates]) {
+      const k = photoStableKey(ph);
+      if (k) usedPhotoKeys.add(k);
+    }
+
     const visibleOnMap = density === 'off'
       ? false
       : density === 'active'
@@ -1279,6 +1504,7 @@ export function planTripMapPhotos(trip, {
     stopPhotos.push({
       stopIdx: idx,
       primary,
+      orderedPhotos: validPhotos,
       showcasedPhotos,
       shownCount: showcasedPhotos.length + (density !== 'stops' ? legCandidates.length : 0),
       totalCount: validPhotos.length,
@@ -1364,21 +1590,36 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const stops = (trip?.stops || []).filter(s => typeof s.lat === 'number' && typeof s.lng === 'number');
   if (!gl || !containerEl || trip?.mapTheme === 'middle-earth' || stops.length === 0) return null;
 
+  const isCompactViewport = () => typeof window !== 'undefined' && (
+    window.innerWidth <= 768
+    || window.innerHeight <= 500
+    || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+  );
+  const initialCompact = isCompactViewport();
+
   let basemap = opts.basemap || 'atlas';
   const isDark = Boolean(opts.isDark);
-  let useGlobe = opts.useGlobe !== false;
+  let useGlobe = opts.useGlobe !== undefined ? Boolean(opts.useGlobe) : !initialCompact;
   let cameraMode = opts.cameraMode || (opts.cinematicFly === false ? 'steady' : 'follow'); // 'follow' | 'steady' | 'fly'
   let photoDensity = opts.photoDensity || 'all'; // 'all' | 'stops' | 'active' | 'off'
   let photosPerStop = normalizePhotosPerStop(opts.photosPerStop ?? trip?.playbackOptions?.photosPerStop, 3);
   let photoPauseMs = normalizePhotoPauseMs(opts.photoPauseMs ?? trip?.playbackOptions?.photoPauseMs, 1000);
   let showConvergence = opts.showConvergence !== false;
   let activeIdx = Math.max(0, Math.min(stops.length - 1, opts.activeIdx || 0));
-
-  const isCompactViewport = () => typeof window !== 'undefined' && (
-    window.innerWidth <= 768
-    || window.innerHeight <= 500
-    || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
-  );
+  const photoTree = opts.tree || null;
+  const currentUserPersonId = opts.currentUserPersonId || null;
+  const photoRootId = opts.rootId || null;
+  let mixSeed = Number(opts.mixSeed) || 0;
+  const photoPlanOpts = (extra = {}) => ({
+    photoDensity,
+    photosPerStop,
+    activeIdx,
+    tree: photoTree,
+    currentUserPersonId,
+    rootId: photoRootId,
+    mixSeed,
+    ...extra,
+  });
   let freeTouchPan = false;
 
   let animFrameId = 0;
@@ -1410,7 +1651,6 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const mapDiv = containerEl.querySelector('.trip-gl-canvas');
   const badgeEl = containerEl.querySelector('#trip-gl-badge');
   const firstStop = stops[activeIdx] || stops[0];
-  const initialCompact = isCompactViewport();
 
   let map;
   try {
@@ -1647,7 +1887,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     el.dataset.mapStopIdx = String(idx);
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const plan = planTripMapPhotos(trip, { photoDensity, photosPerStop, activeIdx });
+      const plan = planTripMapPhotos(trip, photoPlanOpts());
       const sp = plan.stopPhotos[idx];
       const shownPhoto = (spotlightStopIdx === idx && spotlightPhotoOverride) ? spotlightPhotoOverride : sp?.primary;
       if (idx === activeIdx && shownPhoto && sp?.visibleOnMap) {
@@ -1665,7 +1905,8 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const rebuildWayMarkers = () => {
     for (const wm of wayMarkers) wm.mk.remove();
     wayMarkers = [];
-    const basePlan = planTripMapPhotos(trip, { photoDensity: 'all', photosPerStop, activeIdx });
+    const basePlan = planTripMapPhotos(trip, photoPlanOpts({ photoDensity: 'all' }));
+    const compact = isCompactViewport();
     for (const wp of basePlan.wayPhotos) {
       if (typeof wp.lng !== 'number' || typeof wp.lat !== 'number') continue;
       const imgSrc = safeImageUrl(wp.photo.previewUrl || wp.photo.photoUrl || wp.photo.path || '');
@@ -1680,7 +1921,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
         e.stopPropagation();
         opts.onOpenPhoto?.(wp.photo, wp.stopIdx);
       });
-      const mk = new gl.Marker({ element: el, anchor: 'bottom', offset: [0, -14] }).setLngLat([wp.lng, wp.lat]).addTo(map);
+      const markerOpts = compact
+        ? { element: el, anchor: 'center' }
+        : { element: el, anchor: 'bottom', offset: [0, -14] };
+      const mk = new gl.Marker(markerOpts).setLngLat([wp.lng, wp.lat]).addTo(map);
       wayMarkers.push({ mk, el, wp });
     }
   };
@@ -1743,13 +1987,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   };
 
   const renderMarkersAndBadge = (customBadgeHtml = '') => {
-    const plan = planTripMapPhotos(trip, {
-      photoDensity,
-      photosPerStop,
-      activeIdx,
+    const plan = planTripMapPhotos(trip, photoPlanOpts({
       passingLegToIdx: activeLegState ? activeLegState.toIdx : -1,
       passingProgress: activeLegState ? activeLegState.progress : -1,
-    });
+    }));
 
     stopMarkers.forEach(({ el, stop }, i) => {
       const sp = plan.stopPhotos[i];
@@ -1803,6 +2044,20 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     syncGeoSources();
   };
 
+  const ensureGeoPointFramedOnStage = (lng, lat, duration = 280) => {
+    try {
+      const proj = map.project([lng, lat]);
+      const w = mapDiv?.clientWidth || 360;
+      const h = mapDiv?.clientHeight || 260;
+      const padX = isCompactViewport() ? 76 : 96;
+      const padTop = isCompactViewport() ? 74 : 84;
+      const padBot = isCompactViewport() ? 66 : 74;
+      if (proj.x < padX || proj.x > w - padX || proj.y < padTop || proj.y > h - padBot) {
+        map.easeTo({ center: [lng, lat], duration });
+      }
+    } catch {}
+  };
+
   const pulseStopPhoto = (idx, durationMs = photoPauseMs, overridePhoto = null, stepLabel = '') => {
     if (spotlightTimer) {
       clearTimeout(spotlightTimer);
@@ -1814,6 +2069,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       spotlightStepLabel = '';
       renderMarkersAndBadge();
       return;
+    }
+    const targetStop = stops[idx];
+    if (targetStop && cameraMode !== 'steady') {
+      ensureGeoPointFramedOnStage(targetStop.lng, targetStop.lat, 260);
     }
     spotlightStopIdx = idx;
     spotlightPhotoOverride = overridePhoto || null;
@@ -1839,8 +2098,8 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     const compact = isCompactViewport();
     map.fitBounds(b, {
       padding: compact
-        ? { top: 44, bottom: 44, left: 20, right: 20 }
-        : { top: 62, bottom: 52, left: 52, right: 52 },
+        ? { top: 64, bottom: 54, left: 48, right: 48 }
+        : { top: 68, bottom: 58, left: 60, right: 60 },
       maxZoom: 8.8,
       duration: animate ? 800 : 0,
       pitch: useGlobe ? (compact ? 14 : 18) : 0,
@@ -1926,7 +2185,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
 
     const legWayPhotos = (photoDensity === 'off' || photoDensity === 'stops')
       ? []
-      : planTripMapPhotos(trip, { photoDensity: 'all', photosPerStop, activeIdx: fromIdx }).wayPhotos
+      : planTripMapPhotos(trip, photoPlanOpts({ photoDensity: 'all', activeIdx: fromIdx })).wayPhotos
           .filter(w => w.stopIdx === toIdx)
           .sort((a, b) => a.routeProgress - b.routeProgress);
     const pausedWayIds = new Set();
@@ -1981,13 +2240,11 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       activeLegState = { fromIdx, toIdx, progress: easedT, pausedWayId };
 
       // Check if vehicle is currently passing / paused at an en-route photo
-      const plan = planTripMapPhotos(trip, {
-        photoDensity,
-        photosPerStop,
+      const plan = planTripMapPhotos(trip, photoPlanOpts({
         activeIdx: fromIdx,
         passingLegToIdx: toIdx,
         passingProgress: easedT,
-      });
+      }));
       const passingWay = plan.wayPhotos.find(w => w.isPassing);
       const badgeHtml = passingWay
         ? `<strong>📷 ${esc(passingWay.photo.caption || passingWay.photo.title || 'Along the way')}</strong><span>${modeEmoji} → ${esc(toStop.title)}</span>`
@@ -2044,8 +2301,8 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     const compact = isCompactViewport();
     map.fitBounds(b, {
       padding: compact
-        ? { top: 46, bottom: 46, left: 22, right: 22 }
-        : { top: 66, bottom: 58, left: 58, right: 58 },
+        ? { top: 64, bottom: 54, left: 46, right: 46 }
+        : { top: 70, bottom: 60, left: 64, right: 64 },
       maxZoom: 6.5,
       duration: 520,
       pitch: useGlobe ? (compact ? 16 : 22) : 0,
@@ -2189,6 +2446,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       }
       if (nextOpts.photoPauseMs !== undefined) {
         photoPauseMs = normalizePhotoPauseMs(nextOpts.photoPauseMs, photoPauseMs);
+      }
+      if (nextOpts.mixSeed !== undefined && Number(nextOpts.mixSeed) !== mixSeed) {
+        mixSeed = Number(nextOpts.mixSeed) || 0;
+        needsWayRebuild = true;
       }
       if (nextOpts.cameraMode && nextOpts.cameraMode !== cameraMode) {
         cameraMode = nextOpts.cameraMode;

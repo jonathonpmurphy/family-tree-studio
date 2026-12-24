@@ -1242,8 +1242,81 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
       mode: milestoneBadge,
       x,
       y,
+      photos: [],
     };
   });
+
+  // Attach varied personal & immediate-family media photos across stops (never duplicating the same image)
+  if (!maskLiving && stops.length > 0) {
+    const candidates = [];
+    const seenUrls = new Set();
+    const pushMedia = (url, caption, dateTaken, ownerId, priority = 1) => {
+      const clean = typeof url === 'string' ? url.trim() : '';
+      if (!clean || seenUrls.has(clean)) return;
+      seenUrls.add(clean);
+      candidates.push({
+        id: `lf_${candidates.length}_${ownerId}`,
+        previewUrl: clean,
+        caption: caption || '',
+        dateTaken: dateTaken || '',
+        people: [ownerId],
+        _priority: priority,
+      });
+    };
+
+    for (const m of person.media || []) {
+      if (m?.isDocument) continue;
+      const url = m?.previewUrl || m?.url || '';
+      if (url) pushMedia(url, m.title || story.name, m.date || '', person.id, 3);
+    }
+    if (person.photoDataUrl) {
+      pushMedia(person.photoDataUrl, story.name, '', person.id, 2);
+    }
+    for (const fid of [...(person.fams || []), ...(person.famc || [])]) {
+      const fam = tree.families?.get?.(fid);
+      if (!fam) continue;
+      const relIds = [fam.husb, fam.wife, ...(fam.children || [])].filter(id => id && id !== person.id);
+      for (const rid of relIds) {
+        const rp = tree.individuals?.get?.(rid);
+        if (!rp) continue;
+        for (const m of rp.media || []) {
+          if (m?.isDocument) continue;
+          const url = m?.previewUrl || m?.url || '';
+          if (url) pushMedia(url, m.title || displayName(rp, maskLiving), m.date || '', rid, 1);
+        }
+      }
+    }
+
+    if (candidates.length > 0) {
+      const usedIdx = new Set();
+      stops.forEach((st) => {
+        const yrMatch = String(st.date || '').match(/\b(1[789]\d{2}|20\d{2})\b/);
+        const stopYear = yrMatch ? yrMatch[1] : '';
+        const cityWord = String(st.title || '').split(',')[0].trim().toLowerCase();
+        let bestIdx = -1;
+        let bestScore = -Infinity;
+        candidates.forEach((c, idx) => {
+          if (usedIdx.has(idx)) return;
+          let sc = c._priority * 10;
+          const hay = `${c.caption} ${c.dateTaken}`.toLowerCase();
+          if (stopYear && hay.includes(stopYear)) sc += 30;
+          if (cityWord.length >= 4 && hay.includes(cityWord)) sc += 25;
+          if (sc > bestScore) { bestScore = sc; bestIdx = idx; }
+        });
+        if (bestIdx >= 0) {
+          usedIdx.add(bestIdx);
+          const chosen = candidates[bestIdx];
+          st.photos.push({
+            id: chosen.id,
+            previewUrl: chosen.previewUrl,
+            caption: chosen.caption,
+            dateTaken: chosen.dateTaken,
+            people: chosen.people,
+          });
+        }
+      });
+    }
+  }
 
   return {
     id: `life-journey-${person.id}`,

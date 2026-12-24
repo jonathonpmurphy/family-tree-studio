@@ -3072,6 +3072,7 @@ function openTripReplay(forPersonId = null, customTrip = null) {
   renderTripReplayModal({
     tree: state.tree,
     rootId: forPersonId || state.rootId,
+    currentUserPersonId: getSelfPersonIdForActiveVault(),
     maskLiving: state.maskLiving,
     initialTrip: customTrip,
     registry,

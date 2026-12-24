@@ -12,6 +12,7 @@ import {
   buildMapLibreStyle,
   interpolateArcPoint,
   sliceArcCoords,
+  rankAndMixStopPhotos,
   planTripMapPhotos,
   normalizePhotosPerStop,
   normalizePhotoPauseMs,
@@ -32,7 +33,7 @@ import {
   buildTripFromItineraryText,
   buildConvergenceHomesFromEvent,
 } from '../src/core/geo-atlas.js';
-import { extractMediaYear, findAgeMatchedMedia, computeAtYourAgeMirror } from '../src/core/analytics.js';
+import { extractMediaYear, findAgeMatchedMedia, computeAtYourAgeMirror, buildTripFromPerson } from '../src/core/analytics.js';
 import { searchPeopleCandidates } from '../src/features/person-picker.js';
 import { resolveVaultRole, canAdministerVault, getVisibleSettingsTabs } from '../src/features/settings-modal.js';
 import { compileMergedGedcom } from '../src/core/gedcom-compiler.js';
@@ -966,6 +967,161 @@ test('Mobile Journey Theater: horizontal-only scrolling, enlarged mobile SVG pos
   assert.ok(cssSrc.includes('.trip-playback-dock'), 'styles.css should define docked playback bar layout');
   assert.ok(cssSrc.includes('max-height: 500px) and (min-width: 560px)'), 'styles.css should include mobile landscape 2-column split theater rules');
 });
+
+test('Personalized Trip Photo Mixing prioritizes current user & active family tree, demotes out-of-tree shots, avoids duplicates & rotates on mixSeed', () => {
+  const tree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  // @I1@ Patrick, @I2@ Mary, @I3@ Claire (current user), @I4@ Owen
+  const trip = {
+    id: 'mix-test-trip',
+    title: 'Sullivan Family Reunion',
+    keystonePhoto: { id: 'p-keystone', caption: 'Full Reunion Group', previewUrl: 'data:image/jpeg;base64,KEY1', people: ['@I1@', '@I2@', '@I3@', '@I4@'] },
+    stops: [
+      {
+        id: 'st-1',
+        title: 'Dublin',
+        lat: 53.35,
+        lng: -6.26,
+        photos: [
+          { id: 'p-out', caption: 'Unrelated Friends Solo', previewUrl: 'data:image/jpeg;base64,OUT1', people: ['@I999@'] },
+          { id: 'p-keystone', caption: 'Full Reunion Group', previewUrl: 'data:image/jpeg;base64,KEY1', people: ['@I1@', '@I2@', '@I3@', '@I4@'] },
+          { id: 'p-claire', caption: 'Claire Arriving in Dublin', previewUrl: 'data:image/jpeg;base64,CLR1', people: ['@I3@'] },
+          { id: 'p-patrick', caption: 'Patrick & Mary at the Harbor', previewUrl: 'data:image/jpeg;base64,PAT1', people: ['@I1@', '@I2@'] },
+        ],
+      },
+      {
+        id: 'st-2',
+        title: 'Cork',
+        lat: 51.90,
+        lng: -8.48,
+        photos: [
+          { id: 'p-out2', caption: 'Other Family Guests', previewUrl: 'data:image/jpeg;base64,OUT2', people: ['@I888@'] },
+          { id: 'p-claire', caption: 'Duplicate Claire Shot', previewUrl: 'data:image/jpeg;base64,CLR1', people: ['@I3@'] },
+          { id: 'p-owen', caption: 'Owen at Cork Market', previewUrl: 'data:image/jpeg;base64,OWN1', people: ['@I4@'] },
+          { id: 'p-mary', caption: 'Mary & Patrick in Cork', previewUrl: 'data:image/jpeg;base64,MRY1', people: ['@I1@', '@I2@'] },
+        ],
+      },
+      {
+        id: 'st-3',
+        title: 'Chicago',
+        lat: 41.88,
+        lng: -87.63,
+        photos: [
+          { id: 'p-s3-a', caption: 'Claire & Owen Dinner', previewUrl: 'data:image/jpeg;base64,S3A', people: ['@I3@', '@I4@'] },
+          { id: 'p-s3-b', caption: 'Claire & Mary Lakefront', previewUrl: 'data:image/jpeg;base64,S3B', people: ['@I3@', '@I2@'] },
+          { id: 'p-s3-c', caption: 'Claire & Patrick Park Walk', previewUrl: 'data:image/jpeg;base64,S3C', people: ['@I3@', '@I1@'] },
+        ],
+      },
+    ],
+  };
+
+  // 1) Current user (@I3@ Claire) rises to Stop 1 primary ahead of out-of-tree (@I999@) and keystone duplicate
+  const plan = planTripMapPhotos(trip, {
+    photoDensity: 'all',
+    photosPerStop: 2,
+    activeIdx: 0,
+    tree,
+    currentUserPersonId: '@I3@',
+    rootId: '@I1@',
+    mixSeed: 0,
+  });
+  assert.equal(plan.stopPhotos[0].primary.id, 'p-claire', 'Photo featuring the signed-in user should lead Stop 1');
+  assert.notEqual(plan.stopPhotos[0].orderedPhotos[0].id, 'p-out', 'Out-of-tree photo must never lead when active-tree photos exist');
+  assert.equal(plan.stopPhotos[0].orderedPhotos[plan.stopPhotos[0].orderedPhotos.length - 1].id, 'p-out', 'Explicit out-of-tree-only photo should rank last');
+
+  // 2) Stop 2 must NOT duplicate p-claire already used on Stop 1, and must rank active-tree family ahead of out-of-tree p-out2
+  assert.notEqual(plan.stopPhotos[1].primary.id, 'p-claire', 'Stop 2 must avoid repeating Stop 1 primary photo');
+  assert.notEqual(plan.stopPhotos[1].primary.id, 'p-out2', 'Stop 2 must pick active-tree relatives ahead of out-of-tree guests');
+  assert.ok(['p-owen', 'p-mary'].includes(plan.stopPhotos[1].primary.id));
+
+  // 3) Rotating mixSeed varies featured choices across strong equal-tier candidates on Stop 3
+  const seenStop3Leads = new Set();
+  for (let seed = 0; seed < 12; seed++) {
+    const pSeed = planTripMapPhotos(trip, {
+      photoDensity: 'all',
+      photosPerStop: 1,
+      tree,
+      currentUserPersonId: '@I3@',
+      rootId: '@I1@',
+      mixSeed: seed,
+    });
+    seenStop3Leads.add(pSeed.stopPhotos[2].primary.id);
+  }
+  assert.ok(seenStop3Leads.size >= 2, `Expected mixSeed rotation to vary Stop 3 lead across candidates, saw: ${Array.from(seenStop3Leads).join(', ')}`);
+
+  // 4) rankAndMixStopPhotos handles single-item & empty inputs cleanly
+  assert.deepEqual(rankAndMixStopPhotos([]).ordered, []);
+  const single = rankAndMixStopPhotos([trip.stops[0].photos[2]]);
+  assert.equal(single.ordered.length, 1);
+});
+
+test('buildTripFromPerson attaches varied non-repeating media photos & respects maskLiving', () => {
+  const tree = parseGedcom(REAL_WORLD_GED, 'sullivan.ged');
+  const patrick = tree.individuals.get('@I1@');
+  const mary = tree.individuals.get('@I2@');
+  patrick.photoDataUrl = 'data:image/jpeg;base64,PAT_PORTRAIT';
+  patrick.media = [
+    { title: 'Cork Harbor 1860', date: '1860', previewUrl: 'data:image/jpeg;base64,CORK1860' },
+    { title: 'Chicago Home 1890', date: '1890', previewUrl: 'data:image/jpeg;base64,CHI1890' },
+    { title: '1890 Census Scan', date: '1890', isDocument: true, previewUrl: 'data:image/jpeg;base64,DOC_SKIP' },
+  ];
+  mary.media = [
+    { title: 'Chicago Family Gathering 1932', date: '1932', previewUrl: 'data:image/jpeg;base64,CHI1932' },
+  ];
+
+  const life = buildTripFromPerson(tree, '@I1@', false, { geocodePlace, haversineMiles, computeGeoBounds });
+  assert.ok(life && life.stops.length >= 2);
+  const urls = life.stops.flatMap(s => (s.photos || []).map(p => p.previewUrl));
+  assert.ok(urls.length >= 2, 'Life Chapters should attach personal and family media photos across stops');
+  assert.equal(new Set(urls).size, urls.length, 'Life Chapters must never repeat the same photo URL across stops');
+  assert.ok(!urls.includes('data:image/jpeg;base64,DOC_SKIP'), 'Document scans must be excluded from Journey photos');
+  assert.equal(life.stops[0].photos[0].previewUrl, 'data:image/jpeg;base64,CORK1860', 'Year/city matching should pair Cork 1860 photo with Birth stop');
+
+  const maskedLife = buildTripFromPerson(tree, '@I1@', true, { geocodePlace, haversineMiles, computeGeoBounds });
+  const maskedUrls = maskedLife.stops.flatMap(s => s.photos || []);
+  assert.equal(maskedUrls.length, 0, 'Mask Living mode must not attach private photos to Life Chapters');
+});
+
+test('Mobile Journey Off-Screen & Overflow Regression Guards: SVG convergence label clamping, .is-trip-replay CSS, flat mobile Mercator & HUD compaction', () => {
+  // 1) SVG convergence labels at extreme left/right x coordinates must stay clamped cleanly inside the 720-wide viewBox
+  const edgeConvTrip = {
+    id: 'edge-conv',
+    title: 'Edge Convergence Test',
+    mapTheme: 'atlas',
+    stops: [
+      { id: 'dest', title: 'Dublin, Ireland', x: 50, y: 42, mode: { emoji: '✈️', label: 'Flight' } },
+      { id: 'dest2', title: 'Galway, Ireland', x: 46, y: 48, mode: { emoji: '🚗', label: 'Drive' } },
+    ],
+    convergenceHomes: [
+      { name: 'Honolulu Branch', x: 1, y: 65, miles: 7000, mode: { emoji: '✈️' } },
+      { name: 'Tokyo Branch', x: 99, y: 40, miles: 6000, mode: { emoji: '✈️' } },
+    ],
+  };
+  const edgeSvg = buildMapSvg(edgeConvTrip, 0, true, { isMobile: true });
+  const leftLabel = edgeSvg.match(/<text x="([0-9.-]+)" y="[0-9.-]+" text-anchor="(start|middle|end)"[^>]*>Honolulu Branch<\/text>/);
+  const rightLabel = edgeSvg.match(/<text x="([0-9.-]+)" y="[0-9.-]+" text-anchor="(start|middle|end)"[^>]*>Tokyo Branch<\/text>/);
+  assert.ok(leftLabel && rightLabel, 'Should render both edge convergence home labels');
+  assert.equal(leftLabel[2], 'start', 'Left-edge convergence label must anchor start so it expands inward');
+  assert.equal(rightLabel[2], 'end', 'Right-edge convergence label must anchor end so it expands inward');
+  assert.ok(Number(leftLabel[1]) >= 12 && Number(rightLabel[1]) <= 708, 'Convergence label x positions must stay clamped within [12, 708]');
+
+  // 2) Source regression guards for mobile edge safety, non-:has() fallback, flat Mercator default & Mix Photos control
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tripSrc = fs.readFileSync(path.join(repoRoot, 'src/features/trip-replay.js'), 'utf8');
+  assert.ok(tripSrc.includes("classList.add('is-trip-replay')"), 'trip-replay.js must add .is-trip-replay fallback class for mobile WebViews without :has()');
+  assert.ok(tripSrc.includes('useGlobe: !isCompact'), 'trip-replay.js must default compact mobile MapLibre maps to flat Mercator (useGlobe: !isCompact)');
+  assert.ok(tripSrc.includes('#trip-opt-mix-photos'), 'trip-replay.js must wire #trip-opt-mix-photos');
+
+  const mapSrc = fs.readFileSync(path.join(repoRoot, 'src/renderers/live-map-engine.js'), 'utf8');
+  assert.ok(mapSrc.includes('ensureGeoPointFramedOnStage'), 'live-map-engine.js must recenter off-edge spotlighted pins on mobile');
+  assert.ok(mapSrc.includes("{ element: el, anchor: 'center' }\n        : { element: el, anchor: 'bottom'"), 'live-map-engine.js must center-anchor compact mobile way-photo pins to prevent top-edge clipping');
+
+  const cssSrc = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+  assert.ok(cssSrc.includes('.modal-card.is-trip-replay'), 'styles.css must include .modal-card.is-trip-replay fallback selector');
+  assert.ok(cssSrc.includes('.trip-mobile-opts-btn.is-open'), 'styles.css must preserve contrast on open mobile options button');
+  assert.ok(!/\.modal-card\.is-trip-replay[\s\S]{0,200}width:\s*100vw/.test(cssSrc), 'Mobile Journey modal must use width: 100%, never 100vw');
+  assert.ok(cssSrc.includes('@media (max-width: 420px)'), 'styles.css must include <= 420px HUD compaction so Studio Settings stays inside narrow screens');
+});
+
 
 
 
