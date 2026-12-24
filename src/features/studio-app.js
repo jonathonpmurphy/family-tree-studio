@@ -14,6 +14,10 @@
 import {
   getParentPair,
   getSpousesAndChildren,
+  getStepChildrenForPerson,
+  getStepParentsForPerson,
+  getHalfSiblingsForPerson,
+  getStepSiblingsForPerson,
   getSiblings,
   displayName,
   formatLifespan,
@@ -177,6 +181,7 @@ const state = {
   showHeaders: true,
   showSources: false,
   showPets: true,
+  showStepChildren: true,
   showNicknames: true,
   nameLabelMode: 'birth',
   posterFrame: false,
@@ -359,6 +364,7 @@ const els = {
   optHeadersRow: document.getElementById('opt-headers-row'),
   optSources: document.getElementById('opt-sources'),
   optPets: document.getElementById('opt-pets'),
+  optStepChildren: document.getElementById('opt-step-children'),
   optNicknames: document.getElementById('opt-nicknames'),
   optPosterFrame: document.getElementById('opt-poster-frame'),
   optMaskLiving: document.getElementById('opt-mask-living'),
@@ -2020,6 +2026,7 @@ function buildRenderOptions(forExport = false) {
     showHeaders: state.showHeaders,
     showSources: state.showSources,
     showPets: state.showPets,
+    showStepChildren: state.showStepChildren,
     usePreferredNames: state.showNicknames,
     posterFrame: forExport ? true : state.posterFrame,
     maskLiving: state.maskLiving,
@@ -2558,15 +2565,31 @@ function openInspector(personId) {
   const { father, mother } = getParentPair(person, state.tree.families, state.tree.individuals);
   const spGroups = getSpousesAndChildren(person, state.tree.families, state.tree.individuals);
   const siblings = getSiblings(person, state.tree.families, state.tree.individuals);
+  const stepParents = getStepParentsForPerson(person, state.tree.families, state.tree.individuals);
+  const stepChildren = getStepChildrenForPerson(person, state.tree.families, state.tree.individuals);
+  const halfSiblings = getHalfSiblingsForPerson(person, state.tree.families, state.tree.individuals);
+  const stepSiblings = getStepSiblingsForPerson(person, state.tree.families, state.tree.individuals);
   const relChips = [];
   if (father) relChips.push({ role: 'Father', p: father });
   if (mother) relChips.push({ role: 'Mother', p: mother });
+  for (const { stepParent } of stepParents) {
+    relChips.push({ role: stepParent.sex === 'F' ? 'Step-mother' : stepParent.sex === 'M' ? 'Step-father' : 'Step-parent', p: stepParent, accent: true });
+  }
   for (const g of spGroups) {
     if (g.spouse) relChips.push({ role: 'Spouse', p: g.spouse });
     for (const ch of g.children) relChips.push({ role: 'Child', p: ch });
   }
+  for (const { child } of stepChildren) {
+    relChips.push({ role: child.sex === 'F' ? 'Step-daughter' : child.sex === 'M' ? 'Step-son' : 'Step-child', p: child, accent: true });
+  }
   for (const sib of siblings.slice(0, 6)) {
     relChips.push({ role: 'Sibling', p: sib });
+  }
+  for (const hs of halfSiblings.slice(0, 4)) {
+    relChips.push({ role: hs.sex === 'F' ? 'Half-sister' : hs.sex === 'M' ? 'Half-brother' : 'Half-sibling', p: hs });
+  }
+  for (const { sibling } of stepSiblings.slice(0, 4)) {
+    relChips.push({ role: sibling.sex === 'F' ? 'Step-sister' : sibling.sex === 'M' ? 'Step-brother' : 'Step-sibling', p: sibling, accent: true });
   }
 
   let html = '';
@@ -2603,7 +2626,7 @@ function openInspector(personId) {
     html += `<div class="insp-section">
       <h3>Family &amp; Companions</h3>
       <div class="rel-chips">
-        ${relChips.map(r => `<button class="rel-chip" type="button" data-jump-id="${escHtml(r.p.id)}"><small>${escHtml(r.role)}</small><span>${escHtml(fmtPersonName(r.p, state.maskLiving))}</span></button>`).join('')}
+        ${relChips.map(r => `<button class="rel-chip${r.accent ? ' rel-chip-accent' : ''}" type="button" data-jump-id="${escHtml(r.p.id)}"><small>${escHtml(r.role)}</small><span>${escHtml(fmtPersonName(r.p, state.maskLiving))}</span></button>`).join('')}
         ${customChips}
       </div>
     </div>`;
@@ -3592,6 +3615,7 @@ function persistCurrentPrefs() {
     showPlaces: state.showPlaces,
     showHeaders: state.showHeaders,
     showPets: state.showPets,
+    showStepChildren: state.showStepChildren,
     showNicknames: state.showNicknames,
     nameLabelMode: state.nameLabelMode || 'birth',
     showSources: state.showSources,
@@ -3836,6 +3860,7 @@ function openSettingsHub(initialTab = 'branding') {
     showHeaders: els.optHeaders,
     showSources: els.optSources,
     showPets: els.optPets,
+    showStepChildren: els.optStepChildren,
     showNicknames: els.optNicknames,
     posterFrame: els.optPosterFrame,
     maskLiving: els.optMaskLiving,
@@ -4344,6 +4369,7 @@ function bindEvents() {
   wireSwitch(els.optHeaders, 'showHeaders', true);
   wireSwitch(els.optSources, 'showSources');
   wireSwitch(els.optPets, 'showPets');
+  wireSwitch(els.optStepChildren, 'showStepChildren');
   wireSwitch(els.optNicknames, 'showNicknames');
   wireSwitch(els.optPosterFrame, 'posterFrame');
   wireSwitch(els.optMaskLiving, 'maskLiving');
@@ -5247,6 +5273,7 @@ function applyResolvedPrefsToState(prefs) {
   state.showPlaces = prefs.showPlaces !== false;
   state.showHeaders = prefs.showHeaders !== false;
   state.showPets = prefs.showPets !== false;
+  state.showStepChildren = prefs.showStepChildren !== false;
   state.showNicknames = prefs.showNicknames !== false;
   state.nameLabelMode = NAME_LABEL_MODES[prefs.nameLabelMode] ? prefs.nameLabelMode : 'birth';
   if (typeof document !== 'undefined') {
@@ -5275,6 +5302,7 @@ function applyResolvedPrefsToState(prefs) {
   if (els.optPlaces) els.optPlaces.checked = state.showPlaces;
   if (els.optHeaders) els.optHeaders.checked = state.showHeaders;
   syncQuickPetsToggleUI();
+  if (els.optStepChildren) els.optStepChildren.checked = state.showStepChildren;
   syncOrientationUI();
   syncViewTabUI();
   if (els.optNicknames) els.optNicknames.checked = state.showNicknames;

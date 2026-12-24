@@ -683,6 +683,9 @@ function summarizeGeneralPath(path) {
   if (edges.length === 1) return edges[0];
   if (edges.length === 2 && edges[0] === 'Spouse' && (edges[1] === 'Father' || edges[1] === 'Mother')) return `${edges[1]}-in-Law`;
   if (edges.length === 2 && edges[0] === 'Child' && edges[1] === 'Spouse') return 'Child-in-Law';
+  if (edges.length === 2 && edges[0] === 'Spouse' && edges[1] === 'Child') return 'Step-child';
+  if (edges.length === 2 && (edges[0] === 'Father' || edges[0] === 'Mother') && edges[1] === 'Spouse') return 'Step-parent';
+  if (edges.length === 3 && (edges[0] === 'Father' || edges[0] === 'Mother') && edges[1] === 'Spouse' && edges[2] === 'Child') return 'Step-sibling';
   return `Connected in ${edges.length} steps (${edges.join(' → ')})`;
 }
 

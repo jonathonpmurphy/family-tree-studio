@@ -327,4 +327,181 @@ test('Configurable Base Name Record Label (birth / legal / recorded) updates lab
   assert.match(recDraft.plainText, /Recorded Name: Eleanor Sample/);
 });
 
+test('Step-children & blended families render cleanly with dashed gold connectors, STEP badges, full descendant branches & accurate kinship labels', async () => {
+  const {
+    parseGedcom,
+    getStepChildrenForPerson,
+    getStepParentsForPerson,
+    getHalfSiblingsForPerson,
+    getStepSiblingsForPerson,
+  } = await import('../src/core/gedcom-parser.js');
+  const { computeKinshipPath } = await import('../src/core/kinship-path.js');
+  const { geocodePlace } = await import('../src/core/geo-atlas.js');
+
+  assert.equal(DEFAULT_USER_PREFS.showStepChildren, true);
+
+  // Synthetic 3-generation blended family (zero personal names):
+  // Matriarch Grace Carter (@I1@) -> two daughters:
+  //   1) Nora Carter (@I2@) married Sam Bell (@I3@); Sam has prior-union son Marcus Bell (@I6@) who married Elena (@I7@) -> baby Leo (@I8@);
+  //      Nora + Sam also share son Ethan Bell (@I5@).
+  //   2) Clara Carter (@I4@) has daughter Maya Reed (@I9@) + second husband Victor (@I10@) who has prior-union daughter Tessa (@I11@).
+  const blendedGed = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Grace /Carter/
+1 SEX F
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Nora /Carter/
+1 SEX F
+1 FAMC @F1@
+1 FAMS @F2@
+0 @I3@ INDI
+1 NAME Sam /Bell/
+1 SEX M
+1 FAMS @F2@
+1 FAMS @F3@
+0 @I4@ INDI
+1 NAME Clara /Carter/
+1 SEX F
+1 FAMC @F1@
+1 FAMS @F5@
+1 FAMS @F6@
+0 @I5@ INDI
+1 NAME Ethan /Bell/
+1 SEX M
+1 BIRT
+2 DATE 1995
+1 FAMC @F2@
+0 @I6@ INDI
+1 NAME Marcus /Bell/
+1 SEX M
+1 BIRT
+2 DATE 1988
+1 FAMC @F3@
+1 FAMS @F4@
+0 @I7@ INDI
+1 NAME Elena /Vega/
+1 SEX F
+1 FAMS @F4@
+0 @I8@ INDI
+1 NAME Leo /Bell/
+1 SEX M
+1 BIRT
+2 DATE 2019
+1 FAMC @F4@
+0 @I9@ INDI
+1 NAME Maya /Reed/
+1 SEX F
+1 BIRT
+2 DATE 1992
+1 FAMC @F5@
+0 @I10@ INDI
+1 NAME Victor /Grant/
+1 SEX M
+1 FAMS @F6@
+1 FAMS @F7@
+0 @I11@ INDI
+1 NAME Tessa /Grant/
+1 SEX F
+1 BIRT
+2 DATE 1990
+1 FAMC @F7@
+0 @F1@ FAM
+1 WIFE @I1@
+1 CHIL @I2@
+1 CHIL @I4@
+0 @F2@ FAM
+1 HUSB @I3@
+1 WIFE @I2@
+1 CHIL @I5@
+0 @F3@ FAM
+1 HUSB @I3@
+1 CHIL @I6@
+0 @F4@ FAM
+1 HUSB @I6@
+1 WIFE @I7@
+1 CHIL @I8@
+0 @F5@ FAM
+1 WIFE @I4@
+1 CHIL @I9@
+0 @F6@ FAM
+1 HUSB @I10@
+1 WIFE @I4@
+0 @F7@ FAM
+1 HUSB @I10@
+1 CHIL @I11@
+0 TRLR`;
+
+  const tree = parseGedcom(blendedGed, 'blended.ged');
+
+  // 1) Blended family helpers
+  const noraSteps = getStepChildrenForPerson(tree.individuals.get('@I2@'), tree.families, tree.individuals);
+  assert.deepEqual(noraSteps.map(x => x.child.id), ['@I6@']);
+  assert.equal(noraSteps[0].viaSpouse.id, '@I3@');
+
+  const marcusStepParents = getStepParentsForPerson(tree.individuals.get('@I6@'), tree.families, tree.individuals);
+  assert.deepEqual(marcusStepParents.map(x => x.stepParent.id), ['@I2@']);
+
+  const ethanHalf = getHalfSiblingsForPerson(tree.individuals.get('@I5@'), tree.families, tree.individuals);
+  assert.deepEqual(ethanHalf.map(x => x.id), ['@I6@']);
+
+  const mayaStepSibs = getStepSiblingsForPerson(tree.individuals.get('@I9@'), tree.families, tree.individuals);
+  assert.deepEqual(mayaStepSibs.map(x => x.sibling.id), ['@I11@']);
+
+  // 2) Kinship path natural labels
+  assert.equal(computeKinshipPath(tree, '@I2@', '@I6@').label, 'Your step-son');
+  assert.equal(computeKinshipPath(tree, '@I6@', '@I2@').label, 'Your step-mother');
+  assert.equal(computeKinshipPath(tree, '@I2@', '@I8@').label, 'Your step-grandson');
+  assert.equal(computeKinshipPath(tree, '@I9@', '@I11@').label, 'Your step-sister');
+  assert.equal(computeKinshipPath(tree, '@I9@', '@I6@').label, 'Your step-cousin');
+
+  // 3) Descendants (horizontal & vertical) from Matriarch Grace (@I1@) include step-children Marcus + Elena + Leo and Tessa!
+  for (const orientation of ['horizontal', 'vertical']) {
+    const descOn = renderChart(tree, '@I1@', { view: 'descendants', generations: 4, orientation, showStepChildren: true });
+    assert.ok(descOn.nodePositions['@I6@'], `${orientation} Descendants must show step-son Marcus (@I6@)`);
+    assert.ok(descOn.nodePositions['@I7@'], `${orientation} Descendants must show Marcus's spouse Elena (@I7@)`);
+    assert.ok(descOn.nodePositions['@I8@'], `${orientation} Descendants must show Marcus's child Leo (@I8@)`);
+    assert.ok(descOn.nodePositions['@I11@'], `${orientation} Descendants must show Clara's step-daughter Tessa (@I11@)`);
+    assert.match(descOn.svg, /data-step-connector="1"/);
+    assert.match(descOn.svg, /data-step-badge="1"/);
+    assertNoOverlappingNodes(descOn.nodePositions, `Blended Descendants (${orientation})`);
+
+    const descOff = renderChart(tree, '@I1@', { view: 'descendants', generations: 4, orientation, showStepChildren: false });
+    assert.equal(descOff.nodePositions['@I6@'], undefined, `${orientation} Descendants must omit Marcus when showStepChildren=false`);
+    assert.equal(descOff.nodePositions['@I8@'], undefined, `${orientation} Descendants must omit Leo when showStepChildren=false`);
+    assert.doesNotMatch(descOff.svg, /data-step-connector="1"/);
+  }
+
+  // 4) Hourglass (horizontal & vertical) focused on Nora (@I2@) includes Marcus + Elena + Leo!
+  for (const orientation of ['horizontal', 'vertical']) {
+    const hg = renderChart(tree, '@I2@', { view: 'hourglass', generations: 3, orientation, showStepChildren: true });
+    assert.ok(hg.nodePositions['@I6@'], `${orientation} Hourglass must show Nora's step-son Marcus`);
+    assert.ok(hg.nodePositions['@I8@'], `${orientation} Hourglass must show Marcus's child Leo`);
+    assert.match(hg.svg, /data-step-connector="1"/);
+    assertNoOverlappingNodes(hg.nodePositions, `Blended Hourglass (${orientation})`);
+  }
+
+  // 5) Couple's Bowtie focused on Nora (@I2@) & Sam (@I3@) includes both Ethan and Marcus (STEP)!
+  const bt = renderChart(tree, '@I2@', { view: 'bowtie', generations: 2, showStepChildren: true });
+  assert.ok(bt.nodePositions['@I5@'] && bt.nodePositions['@I6@'], 'Bowtie center should include both Ethan and step-son Marcus');
+  assert.match(bt.svg, /CHILDREN &amp; STEP-CHILDREN/);
+  assert.match(bt.svg, /data-step-badge="1"/);
+  assertNoOverlappingNodes(bt.nodePositions, 'Blended Bowtie');
+
+  // 6) Extended Family & Cousins focused on Maya (@I9@) shows Step-Sister Tessa & Step-Cousin Marcus!
+  const ext = renderChart(tree, '@I9@', { view: 'constellation', showStepChildren: true });
+  assert.ok(ext.nodePositions['@I11@'], 'Extended Family should show step-sister Tessa');
+  assert.ok(ext.nodePositions['@I6@'], 'Extended Family should show step-cousin Marcus');
+  assert.match(ext.svg, /STEP-SISTER/);
+  assert.match(ext.svg, /STEP-COUSIN/);
+  assertNoOverlappingNodes(ext.nodePositions, 'Blended Extended Family');
+
+  // 7) Geocoder supports Accident, Maryland (Garrett County)
+  const accMd = geocodePlace('Accident, Maryland, USA');
+  assert.ok(accMd && !accMd.fictional && Math.abs(accMd.lat - 39.63) < 0.1 && Math.abs(accMd.lng - (-79.32)) < 0.1);
+});
+
+
 

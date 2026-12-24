@@ -5,7 +5,14 @@
  *   3) Extended Family & Cousins Wall (Grandparents, Parents, Aunts/Uncles, Siblings, Spouses, Cousins, Nieces/Nephews + Pet Tiles)
  */
 
-import { getParentPair, getSpousesAndChildren, formatLifespan } from '../core/gedcom-parser.js';
+import {
+  getParentPair,
+  getSpousesAndChildren,
+  getStepChildrenForPerson,
+  getHalfSiblingsForPerson,
+  getStepSiblingsForPerson,
+  formatLifespan,
+} from '../core/gedcom-parser.js';
 import { computeKinshipPath, computeLifeOverlap } from '../core/kinship-path.js';
 import { resolvePersonLens } from '../core/chart-lenses.js';
 
@@ -355,7 +362,20 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
 
   let leftAnchor = rootPerson;
   let rightAnchor = primarySpouse;
-  let centerChildren = spGroups.flatMap(g => g.children || []).slice(0, 6);
+  const ownChildren = spGroups.flatMap(g => g.children || []);
+  const stepBadgeById = new Map();
+  let stepChildren = [];
+  if (opts.showStepChildren !== false && rootPerson && primarySpouse) {
+    stepChildren = getStepChildrenForPerson(rootPerson, tree.families, tree.individuals);
+    for (const sc of stepChildren) {
+      stepBadgeById.set(sc.child.id, { label: 'Step', via: chartDisplayName(sc.viaSpouse, opts) });
+    }
+  }
+  const seenChildIds = new Set(ownChildren.map(c => c.id));
+  let centerChildren = [
+    ...ownChildren,
+    ...stepChildren.map(sc => sc.child).filter(c => !seenChildIds.has(c.id)),
+  ].slice(0, 7);
   let soloFallback = false;
 
   if (!rightAnchor && rootPerson) {
@@ -364,6 +384,7 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
     leftAnchor = father;
     rightAnchor = mother;
     centerChildren = [rootPerson];
+    stepBadgeById.clear();
     soloFallback = true;
   }
 
@@ -424,7 +445,7 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
   const extPetIds = new Set();
   if (rootPerson && pets.length) extPetIds.add(rootPerson.id);
   if (primarySpouse && pets.length) extPetIds.add(primarySpouse.id);
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -508,7 +529,8 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
 
   if (centerChildren.length > 0) {
     if (!soloFallback) {
-      cardsSvg += `<text x="${centerMidX}" y="${cyCursor - 4}" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="${theme.textMuted}">CHILDREN</text>`;
+      const childHeading = stepBadgeById.size > 0 ? 'CHILDREN &amp; STEP-CHILDREN' : 'CHILDREN';
+      cardsSvg += `<text x="${centerMidX}" y="${cyCursor - 4}" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="${theme.textMuted}">${childHeading}</text>`;
       cyCursor += 8;
     }
     for (const ch of centerChildren) {
@@ -569,56 +591,127 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
   const patAuntsUncles = father ? getSiblings(tree, father).slice(0, 4) : [];
   const matAuntsUncles = mother ? getSiblings(tree, mother).slice(0, 4) : [];
 
+  const includeSteps = opts.showStepChildren !== false;
   const siblings = getSiblings(tree, rootPerson).slice(0, 6);
+  const halfSiblings = includeSteps ? getHalfSiblingsForPerson(rootPerson, tree.families, tree.individuals).slice(0, 4) : [];
+  const stepSiblings = includeSteps ? getStepSiblingsForPerson(rootPerson, tree.families, tree.individuals).slice(0, 4) : [];
   const spGroups = getSpousesAndChildren(rootPerson, tree.families, tree.individuals);
   const rootSpouses = spGroups.map(g => g.spouse).filter(Boolean).slice(0, 1);
   const rootChildren = spGroups.flatMap(g => g.children || []).slice(0, 6);
+  const rootStepChildren = includeSteps ? getStepChildrenForPerson(rootPerson, tree.families, tree.individuals).slice(0, 4) : [];
 
-  // Build Tier 1 (Parents + Aunts/Uncles) and Tier 2 (Focus + Siblings + 1st Cousins) + Tier 3 (Children + Nieces/Nephews)
-  const makeUnit = (person, roleLabel, includeSpouse = true) => {
+  // Build Tier 1 (Parents + Aunts/Uncles) and Tier 2 (Focus + Siblings + Half/Step-Siblings + 1st/Step Cousins) + Tier 3 (Children + Step-Children + Nieces/Nephews)
+  const makeUnit = (person, roleLabel, includeSpouse = true, extra = {}) => {
     const sg = includeSpouse ? getSpousesAndChildren(person, tree.families, tree.individuals) : [];
     const spouse = sg.find(g => g.spouse)?.spouse || null;
     const kids = sg.flatMap(g => g.children || []).slice(0, 4);
+    const stepKids = (includeSpouse && includeSteps)
+      ? getStepChildrenForPerson(person, tree.families, tree.individuals).slice(0, 3)
+      : [];
     const pets = opts.showPets !== false ? collectHouseholdPets(person, spouse ? [spouse] : [], 2) : [];
-    return { person, spouse, kids, pets, roleLabel };
+    return { person, spouse, kids, stepKids, pets, roleLabel, ...extra };
   };
 
   const tier1Units = [
     ...patAuntsUncles.map(p => makeUnit(p, p.sex === 'F' ? 'Aunt' : p.sex === 'M' ? 'Uncle' : 'Aunt/Uncle')),
-    ...(father || mother ? [{ person: father || mother, spouse: father && mother ? mother : null, kids: [], pets: opts.showPets !== false ? collectHouseholdPets(father, mother ? [mother] : [], 2) : [], roleLabel: 'Parents', isParents: true }] : []),
+    ...(father || mother ? [{ person: father || mother, spouse: father && mother ? mother : null, kids: [], stepKids: [], pets: opts.showPets !== false ? collectHouseholdPets(father, mother ? [mother] : [], 2) : [], roleLabel: 'Parents', isParents: true }] : []),
     ...matAuntsUncles.map(p => makeUnit(p, p.sex === 'F' ? 'Aunt' : p.sex === 'M' ? 'Uncle' : 'Aunt/Uncle')),
   ];
 
-  // Cousins from paternal & maternal aunts/uncles
-  const patCousins = patAuntsUncles.flatMap(au => {
+  // Cousins & Step-Cousins from paternal & maternal aunts/uncles
+  const collectCousins = (auntsUncles) => auntsUncles.flatMap(au => {
     const sg = getSpousesAndChildren(au, tree.families, tree.individuals);
-    return sg.flatMap(g => g.children || []).slice(0, 3).map(c => ({ person: c, parentId: au.id, roleLabel: '1st Cousin' }));
+    const own = sg.flatMap(g => g.children || []).slice(0, 3).map(c => ({ person: c, parentId: au.id, roleLabel: '1st Cousin', isStepLink: false }));
+    if (!includeSteps) return own;
+    const seenIds = new Set(own.map(x => x.person.id));
+    const stepC = getStepChildrenForPerson(au, tree.families, tree.individuals)
+      .filter(sc => !seenIds.has(sc.child.id))
+      .slice(0, 2)
+      .map(sc => ({ person: sc.child, parentId: au.id, roleLabel: 'Step-Cousin', isStepLink: true, viaSpouseName: chartDisplayName(sc.viaSpouse, opts) }));
+    return [...own, ...stepC];
   });
-  const matCousins = matAuntsUncles.flatMap(au => {
-    const sg = getSpousesAndChildren(au, tree.families, tree.individuals);
-    return sg.flatMap(g => g.children || []).slice(0, 3).map(c => ({ person: c, parentId: au.id, roleLabel: '1st Cousin' }));
-  });
+  const patCousins = collectCousins(patAuntsUncles);
+  const matCousins = collectCousins(matAuntsUncles);
 
   const focusUnit = {
     person: rootPerson,
     spouse: rootSpouses[0] || null,
     kids: rootChildren,
+    stepKids: rootStepChildren,
     pets: opts.showPets !== false ? collectHouseholdPets(rootPerson, rootSpouses, 2) : [],
     roleLabel: 'Focus',
     isFocus: true,
   };
-  const sibUnits = siblings.map(s => makeUnit(s, s.sex === 'F' ? 'Sister' : s.sex === 'M' ? 'Brother' : 'Sibling'));
+  const sibUnits = [
+    ...siblings.map(s => makeUnit(s, s.sex === 'F' ? 'Sister' : s.sex === 'M' ? 'Brother' : 'Sibling')),
+    ...halfSiblings.map(s => makeUnit(s, s.sex === 'F' ? 'Half-Sister' : s.sex === 'M' ? 'Half-Brother' : 'Half-Sibling')),
+    ...stepSiblings.map(({ sibling, viaStepParent }) => makeUnit(
+      sibling,
+      sibling.sex === 'F' ? 'Step-Sister' : sibling.sex === 'M' ? 'Step-Brother' : 'Step-Sibling',
+      true,
+      { isStepLink: true, viaSpouseName: chartDisplayName(viaStepParent, opts) }
+    )),
+  ];
+  const tier2Seen = new Set([rootPerson.id, ...sibUnits.map(u => u.person.id)]);
+  const patCousinUnits = patCousins
+    .filter(c => !tier2Seen.has(c.person.id))
+    .map(c => {
+      tier2Seen.add(c.person.id);
+      return makeUnit(c.person, c.roleLabel, false, { parentId: c.parentId, isStepLink: c.isStepLink, viaSpouseName: c.viaSpouseName });
+    });
+  const matCousinUnits = matCousins
+    .filter(c => !tier2Seen.has(c.person.id))
+    .map(c => {
+      tier2Seen.add(c.person.id);
+      return makeUnit(c.person, c.roleLabel, false, { parentId: c.parentId, isStepLink: c.isStepLink, viaSpouseName: c.viaSpouseName });
+    });
   const tier2Units = [
-    ...patCousins.map(c => ({ person: c.person, spouse: null, kids: [], pets: [], roleLabel: c.roleLabel, parentId: c.parentId })),
+    ...patCousinUnits,
     focusUnit,
     ...sibUnits,
-    ...matCousins.map(c => ({ person: c.person, spouse: null, kids: [], pets: [], roleLabel: c.roleLabel, parentId: c.parentId })),
+    ...matCousinUnits,
   ];
 
-  const tier3Items = [
-    ...rootChildren.map(c => ({ person: c, parentId: rootPerson.id, roleLabel: c.sex === 'F' ? 'Daughter' : c.sex === 'M' ? 'Son' : 'Child' })),
-    ...sibUnits.flatMap(su => su.kids.map(k => ({ person: k, parentId: su.person.id, roleLabel: k.sex === 'F' ? 'Niece' : k.sex === 'M' ? 'Nephew' : 'Niece/Nephew' }))),
-  ];
+  const tier3Seen = new Set();
+  const tier3Items = [];
+  const pushTier3 = (item) => {
+    if (!item?.person || tier3Seen.has(item.person.id)) return;
+    tier3Seen.add(item.person.id);
+    tier3Items.push(item);
+  };
+  for (const c of rootChildren) {
+    pushTier3({ person: c, parentId: rootPerson.id, roleLabel: c.sex === 'F' ? 'Daughter' : c.sex === 'M' ? 'Son' : 'Child', isStepLink: false });
+  }
+  for (const sc of rootStepChildren) {
+    pushTier3({
+      person: sc.child,
+      parentId: rootPerson.id,
+      roleLabel: sc.child.sex === 'F' ? 'Step-Daughter' : sc.child.sex === 'M' ? 'Step-Son' : 'Step-Child',
+      isStepLink: true,
+      viaSpouseName: chartDisplayName(sc.viaSpouse, opts),
+    });
+  }
+  for (const su of sibUnits) {
+    for (const k of su.kids || []) {
+      pushTier3({
+        person: k,
+        parentId: su.person.id,
+        roleLabel: su.isStepLink
+          ? (k.sex === 'F' ? 'Step-Niece' : k.sex === 'M' ? 'Step-Nephew' : 'Step-Nibling')
+          : (k.sex === 'F' ? 'Niece' : k.sex === 'M' ? 'Nephew' : 'Niece/Nephew'),
+        isStepLink: Boolean(su.isStepLink),
+      });
+    }
+    for (const sk of su.stepKids || []) {
+      pushTier3({
+        person: sk.child,
+        parentId: su.person.id,
+        roleLabel: sk.child.sex === 'F' ? 'Step-Niece' : sk.child.sex === 'M' ? 'Step-Nephew' : 'Step-Nibling',
+        isStepLink: true,
+        viaSpouseName: chartDisplayName(sk.viaSpouse, opts),
+      });
+    }
+  }
 
   const cardW = 212;
   const cardH = 72;
@@ -669,13 +762,18 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
   let cardsSvg = '<g>';
   const nodePositions = {};
   const anchors = new Map();
+  let hasStepBranch = false;
 
-  const drawRolePill = (x, y, label, isHighlight = false) => {
+  const drawRolePill = (x, y, label, isHighlight = false, isStep = false) => {
     const pw = Math.max(52, label.length * 6.2 + 16);
+    const pillFill = isHighlight
+      ? theme.accentGold
+      : (isStep ? (theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)') : theme.headerBg);
+    const pillStroke = isStep ? theme.accentGold : theme.cardStroke;
     const pillTextFill = isHighlight
       ? (theme.isDark ? '#14201B' : '#1E2A23')
-      : theme.headerText;
-    cardsSvg += `<rect x="${(x + cardW / 2 - pw / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="${pw.toFixed(1)}" height="14" rx="7" fill="${isHighlight ? theme.accentGold : theme.headerBg}" stroke="${theme.cardStroke}" stroke-width="0.7"/>
+      : (isStep ? (theme.isDark ? '#FDE68A' : '#8A5B14') : theme.headerText);
+    cardsSvg += `<rect x="${(x + cardW / 2 - pw / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="${pw.toFixed(1)}" height="14" rx="7" fill="${pillFill}" stroke="${pillStroke}" stroke-width="${isStep ? '0.95' : '0.7'}"/>
       <text x="${(x + cardW / 2).toFixed(1)}" y="${(y - 6.2).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.2" font-weight="700" fill="${pillTextFill}">${esc(label.toUpperCase())}</text>`;
   };
 
@@ -735,12 +833,12 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
     }
   }
 
-  // Tier 2: Focus Household, Siblings & First Cousins
+  // Tier 2: Focus Household, Siblings, Half/Step-Siblings & First/Step Cousins
   let focusPos = { x: width / 2, y: y2 + cardH / 2 };
   {
     let x = (width - t2W) / 2;
     for (const u of tier2Units) {
-      drawRolePill(x, y2, u.roleLabel, Boolean(u.isFocus));
+      drawRolePill(x, y2, u.roleLabel, Boolean(u.isFocus), Boolean(u.isStepLink));
       cardsSvg += renderPersonCard(u.person, x, y2, cardW, cardH, cardOpts, theme, Boolean(u.isFocus), u.person.id === opts.selectedId);
       nodePositions[u.person.id] = { x: x + cardW / 2, y: y2 + cardH / 2, w: cardW, h: cardH };
       if (u.isFocus) focusPos = { x: x + cardW / 2, y: y2 + cardH / 2 };
@@ -761,26 +859,34 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
       }
       anchors.set(u.person.id, { cx: x + cardW / 2, topY: y2, bottomY });
 
+      const stepAttrs = u.isStepLink
+        ? ` stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"`
+        : '';
+      if (u.isStepLink) hasStepBranch = true;
       if (u.parentId && anchors.has(u.parentId)) {
         const pa = anchors.get(u.parentId);
-        linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y2 - 16, style)}"/>`;
+        linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y2 - 16, style)}"${stepAttrs}/>`;
       } else if (parentsBottomAnchor && !u.parentId) {
-        linesSvg += `<path d="${connectorPathVertical(parentsBottomAnchor.cx, parentsBottomAnchor.bottomY, x + cardW / 2, y2 - 16, style)}"/>`;
+        linesSvg += `<path d="${connectorPathVertical(parentsBottomAnchor.cx, parentsBottomAnchor.bottomY, x + cardW / 2, y2 - 16, style)}"${stepAttrs}/>`;
       }
       x += cardW + colGap;
     }
   }
 
-  // Tier 3: Children, Nieces & Nephews
+  // Tier 3: Children, Step-Children, Nieces & Nephews
   if (y3 != null) {
     let x = (width - t3W) / 2;
     for (const item of tier3Items) {
-      drawRolePill(x, y3, item.roleLabel);
+      drawRolePill(x, y3, item.roleLabel, false, Boolean(item.isStepLink));
       cardsSvg += renderPersonCard(item.person, x, y3, cardW, cardH, cardOpts, theme, false, item.person.id === opts.selectedId);
       nodePositions[item.person.id] = { x: x + cardW / 2, y: y3 + cardH / 2, w: cardW, h: cardH };
       if (anchors.has(item.parentId)) {
         const pa = anchors.get(item.parentId);
-        linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y3 - 16, style)}"/>`;
+        const stepAttrs = item.isStepLink
+          ? ` stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"`
+          : '';
+        if (item.isStepLink) hasStepBranch = true;
+        linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y3 - 16, style)}"${stepAttrs}/>`;
       }
       x += cardW + colGap;
     }
@@ -795,7 +901,7 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
     : '';
 
   const title = opts.customTitle?.trim() || `Extended Family & Cousins — ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Parents, Siblings, Aunts, Uncles, Cousins, Nieces & Nephews · ${tree.meta.treeName}`;
+  const subtitle = `Parents, Siblings, Aunts, Uncles, Cousins, Nieces & Nephews${hasStepBranch ? ' · Dashed gold lines indicate step-family branches' : ''} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${linesSvg}${cardsSvg}${legendSvg}</svg>`,

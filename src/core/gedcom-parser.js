@@ -1122,6 +1122,136 @@ export function getSpousesAndChildren(person, families, individuals) {
   return groups;
 }
 
+/**
+ * Returns step-children brought into a person's blended household through their spouse(s)' other unions.
+ * Excludes the person's own biological/adopted children and deduplicates across families.
+ * Each item: `{ child, viaSpouse, family }`, sorted chronologically by birth year.
+ */
+export function getStepChildrenForPerson(person, families, individuals) {
+  if (!person || !families || !individuals) return [];
+  const ownChildIds = new Set();
+  const spouseList = [];
+  const seenSpouseIds = new Set();
+
+  for (const fid of person.fams || []) {
+    const fam = families.get(fid);
+    if (!fam) continue;
+    for (const cid of fam.children || []) ownChildIds.add(cid);
+    const spId = fam.husb === person.id ? fam.wife : fam.husb;
+    if (spId && !seenSpouseIds.has(spId)) {
+      const sp = individuals.get(spId);
+      if (sp) {
+        seenSpouseIds.add(spId);
+        spouseList.push(sp);
+      }
+    }
+  }
+
+  const seenChildIds = new Set(ownChildIds);
+  seenChildIds.add(person.id);
+  const out = [];
+  for (const sp of spouseList) {
+    for (const sfid of sp.fams || []) {
+      if ((person.fams || []).includes(sfid)) continue;
+      const sfam = families.get(sfid);
+      if (!sfam) continue;
+      for (const cid of sfam.children || []) {
+        if (seenChildIds.has(cid)) continue;
+        const ch = individuals.get(cid);
+        if (ch) {
+          seenChildIds.add(cid);
+          out.push({ child: ch, viaSpouse: sp, family: sfam });
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => (a.child.birth?.date?.year || 9999) - (b.child.birth?.date?.year || 9999));
+}
+
+/**
+ * Returns step-parents (spouses of a person's parent(s) from another union who are not the person's own parent).
+ * Each item: `{ stepParent, viaParent, family }`.
+ */
+export function getStepParentsForPerson(person, families, individuals) {
+  if (!person || !families || !individuals) return [];
+  const ownParents = getParents(person, families, individuals);
+  const ownParentIds = new Set(ownParents.map(p => p.id));
+  const seen = new Set([person.id, ...ownParentIds]);
+  const out = [];
+
+  for (const par of ownParents) {
+    for (const fid of par.fams || []) {
+      const fam = families.get(fid);
+      if (!fam) continue;
+      const spId = fam.husb === par.id ? fam.wife : fam.husb;
+      if (!spId || seen.has(spId)) continue;
+      const sp = individuals.get(spId);
+      if (sp) {
+        seen.add(spId);
+        out.push({ stepParent: sp, viaParent: par, family: fam });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns half-siblings (children of a person's parent(s) in other unions, excluding same-FAM full siblings).
+ */
+export function getHalfSiblingsForPerson(person, families, individuals) {
+  if (!person || !families || !individuals) return [];
+  const ownParents = getParents(person, families, individuals);
+  const fullSibIds = new Set(getSiblings(person, families, individuals).map(s => s.id));
+  const seen = new Set([person.id, ...fullSibIds]);
+  const out = [];
+
+  for (const par of ownParents) {
+    for (const fid of par.fams || []) {
+      if ((person.famc || []).includes(fid)) continue;
+      const fam = families.get(fid);
+      if (!fam) continue;
+      for (const cid of fam.children || []) {
+        if (seen.has(cid)) continue;
+        const sib = individuals.get(cid);
+        if (sib) {
+          seen.add(cid);
+          out.push(sib);
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => (a.birth?.date?.year || 9999) - (b.birth?.date?.year || 9999));
+}
+
+/**
+ * Returns step-siblings (children of a person's step-parent(s) from another union, excluding full and half siblings).
+ */
+export function getStepSiblingsForPerson(person, families, individuals) {
+  if (!person || !families || !individuals) return [];
+  const stepParents = getStepParentsForPerson(person, families, individuals);
+  const fullSibIds = new Set(getSiblings(person, families, individuals).map(s => s.id));
+  const halfSibIds = new Set(getHalfSiblingsForPerson(person, families, individuals).map(s => s.id));
+  const seen = new Set([person.id, ...fullSibIds, ...halfSibIds]);
+  const out = [];
+
+  for (const { stepParent, viaParent } of stepParents) {
+    for (const fid of stepParent.fams || []) {
+      const fam = families.get(fid);
+      if (!fam) continue;
+      if (fam.husb === viaParent.id || fam.wife === viaParent.id) continue;
+      for (const cid of fam.children || []) {
+        if (seen.has(cid)) continue;
+        const sib = individuals.get(cid);
+        if (sib) {
+          seen.add(cid);
+          out.push({ sibling: sib, viaStepParent: stepParent });
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => (a.sibling.birth?.date?.year || 9999) - (b.sibling.birth?.date?.year || 9999));
+}
+
 function countAncestorDepth(id, individuals, families, depth, seen) {
   if (!id || seen.has(id) || depth >= 7) return depth;
   seen.add(id);

@@ -216,6 +216,8 @@ const CITY_COORDS = [
   ['boston', 42.36, -71.059, 'Boston, MA'],
   ['providence', 41.824, -71.413, 'Providence, RI'],
   ['baltimore', 39.29, -76.612, 'Baltimore, MD'],
+  ['accident, md', 39.629, -79.32, 'Accident, MD'],
+  ['accident, maryland', 39.629, -79.32, 'Accident, MD'],
   ['washington dc', 38.907, -77.037, 'Washington, DC'],
   ['washington, dc', 38.907, -77.037, 'Washington, DC'],
   ['richmond', 37.541, -77.436, 'Richmond, VA'],

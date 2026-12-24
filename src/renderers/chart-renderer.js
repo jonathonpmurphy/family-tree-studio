@@ -8,7 +8,7 @@
  * Supports live full-bleed canvas mode (posterFrame: false) AND museum-grade framed poster export (posterFrame: true).
  */
 
-import { getParentPair, getSpousesAndChildren, displayName, formatLifespan } from '../core/gedcom-parser.js';
+import { getParentPair, getSpousesAndChildren, getStepChildrenForPerson, displayName, formatLifespan } from '../core/gedcom-parser.js';
 import { compactPlace, renderSvgFlag } from '../core/places.js';
 import { generationLabel } from '../core/analytics.js';
 import {
@@ -690,14 +690,25 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const avCx = x + 11 + avR;
     const avCy = y + h / 2;
     const textLeft = avCx + avR + 10;
-    const textW = w - (textLeft - x) - 10;
-    const maxCh = Math.max(12, Math.floor(textW / 7.0));
+    const stepInfoCompact = !masked ? (opts.stepBadgeById?.get?.(person.id) || null) : null;
+    const compactStepReserve = stepInfoCompact ? 42 : 0;
+    const textW = w - (textLeft - x) - 10 - compactStepReserve;
+    const maxCh = Math.max(10, Math.floor(textW / 7.0));
     const life = opts.showDates ? formatCardLifeLine(person, opts) : '';
     const pl = opts.showPlaces && !masked ? compactPlace(person.birth?.place || '', 24) : '';
     const sub = [life, pl].filter(Boolean).join(' · ');
 
     content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving, flagInAvatar);
     content += `<text x="${textLeft}" y="${y + (sub ? 20 : h / 2 + 4)}" class="poster-title" font-size="13" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxCh))}</text>`;
+    if (stepInfoCompact) {
+      const sw = 34;
+      const sx = x + w - sw - 6;
+      const sy = y + 6;
+      const stTxt = theme.isDark ? '#FDE68A' : '#8A5B14';
+      content += `<g data-step-badge="1"><title>Step-child${stepInfoCompact.via ? ` via ${esc(stepInfoCompact.via)}` : ''}</title>
+        <rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw}" height="14" rx="7" fill="${theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)'}" stroke="${theme.accentGold}" stroke-width="0.85"/>
+        <text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + 9.8).toFixed(1)}" text-anchor="middle" class="poster-mono" font-size="7.5" font-weight="700" fill="${stTxt}">STEP</text></g>`;
+    }
     if (sub) {
       let sx = textLeft;
       if (inlinePlaceFlag) {
@@ -714,12 +725,16 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
     const petsRenderedExternally = Boolean(opts.petTilesExternalIds && opts.petTilesExternalIds.has(person.id));
     const sibCount = opts.showSiblingPills && !masked && h >= 66 ? countSiblingsFor(opts._families, person) : 0;
+    const stepInfo = !masked ? (opts.stepBadgeById?.get?.(person.id) || null) : null;
     const hasTopRightAge = Boolean(tmInfo && !masked && tmInfo.status === 'alive');
     const hasTopRightSrc = Boolean(opts.showSources && !masked && h >= 68);
     const hasTopRightSib = Boolean(sibCount > 0 && !opts.showSources && !tmInfo);
+    const hasTopRightStep = Boolean(stepInfo && !hasTopRightAge && !hasTopRightSrc);
     const hasBottomRightPets = Boolean(opts.showPets !== false && !petsRenderedExternally && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources && !tmInfo);
 
-    const topBadgeReserve = hasTopRightAge ? 52 : (hasTopRightSrc ? 46 : (hasTopRightSib ? 44 : 0));
+    const topBadgeReserve = hasTopRightAge
+      ? 52
+      : (hasTopRightSrc ? 46 : ((hasTopRightSib ? 44 : 0) + (hasTopRightStep ? 44 : 0)));
     const botBadgeReserve = hasBottomRightPets ? 86 : 0;
 
     const maxTextW = w - (textLeft - x) - 12;
@@ -780,6 +795,19 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         : (hasSrc ? '#196B4A' : '#A45E10');
       content += `<rect x="${bx}" y="${by}" width="40" height="15" rx="7.5" fill="${hasSrc ? 'rgba(25,107,74,0.20)' : 'rgba(180,100,16,0.22)'}"/>
       <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${srcTextCol}">${badgeTxt}</text>`;
+    }
+
+    // Blended / Step-child indicator pill
+    if (hasTopRightStep) {
+      const sw = 38;
+      const sx = x + w - sw - 7 - (hasTopRightSib ? 44 : 0);
+      const sy = y + 7;
+      const stTxt = theme.isDark ? '#FDE68A' : '#8A5B14';
+      content += `<g data-step-badge="1">
+        <title>Blended / step-family branch${stepInfo.via ? ` via ${esc(stepInfo.via)}` : ''}</title>
+        <rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw}" height="15" rx="7.5" fill="${theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)'}" stroke="${theme.accentGold}" stroke-width="0.9"/>
+        <text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + 10.4).toFixed(1)}" text-anchor="middle" class="poster-mono" font-size="7.8" font-weight="700" fill="${stTxt}">STEP</text>
+      </g>`;
     }
 
     // Time Machine Live Age Badge (overrides top-right corner when scrubbing a year!)
@@ -856,9 +884,9 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     }
 
     // Subtle FOCUS indicator dot on root card (or DNA confirmed badge)
-    if (isRoot && !opts.showSources && !tmInfo && sibCount === 0) {
+    if (isRoot && !opts.showSources && !tmInfo && sibCount === 0 && !hasTopRightStep) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="${theme.accentGold}"/>`;
-    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo && sibCount === 0) {
+    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo && sibCount === 0 && !hasTopRightStep) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="#196B4A"/>`;
     }
   }
@@ -1586,9 +1614,10 @@ function renderFanChart(tree, rootId, opts, theme) {
 }
 
 /**
- * Helper to recursively build a laid-out descendant tree.
+ * Helper to recursively build a laid-out descendant tree (optionally including blended-family step-children
+ * brought in via a spouse's prior/other union, along with their full descendant branches).
  */
-function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new Set()) {
+function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new Set(), { includeStepChildren = true } = {}) {
   if (!personId || seen.has(personId) || depth > maxDepth) return null;
   const nextSeen = new Set(seen);
   nextSeen.add(personId);
@@ -1598,15 +1627,44 @@ function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new S
   const groups = getSpousesAndChildren(person, tree.families, tree.individuals);
   const spouses = groups.map(g => g.spouse).filter(Boolean);
   const children = [];
+  const childSeen = new Set();
   if (depth < maxDepth) {
     for (const g of groups) {
       for (const ch of g.children) {
-        const sub = buildDescendantLayout(tree, ch.id, maxDepth, depth + 1, nextSeen);
+        if (childSeen.has(ch.id)) continue;
+        childSeen.add(ch.id);
+        const sub = buildDescendantLayout(tree, ch.id, maxDepth, depth + 1, nextSeen, { includeStepChildren });
         if (sub) children.push(sub);
       }
     }
+    if (includeStepChildren) {
+      const stepKids = getStepChildrenForPerson(person, tree.families, tree.individuals);
+      for (const { child, viaSpouse } of stepKids) {
+        if (childSeen.has(child.id) || nextSeen.has(child.id)) continue;
+        childSeen.add(child.id);
+        const sub = buildDescendantLayout(tree, child.id, maxDepth, depth + 1, nextSeen, { includeStepChildren });
+        if (sub) {
+          sub.isStepChild = true;
+          sub.viaSpouseId = viaSpouse?.id || null;
+          sub.viaSpouse = viaSpouse || null;
+          children.push(sub);
+        }
+      }
+    }
   }
-  return { person, spouses, children, depth };
+  return { person, spouses, children, depth, isStepChild: false, viaSpouseId: null, viaSpouse: null };
+}
+
+function collectDescendantStepBadges(node, opts, map = new Map()) {
+  if (!node) return map;
+  if (node.isStepChild && node.person?.id) {
+    map.set(node.person.id, {
+      label: 'Step',
+      via: node.viaSpouse ? chartDisplayName(node.viaSpouse, opts) : '',
+    });
+  }
+  for (const ch of node.children || []) collectDescendantStepBadges(ch, opts, map);
+  return map;
 }
 
 function collectNodeHouseholdPets(node, opts) {
@@ -1627,15 +1685,17 @@ function collectNodeHouseholdPets(node, opts) {
 }
 
 /**
- * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses, pets & children)
+ * VIEW 3: Descendant Tree (flows left-to-right from any selected ancestor through spouses, step-children, pets & descendants)
  */
 function renderDescendants(tree, rootId, opts, theme) {
   if (opts.orientation === 'vertical') {
     return renderDescendantsVertical(tree, rootId, opts, theme);
   }
   const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
-  const rootNode = buildDescendantLayout(tree, rootId, maxDepth);
+  const includeStepChildren = opts.showStepChildren !== false;
+  const rootNode = buildDescendantLayout(tree, rootId, maxDepth, 0, new Set(), { includeStepChildren });
   const rootPerson = tree.individuals.get(rootId);
+  const stepBadgeById = collectDescendantStepBadges(rootNode, opts);
 
   const cardW = 248;
   const cardH = 76;
@@ -1681,7 +1741,7 @@ function renderDescendants(tree, rootId, opts, theme) {
   const topOffset = 128;
   const width = Math.max(820, sidePad * 2 + (maxD + 1) * cardW + maxD * colGap);
   const height = Math.max(500, topOffset + totalH + (opts.colorLens && opts.colorLens !== 'branch' ? 92 : 72));
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1700,9 +1760,11 @@ function renderDescendants(tree, rootId, opts, theme) {
 
     let sy = y + cardH + spouseGap;
     let tetherTopY = y + cardH;
+    const spouseCenterY = new Map();
     for (const sp of node.spouses) {
       linesSvg += `<path d="M ${x + 20} ${tetherTopY} V ${sy + spouseH / 2} H ${x + 26}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
       cardsSvg += renderPersonCard(sp, x + 22, sy, cardW - 22, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
+      spouseCenterY.set(sp.id, sy + spouseH / 2);
       if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 22 + (cardW - 22) / 2, y: sy + spouseH / 2, w: cardW - 22, h: spouseH };
       tetherTopY = sy + spouseH;
       sy += spouseH + spouseGap;
@@ -1720,7 +1782,13 @@ function renderDescendants(tree, rootId, opts, theme) {
       let curTop = topY + (node.subH - chTotal) / 2;
       for (const ch of node.children) {
         const childCy = drawNode(ch, curTop);
-        linesSvg += `<path d="${connectorPath(x + cardW, cy, x + cardW + colGap, childCy, style)}"/>`;
+        if (ch.isStepChild) {
+          const originY = (ch.viaSpouseId && spouseCenterY.has(ch.viaSpouseId)) ? spouseCenterY.get(ch.viaSpouseId) : cy;
+          const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
+          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, childCy, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+        } else {
+          linesSvg += `<path d="${connectorPath(x + cardW, cy, x + cardW + colGap, childCy, style)}"/>`;
+        }
         curTop += ch.subH + rowGap;
       }
     }
@@ -1737,7 +1805,7 @@ function renderDescendants(tree, rootId, opts, theme) {
     : '';
 
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -1750,12 +1818,14 @@ function renderDescendants(tree, rootId, opts, theme) {
 }
 
 /**
- * VIEW 3B: Vertical Top-to-Bottom Descendant Tree (scrolls naturally downward through children, pets & grandchildren).
+ * VIEW 3B: Vertical Top-to-Bottom Descendant Tree (scrolls naturally downward through children, step-children, pets & grandchildren).
  */
 function renderDescendantsVertical(tree, rootId, opts, theme) {
   const maxDepth = Math.max(1, Math.min(6, opts.generations ?? 3));
-  const rootNode = buildDescendantLayout(tree, rootId, maxDepth);
+  const includeStepChildren = opts.showStepChildren !== false;
+  const rootNode = buildDescendantLayout(tree, rootId, maxDepth, 0, new Set(), { includeStepChildren });
   const rootPerson = tree.individuals.get(rootId);
+  const stepBadgeById = collectDescendantStepBadges(rootNode, opts);
 
   const cardW = 224;
   const cardH = 76;
@@ -1805,7 +1875,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
 
   const width = Math.max(820, sidePad * 2 + totalW);
   const height = Math.max(500, curRowY - rowGap + (opts.colorLens && opts.colorLens !== 'branch' ? 96 : 76));
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1844,7 +1914,12 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
       const childTopY = rowY.get(node.depth + 1) ?? (y + cardH + rowGap);
       for (const ch of node.children) {
         const childCx = drawNode(ch, curLeft);
-        linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}"/>`;
+        if (ch.isStepChild) {
+          const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
+          linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+        } else {
+          linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}"/>`;
+        }
         curLeft += ch.subW + colGap;
       }
     }
@@ -1861,7 +1936,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
     : '';
 
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -1915,7 +1990,10 @@ function renderHourglass(tree, rootId, opts, theme) {
   }
 
   const ancRoot = buildAnc(rootPerson, 0);
-  const descRoot = buildDescendantLayout(tree, rootId, halfGen);
+  const includeStepChildren = opts.showStepChildren !== false;
+  const descRoot = buildDescendantLayout(tree, rootId, halfGen, 0, new Set(), { includeStepChildren });
+  const stepBadgeById = collectDescendantStepBadges(descRoot, opts);
+  const cardOpts = { ...opts, stepBadgeById };
 
   function descHeight(node) {
     if (!node) return 0;
@@ -1962,14 +2040,16 @@ function renderHourglass(tree, rootId, opts, theme) {
   const nodePositions = {};
 
   const rootY = centerY - cardH / 2;
-  cardsSvg += renderPersonCard(rootPerson, centerColX, rootY, cardW, cardH, opts, theme, true, rootPerson?.id === opts.selectedId);
+  cardsSvg += renderPersonCard(rootPerson, centerColX, rootY, cardW, cardH, cardOpts, theme, true, rootPerson?.id === opts.selectedId);
   if (rootPerson) nodePositions[rootPerson.id] = { x: centerColX + cardW / 2, y: centerY, w: cardW, h: cardH };
 
+  const rootSpouseCenterY = new Map();
   if (descRoot?.spouses?.length) {
     let sy = rootY + cardH + 10;
     for (const sp of descRoot.spouses) {
       linesSvg += `<path d="M ${centerColX + 18} ${rootY + cardH} V ${sy + spouseH / 2} H ${centerColX + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-      cardsSvg += renderPersonCard(sp, centerColX + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      cardsSvg += renderPersonCard(sp, centerColX + 20, sy, cardW - 20, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
+      rootSpouseCenterY.set(sp.id, sy + spouseH / 2);
       if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: centerColX + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
       sy += spouseH + 10;
     }
@@ -1979,7 +2059,7 @@ function renderHourglass(tree, rootId, opts, theme) {
     const x = centerColX - node.depth * (cardW + colGap);
     const cy = topY + node.subH / 2;
     if (node.depth > 0) {
-      cardsSvg += renderPersonCard(node.person, x, cy - cardH / 2, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      cardsSvg += renderPersonCard(node.person, x, cy - cardH / 2, cardW, cardH, cardOpts, theme, false, node.person.id === opts.selectedId);
       if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
     }
     if (node.parents.length > 0) {
@@ -2002,14 +2082,16 @@ function renderHourglass(tree, rootId, opts, theme) {
     const selfH = cardH + node.spouses.length * (spouseH + 8);
     const y = topY + (node.subH - selfH) / 2;
     const cy = y + cardH / 2;
+    const spouseCenterY = node.depth === 0 ? rootSpouseCenterY : new Map();
 
     if (node.depth > 0) {
-      cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, cardOpts, theme, false, node.person.id === opts.selectedId);
       if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: x + cardW / 2, y: cy, w: cardW, h: cardH };
       let sy = y + cardH + 8;
       for (const sp of node.spouses) {
         linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
+        spouseCenterY.set(sp.id, sy + spouseH / 2);
         if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
         sy += spouseH + 8;
       }
@@ -2021,7 +2103,13 @@ function renderHourglass(tree, rootId, opts, theme) {
       const startY = node.depth === 0 ? centerY : cy;
       for (const ch of node.children) {
         const cCy = drawDescBranch(ch, curT);
-        linesSvg += `<path d="${connectorPath(x + cardW, startY, x + cardW + colGap, cCy, style)}"/>`;
+        if (ch.isStepChild) {
+          const originY = (ch.viaSpouseId && spouseCenterY.has(ch.viaSpouseId)) ? spouseCenterY.get(ch.viaSpouseId) : startY;
+          const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
+          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, cCy, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+        } else {
+          linesSvg += `<path d="${connectorPath(x + cardW, startY, x + cardW + colGap, cCy, style)}"/>`;
+        }
         curT += ch.subH + rowGap;
       }
     }
@@ -2037,7 +2125,7 @@ function renderHourglass(tree, rootId, opts, theme) {
   const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 36, theme, isShire, width) : '';
 
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
+  const subtitle = `Ancestors & Descendants${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -2090,7 +2178,10 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   }
 
   const ancRoot = buildAnc(rootPerson, 0);
-  const descRoot = buildDescendantLayout(tree, rootId, halfGen);
+  const includeStepChildren = opts.showStepChildren !== false;
+  const descRoot = buildDescendantLayout(tree, rootId, halfGen, 0, new Set(), { includeStepChildren });
+  const stepBadgeById = collectDescendantStepBadges(descRoot, opts);
+  const cardOpts = { ...opts, stepBadgeById };
 
   const descDepthH = new Map();
   function descMeasure(node) {
@@ -2146,17 +2237,19 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const nodePositions = {};
 
   const rootX = centerX - cardW / 2;
-  cardsSvg += renderPersonCard(rootPerson, rootX, focusRowY, cardW, cardH, opts, theme, true, rootPerson?.id === opts.selectedId);
+  cardsSvg += renderPersonCard(rootPerson, rootX, focusRowY, cardW, cardH, cardOpts, theme, true, rootPerson?.id === opts.selectedId);
   if (rootPerson) nodePositions[rootPerson.id] = { x: centerX, y: focusRowY + cardH / 2, w: cardW, h: cardH };
 
   // Attach focus spouse(s) cleanly to the right of Focus so upward/downward connectors stay unobstructed
+  const rootSpouseBottom = new Map();
   if (rootSpouses.length > 0) {
     const spX = rootX + cardW + 20;
     let spY = focusRowY + (cardH - spouseH) / 2;
     if (rootSpouses.length > 1) spY = focusRowY;
     for (const sp of rootSpouses) {
       linesSvg += `<path d="M ${rootX + cardW} ${focusRowY + cardH / 2} H ${spX - 8} V ${spY + spouseH / 2} H ${spX}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-      cardsSvg += renderPersonCard(sp, spX, spY, spouseW, spouseH, opts, theme, false, sp.id === opts.selectedId);
+      cardsSvg += renderPersonCard(sp, spX, spY, spouseW, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
+      rootSpouseBottom.set(sp.id, { x: spX + spouseW / 2, y: spY + spouseH });
       if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: spX + spouseW / 2, y: spY + spouseH / 2, w: spouseW, h: spouseH };
       spY += spouseH + 8;
     }
@@ -2166,7 +2259,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
     const y = focusRowY - node.depth * (cardH + rowGap);
     const cx = leftX + node.subW / 2;
     if (node.depth > 0) {
-      cardsSvg += renderPersonCard(node.person, cx - cardW / 2, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      cardsSvg += renderPersonCard(node.person, cx - cardW / 2, y, cardW, cardH, cardOpts, theme, false, node.person.id === opts.selectedId);
       if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
     }
     if (node.parents.length > 0) {
@@ -2192,12 +2285,12 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
 
     if (node.depth > 0) {
       const x = cx - cardW / 2;
-      cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, opts, theme, false, node.person.id === opts.selectedId);
+      cardsSvg += renderPersonCard(node.person, x, y, cardW, cardH, cardOpts, theme, false, node.person.id === opts.selectedId);
       if (!nodePositions[node.person.id]) nodePositions[node.person.id] = { x: cx, y: y + cardH / 2, w: cardW, h: cardH };
       let sy = y + cardH + spouseGap;
       for (const sp of node.spouses) {
         linesSvg += `<path d="M ${x + 18} ${y + cardH} V ${sy + spouseH / 2} H ${x + 24}" stroke-dasharray="3 3" stroke-opacity="0.75"/>`;
-        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, opts, theme, false, sp.id === opts.selectedId);
+        cardsSvg += renderPersonCard(sp, x + 20, sy, cardW - 20, spouseH, cardOpts, theme, false, sp.id === opts.selectedId);
         if (!nodePositions[sp.id]) nodePositions[sp.id] = { x: x + 20 + (cardW - 20) / 2, y: sy + spouseH / 2, w: cardW - 20, h: spouseH };
         bottomAnchorY = sy + spouseH;
         sy += spouseH + spouseGap;
@@ -2211,7 +2304,15 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
       const childTopY = descRowY.get(node.depth + 1) ?? (bottomAnchorY + rowGap);
       for (const ch of node.children) {
         const cCx = drawDescDown(ch, curL);
-        linesSvg += `<path d="${connectorPathVertical(startX, bottomAnchorY, cCx, childTopY, style)}"/>`;
+        if (ch.isStepChild) {
+          const spAnchor = (node.depth === 0 && ch.viaSpouseId && rootSpouseBottom.has(ch.viaSpouseId))
+            ? rootSpouseBottom.get(ch.viaSpouseId)
+            : { x: startX, y: bottomAnchorY };
+          const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
+          linesSvg += `<path d="${connectorPathVertical(spAnchor.x, spAnchor.y, cCx, childTopY, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+        } else {
+          linesSvg += `<path d="${connectorPathVertical(startX, bottomAnchorY, cCx, childTopY, style)}"/>`;
+        }
         curL += ch.subW + colGap;
       }
     }
@@ -2227,7 +2328,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 34, theme, isShire, width) : '';
 
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
+  const subtitle = `Ancestors & Descendants${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,

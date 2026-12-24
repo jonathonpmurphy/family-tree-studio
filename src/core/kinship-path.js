@@ -150,10 +150,13 @@ function describeKinshipEdges(edges, targetSex = 'U') {
   if (edges.length === 1 && edges[0] === 'spouse') {
     return `Your ${gendered(targetSex, 'husband', 'wife', 'spouse / partner')}`;
   }
-  // Spouse of a blood relative (e.g. parent->child->spouse = brother/sister-in-law; up+down+spouse = cousin's spouse)
+  // Single-spouse blended / in-law / step-family paths
   if (edges.filter(e => e === 'spouse').length === 1) {
     if (edges[edges.length - 1] === 'spouse') {
       const inner = edges.slice(0, -1);
+      if (inner.length === 1 && inner[0] === 'parent') {
+        return `Your ${gendered(targetSex, 'step-father', 'step-mother', 'step-parent')}`;
+      }
       const innerDesc = describeKinshipEdges(inner, 'U').replace(/^Your\s+/i, '');
       if (inner.length === 2 && inner[0] === 'parent' && inner[1] === 'child') {
         return `Your ${gendered(targetSex, 'brother-in-law', 'sister-in-law', 'sibling-in-law')}`;
@@ -165,6 +168,12 @@ function describeKinshipEdges(edges, targetSex = 'U') {
     }
     if (edges[0] === 'spouse') {
       const rest = edges.slice(1);
+      if (rest.length === 1 && rest[0] === 'child') {
+        return `Your ${gendered(targetSex, 'step-son', 'step-daughter', 'step-child')}`;
+      }
+      if (rest.length === 2 && rest[0] === 'child' && rest[1] === 'child') {
+        return `Your ${gendered(targetSex, 'step-grandson', 'step-granddaughter', 'step-grandchild')}`;
+      }
       if (rest.length === 1 && rest[0] === 'parent') {
         return `Your ${gendered(targetSex, 'father-in-law', 'mother-in-law', 'parent-in-law')}`;
       }
@@ -173,6 +182,15 @@ function describeKinshipEdges(edges, targetSex = 'U') {
       }
       const restDesc = describeKinshipEdges(rest, targetSex).replace(/^Your\s+/i, '');
       return `Your spouse’s ${restDesc}`;
+    }
+    if (edges.length === 3 && edges[0] === 'parent' && edges[1] === 'spouse' && edges[2] === 'child') {
+      return `Your ${gendered(targetSex, 'step-brother', 'step-sister', 'step-sibling')}`;
+    }
+    if (edges.length === 4 && edges[0] === 'parent' && edges[1] === 'spouse' && edges[2] === 'child' && edges[3] === 'child') {
+      return `Your ${gendered(targetSex, 'step-nephew', 'step-niece', 'step-nibling')}`;
+    }
+    if (edges.length === 5 && edges[0] === 'parent' && edges[1] === 'parent' && edges[2] === 'child' && edges[3] === 'spouse' && edges[4] === 'child') {
+      return 'Your step-cousin';
     }
   }
   return `Connected in ${edges.length} steps (in-law / extended family)`;

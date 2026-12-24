@@ -206,6 +206,7 @@ export function renderSettingsModal({
             ${toggleRow('showPlaces', 'Birthplaces on cards', state.showPlaces)}
             ${toggleRow('showHeaders', 'Pedigree generation headers', state.showHeaders)}
             ${toggleRow('showPets', 'Family pet badges 🐾', state.showPets)}
+            ${toggleRow('showStepChildren', 'Step-children &amp; blended families', state.showStepChildren !== false, 'Show spouse children and their families across Descendants, Hourglass, Bowtie &amp; Extended Family views with dashed gold connectors')}
             ${toggleRow('showSources', 'Source citation badges', state.showSources)}
             ${toggleRow('posterFrame', 'Framed archival poster border', state.posterFrame)}
           </div>

@@ -47,6 +47,7 @@ An interactive family tree viewer, 3D migration map, poster builder, and private
   - **4 Additional Views under `More ▾`:** **⏳ Lifespan Timeline**, **🎀 Couple's Bowtie**, **🏡 Extended Family & Cousins**, and **🖼️ Living Photo Wall** (`All / Portraits / Scans / 🐾 Pets / At My Age / 🎙️ Stories`)
 - **Color Lenses:** Recolor charts by **Branch**, **Heritage Origins**, **Research Gaps**, or **Stories & Voices** with a multi-row SVG legend that stays legible on phones and desktops.
 - **Pet Companion Tiles (`🐾`):** Dedicated dashed-gold cards with circular pet portraits, species/breed, and tethers across Pedigree, Descendants, Bowtie, Extended Family, and Timeline.
+- **Step-Children & Blended Families:** Spouses' children and their descendant branches appear seamlessly in Descendants, Hourglass, Couple's Bowtie, and Extended Family & Cousins views with warm dashed-gold connectors and crisp `STEP` badges (plus clickable step-parent, step-child, half-sibling, and step-sibling links and kinship badges in the Person Inspector, toggleable in Style & Settings).
 - **6 WCAG 2.1/2.2 AA Accessible Themes:** *Heirloom Parchment*, *Shire Woodland*, *Classic Archival*, *Emerald Heritage*, *Midnight Atlas*, and *Crisp Print Ink* (verified in `tests/accessibility-contrast.test.js`), plus custom crests, browser tab favicons, and an installable PWA shell.
 
 ### Combining Trees, Non-Destructive Sync & Archival Exports
