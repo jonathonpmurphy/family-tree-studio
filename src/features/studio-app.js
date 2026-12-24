@@ -797,6 +797,27 @@ function activateVaultEntry(entry, silent = false, navOpts = {}) {
   els.optCustomTitle.value = '';
   state.healthCache = null;
 
+  const VALID_DEFAULT_VIEWS = new Set(['pedigree', 'fan', 'hourglass', 'descendants', 'map', 'timeline', 'bowtie', 'constellation', 'photos']);
+  const explicitUrlView = Boolean(navOpts.preserveView || new URLSearchParams(window.location.search).get('view'));
+  if (!explicitUrlView) {
+    const manifestView = String(entry.manifest?.defaultView || '').trim().toLowerCase();
+    if (manifestView && VALID_DEFAULT_VIEWS.has(manifestView)) {
+      state.view = manifestView;
+      syncViewTabUI();
+    } else if (state.view === 'pedigree' || state.view === 'fan') {
+      const rootPerson = tree.individuals.get(state.rootId);
+      const hasParents = Boolean(rootPerson?.famc?.some(fid => {
+        const f = tree.families.get(fid);
+        return f && (f.husb || f.wife);
+      }));
+      const hasChildren = Boolean(rootPerson?.fams?.some(fid => (tree.families.get(fid)?.children?.length || 0) > 0));
+      if (rootPerson && !hasParents && hasChildren) {
+        state.view = 'descendants';
+        syncViewTabUI();
+      }
+    }
+  }
+
   syncBrowserUrlForVault(entry, {
     fromPopState: Boolean(navOpts.fromPopState),
     initialBoot: !prevActiveId || Boolean(navOpts.initialBoot),
