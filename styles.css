@@ -7427,26 +7427,41 @@ body.tm-open .photo-wall-layer {
     left: 6px;
     right: 6px;
     gap: 4px;
+    max-width: calc(100vw - 12px);
+  }
+  .brand-island {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 3px 5px 3px 4px;
+    gap: 3px;
+    overflow: hidden;
+  }
+  .brand-lockup {
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
   }
   .brand-title {
-    font-size: 12.5px;
-    max-width: 104px;
+    font-size: 12px;
+    max-width: 76px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .actions-island {
+    flex: 0 0 auto;
     padding: 2px;
     gap: 1px;
   }
-  .icon-action {
-    width: 28px;
-    height: 32px;
+  .actions-island .icon-action {
+    width: 24px;
+    height: 30px;
   }
-  .btn-pill {
-    height: 32px;
-    padding: 0 6px;
-    font-size: 11.5px;
+  .actions-island .btn-pill {
+    height: 30px;
+    padding: 0 5px;
+    font-size: 11px;
   }
 }
 
