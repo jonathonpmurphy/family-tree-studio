@@ -7155,7 +7155,8 @@ body.tm-open .photo-wall-layer {
 .trip-keystone-card {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 8px 12px;
   margin-bottom: 0;
   border-radius: 13px;
@@ -7207,8 +7208,9 @@ body.tm-open .photo-wall-layer {
 }
 
 .trip-keystone-meta {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 140px;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -7812,13 +7814,18 @@ body.tm-open .photo-wall-layer {
     font-size: 16px;
   }
   .trip-keystone-card {
+    flex-wrap: wrap;
     margin-bottom: 0;
-    padding: 6px 8px;
-    gap: 8px;
+    padding: 7px 9px;
+    gap: 7px 9px;
   }
   .trip-keystone-thumb {
     width: 78px;
     height: 54px;
+  }
+  .trip-keystone-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
   .trip-thumb {
     width: 164px;
