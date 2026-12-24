@@ -89,6 +89,9 @@ npm test
 # Run the standalone Zero-Tie Stranger Self-Service & Privacy Audit
 npm run audit:self-service
 
+# Run the Deep Auth-Media & Archive Integrity Audit (pass any local archive folder path to audit a private vault too)
+npm run audit:deep
+
 # Build the standalone single-file offline HTML bundle (dist/family-tree-studio-offline.html)
 npm run bundle
 

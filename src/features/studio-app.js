@@ -1096,6 +1096,10 @@ function hydratePrivateMediaImages(container) {
   container.querySelectorAll('img[data-auth-src]').forEach(img => {
     const rawUrl = img.getAttribute('data-auth-src');
     if (!rawUrl) return;
+    if (privateMediaBlobCache.has(rawUrl)) {
+      img.src = privateMediaBlobCache.get(rawUrl);
+      return;
+    }
     resolvePrivateMediaUrl(rawUrl).then(resolved => {
       if (!img.isConnected) return;
       if (resolved) {
@@ -1105,9 +1109,25 @@ function hydratePrivateMediaImages(container) {
       }
     });
   });
+  container.querySelectorAll('image[data-auth-href]').forEach(svgImg => {
+    const rawUrl = svgImg.getAttribute('data-auth-href');
+    if (!rawUrl) return;
+    if (privateMediaBlobCache.has(rawUrl)) {
+      svgImg.setAttribute('href', privateMediaBlobCache.get(rawUrl));
+      return;
+    }
+    resolvePrivateMediaUrl(rawUrl).then(resolved => {
+      if (!svgImg.isConnected) return;
+      if (resolved) svgImg.setAttribute('href', resolved);
+    });
+  });
   container.querySelectorAll('audio[data-auth-src]').forEach(audio => {
     const rawUrl = audio.getAttribute('data-auth-src');
     if (!rawUrl) return;
+    if (privateMediaBlobCache.has(rawUrl)) {
+      audio.src = privateMediaBlobCache.get(rawUrl);
+      return;
+    }
     resolvePrivateMediaUrl(rawUrl).then(resolved => {
       if (!audio.isConnected) return;
       if (resolved) audio.src = resolved;
@@ -1858,6 +1878,7 @@ function syncLiveMigrationMap(rendered) {
       usePreferredNames: state.showNicknames,
       timeMachineSnap: state.timeMachineSnap,
       initialFiltersOpen: liveMapFiltersOpen,
+      hydratePrivateMedia: hydratePrivateMediaImages,
       onFiltersOpenChange: (open) => { liveMapFiltersOpen = Boolean(open); },
       onBasemapChange: (bm) => { liveMapBasemap = bm; },
       onGlobeChange: (g) => { liveMapUseGlobe = Boolean(g); },
@@ -3101,6 +3122,8 @@ function openTripReplay(forPersonId = null, customTrip = null) {
     registry,
     openModal,
     showToast,
+    resolvePrivateMediaUrl,
+    hydratePrivateMedia: hydratePrivateMediaImages,
     onCleanupRegister: (fn) => { modalCleanupFn = fn; },
     onSavedDraft: syncDraftBadge,
     onOpenGoogleCalendarImport: () => openIntegrationsHub('workspace'),

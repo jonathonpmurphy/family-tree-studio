@@ -40,9 +40,101 @@ function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 function safeImg(url) {
   const s = typeof url === 'string' ? url.trim() : '';
   return /^(?:data:image\/|blob:|https?:\/\/|\.?\/|media\/)/i.test(s) ? s : '';
+}
+
+export function isPrivateVaultFileUrl(url) {
+  return typeof url === 'string' && /\/api\/vaults\/[^/]+\/file\//.test(url);
+}
+
+function imgSrcAttrs(src) {
+  return isPrivateVaultFileUrl(src)
+    ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${esc(src)}"`
+    : `src="${esc(src)}"`;
+}
+
+function svgImageHrefAttrs(src) {
+  return isPrivateVaultFileUrl(src)
+    ? `href="${TRANSPARENT_PIXEL}" data-auth-href="${esc(src)}"`
+    : `href="${esc(src)}"`;
+}
+
+/**
+ * Resolves authenticated private vault image URLs (`/api/vaults/.../file/...`) on a trip's
+ * keystone and stop photos into cached `blob:` URLs while preserving `_rawVaultUrl` for saves.
+ */
+export async function hydrateTripPrivatePhotos(trip, resolveMediaUrl) {
+  if (!trip || typeof resolveMediaUrl !== 'function') return 0;
+  const targets = [];
+  const collect = (ph) => {
+    if (!ph || typeof ph !== 'object') return;
+    const raw = ph._rawVaultUrl || ph.previewUrl || ph.photoUrl || ph.path || '';
+    if (isPrivateVaultFileUrl(raw) && !/^blob:|^data:image\//i.test(ph.previewUrl || '')) {
+      targets.push({ ph, raw });
+    }
+  };
+  collect(trip.keystonePhoto);
+  for (const st of trip.stops || []) {
+    for (const ph of st?.photos || []) collect(ph);
+  }
+  if (!targets.length) return 0;
+
+  let updated = 0;
+  let cursor = 0;
+  const CONCURRENCY = 6;
+  const worker = async () => {
+    while (cursor < targets.length) {
+      const { ph, raw } = targets[cursor++];
+      try {
+        const resolved = await resolveMediaUrl(raw);
+        if (resolved) {
+          if (!ph._rawVaultUrl) ph._rawVaultUrl = raw;
+          ph.previewUrl = resolved;
+          if (ph.photoUrl && isPrivateVaultFileUrl(ph.photoUrl)) ph.photoUrl = resolved;
+          updated++;
+        }
+      } catch {
+        // Non-fatal: keep data-auth-src fallback
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, () => worker()));
+  return updated;
+}
+
+/**
+ * Strips transient runtime fields and ephemeral `blob:` URLs before saving a trip to the Vault Draft Basket.
+ */
+export function sanitizeTripForDraftSave(trip) {
+  if (!trip || typeof trip !== 'object') return trip;
+  const cleanPhoto = (ph) => {
+    if (!ph || typeof ph !== 'object') return ph;
+    const { _rawVaultUrl, ...rest } = ph;
+    if (typeof rest.previewUrl === 'string' && rest.previewUrl.startsWith('blob:')) {
+      if (_rawVaultUrl) rest.previewUrl = _rawVaultUrl;
+      else delete rest.previewUrl;
+    }
+    if (typeof rest.photoUrl === 'string' && rest.photoUrl.startsWith('blob:')) {
+      if (_rawVaultUrl) rest.photoUrl = _rawVaultUrl;
+      else delete rest.photoUrl;
+    }
+    return rest;
+  };
+  const cleanTrip = { ...trip };
+  delete cleanTrip._autoConvergence;
+  delete cleanTrip._optOutAutoConv;
+  if (cleanTrip.keystonePhoto) cleanTrip.keystonePhoto = cleanPhoto(cleanTrip.keystonePhoto);
+  if (Array.isArray(cleanTrip.stops)) {
+    cleanTrip.stops = cleanTrip.stops.map(st => ({
+      ...st,
+      ...(Array.isArray(st?.photos) ? { photos: st.photos.map(cleanPhoto) } : {}),
+    }));
+  }
+  return cleanTrip;
 }
 
 function quadBezierPoint(ax, ay, mx, my, bx, by, t) {
@@ -127,7 +219,7 @@ export function buildKeystoneCardHtml(trip, { isDemo = false, isSpotlight = fals
 
   return `<div class="trip-keystone-card ${isSpotlight ? 'is-spotlight' : ''}" id="trip-keystone-card" role="region" aria-label="Journey keystone photo">
     <button type="button" class="trip-keystone-thumb" data-open-keystone-photo="1" title="View full-size keystone photo">
-      <img src="${esc(src)}" alt="${esc(cap)}" loading="lazy" />
+      <img ${imgSrcAttrs(src)} alt="${esc(cap)}" loading="lazy" />
       <span class="trip-keystone-star" aria-hidden="true">🌟</span>
     </button>
     <div class="trip-keystone-meta">
@@ -313,7 +405,7 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
     const cardSvg = `<g class="trip-svg-photo ${isWayPause ? 'is-photo-spotlight' : ''}" data-photo-stop="${wp.stopIdx}" style="cursor:pointer" transform="translate(${wx.toFixed(1)}, ${wy.toFixed(1)})">
       ${isWayPause ? `<rect x="${(-hw - 7).toFixed(1)}" y="${(-hh - 7).toFixed(1)}" width="${pw + 14}" height="${ph + 14}" rx="15" fill="rgba(244,202,100,0.36)"/>` : ''}
       <rect x="${(-hw - 2.6).toFixed(1)}" y="${(-hh - 2.6).toFixed(1)}" width="${pw + 5.2}" height="${ph + 5.2}" rx="${isWayPause ? 12.5 : 8.5}" fill="#FFFDF8" stroke="${wp.isPassing ? '#F4CA64' : '#1E4237'}" stroke-width="${isWayPause ? '3.4' : (wp.isPassing ? '2.8' : '1.8')}"/>
-      <image href="${esc(imgHref)}" x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+      <image ${svgImageHrefAttrs(imgHref)} x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
       ${wayCap ? `<g transform="translate(0, ${(hh + (isMobile ? 18 : 14)).toFixed(1)})">
         <rect x="${(-wayCapW / 2).toFixed(1)}" y="${(-wayCapH / 2).toFixed(1)}" width="${wayCapW.toFixed(1)}" height="${wayCapH}" rx="${(wayCapH / 2).toFixed(1)}" fill="#1E4237" stroke="#F4CA64" stroke-width="1.2"/>
         <text x="0" y="${isMobile ? '4.2' : '3.2'}" text-anchor="middle" font-size="${wayCapFont}" font-weight="600" fill="#FAF6EE" font-family="Plus Jakarta Sans, sans-serif">📷 ${esc(wayCap)}</text>
@@ -363,7 +455,7 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
       nodeSvg = `<g class="trip-stop-dot trip-stop-photo-dot ${isSpot ? 'is-photo-spotlight' : ''}" data-stop-idx="${idx}" style="cursor:pointer" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
         ${isCur ? `<rect x="${(-hw - (isSpot ? 8 : 6)).toFixed(1)}" y="${(-hh - (isSpot ? 8 : 6)).toFixed(1)}" width="${pw + (isSpot ? 16 : 12)}" height="${ph + (isSpot ? 16 : 12)}" rx="${isSpot ? 16 : 13}" fill="rgba(244,202,100,${isSpot ? '0.42' : '0.34'})"/>` : ''}
         <rect x="${(-hw - 2.6).toFixed(1)}" y="${(-hh - 2.6).toFixed(1)}" width="${pw + 5.2}" height="${ph + 5.2}" rx="${isSpot ? 13.5 : (isCur ? 11.5 : 9)}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="${isSpot ? '3.6' : (isCur ? '3' : '2')}"/>
-        <image href="${esc(imgHref)}" x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
+        <image ${svgImageHrefAttrs(imgHref)} x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
         <circle cx="${(-hw + badgeOffset).toFixed(1)}" cy="${(-hh + badgeOffset).toFixed(1)}" r="${badgeR}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="1.6"/>
         <text x="${(-hw + badgeOffset).toFixed(1)}" y="${(-hh + badgeOffset + (isMobile ? 4.4 : 3.4)).toFixed(1)}" text-anchor="middle" font-size="${badgeFont}" font-weight="700" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${idx + 1}</text>
       </g>`;
@@ -474,7 +566,7 @@ export function buildStoryCardHtml(stop, trip = null, activeIdx = 0, opts = {}) 
           ));
           return `<figure class="trip-thumb ${isWay ? 'is-way-photo' : ''} ${isKeystone ? 'is-keystone-photo' : ''}" data-stop-photo-idx="${pIdx}" role="listitem">
             <button type="button" class="trip-thumb-open" data-open-stop-photo="${pIdx}" title="View full-size photo">
-              <img src="${esc(src)}" alt="${esc(capText)}" loading="lazy" />
+              <img ${imgSrcAttrs(src)} alt="${esc(capText)}" loading="lazy" />
               ${isWay ? '<span class="trip-thumb-tag">🛣️ Along route</span>' : (isKeystone ? '<span class="trip-thumb-tag">🌟 Keystone</span>' : '')}
             </button>
             <figcaption>
@@ -535,6 +627,8 @@ export function renderTripReplayModal({
   registry = null,
   openModal,
   showToast,
+  resolvePrivateMediaUrl = null,
+  hydratePrivateMedia = null,
   onCleanupRegister,
   onSavedDraft,
   onOpenGoogleCalendarImport,
@@ -781,12 +875,13 @@ export function renderTripReplayModal({
           </div>
           <div class="trip-lightbox-stage">
             ${allPhotos.length > 1 ? '<button type="button" class="trip-lb-nav is-prev" id="trip-lb-prev" aria-label="Previous photo">‹</button>' : ''}
-            <img src="${esc(cur.src)}" alt="${esc(cap)}" />
+            <img ${imgSrcAttrs(cur.src)} alt="${esc(cap)}" />
             ${allPhotos.length > 1 ? '<button type="button" class="trip-lb-nav is-next" id="trip-lb-next" aria-label="Next photo">›</button>' : ''}
           </div>
         </div>
       </div>
     `;
+    hydratePrivateMedia?.(slot);
 
     slot.querySelector('#trip-lb-close')?.addEventListener('click', () => {
       lightboxState = null;
@@ -885,6 +980,7 @@ export function renderTripReplayModal({
       animState,
       ...extraOpts,
     }));
+    hydratePrivateMedia?.(mapWrap);
     if (!animState) wireSvgInteractivePins(mapWrap);
   }
 
@@ -938,7 +1034,10 @@ export function renderTripReplayModal({
 
     // Update keystone card slot
     const keystoneSlot = container.querySelector('#trip-keystone-slot');
-    if (keystoneSlot) keystoneSlot.innerHTML = buildKeystoneCardHtml(trip, { isDemo: isDemoTree });
+    if (keystoneSlot) {
+      keystoneSlot.innerHTML = buildKeystoneCardHtml(trip, { isDemo: isDemoTree });
+      hydratePrivateMedia?.(keystoneSlot);
+    }
 
     // Update story card slot
     const storySlot = container.querySelector('#trip-story-slot');
@@ -948,6 +1047,7 @@ export function renderTripReplayModal({
         expanded: expandedStopIdxs.has(activeStop),
         isDemo: isDemoTree,
       }));
+      hydratePrivateMedia?.(storySlot);
     }
 
     if (focusCamera) {
@@ -1077,13 +1177,14 @@ export function renderTripReplayModal({
       overlayEl.className = 'trip-keystone-stage-spotlight';
       const cap = kp.caption || kp.title || trip.title || 'Journey Keystone';
       overlayEl.innerHTML = `
-        <img src="${esc(src)}" alt="${esc(cap)}" />
+        <img ${imgSrcAttrs(src)} alt="${esc(cap)}" />
         <div class="trip-keystone-stage-caption">
           <span>🌟 ${esc(kp.badge || 'Journey Keystone')}</span>
           <strong>${esc(cap)}</strong>
         </div>
       `;
       mapWrap.appendChild(overlayEl);
+      hydratePrivateMedia?.(overlayEl);
     }
 
     try {
@@ -1294,6 +1395,7 @@ export function renderTripReplayModal({
         cameraMode,
         useGlobe: !isCompact,
         isDark: typeof document !== 'undefined' && ['emerald', 'midnight'].includes(document.documentElement?.dataset?.theme),
+        hydratePrivateMedia,
         onPickStop: (idx) => {
           stopPlayback();
           activeStop = idx;
@@ -1565,7 +1667,20 @@ export function renderTripReplayModal({
     `;
 
     wireSvgInteractivePins(container.querySelector('#trip-map-wrap'));
-    if (trip) mountRealWorldTripMap(trip);
+    hydratePrivateMedia?.(container);
+    if (trip) {
+      mountRealWorldTripMap(trip);
+      if (typeof resolvePrivateMediaUrl === 'function') {
+        const hydratingTrip = trip;
+        hydrateTripPrivatePhotos(hydratingTrip, resolvePrivateMediaUrl).then((updated) => {
+          if (!updated || !container.isConnected || trips[selectedTripIdx] !== hydratingTrip) return;
+          if (activeTripMap) activeTripMap.refreshPhotos?.();
+          else renderSvgFrame(null);
+          syncControlsAndStory(false);
+          if (lightboxState) renderLightboxOverlay();
+        }).catch(() => {});
+      }
+    }
 
     // Searchable Family Traveler Tagger + Automatic Hometown Convergence Sync
     const tagSel = container.querySelector('#trip-tag-person');
@@ -2148,9 +2263,7 @@ export function renderTripReplayModal({
         return;
       }
       syncTripPlaybackOptions(trip);
-      const cleanTrip = { ...trip };
-      delete cleanTrip._autoConvergence;
-      delete cleanTrip._optOutAutoConv;
+      const cleanTrip = sanitizeTripForDraftSave(trip);
       registry.addDraftTrip(cleanTrip);
       onSavedDraft?.();
       showToast(`Saved "${trip.title}" to your Vault Draft Basket!`);

@@ -1,6 +1,6 @@
 {
   "name": "family-tree-studio",
-  "version": "3.32.1",
+  "version": "3.32.2",
   "private": false,
   "type": "module",
   "description": "Privacy-first, local-first interactive genealogy studio, multi-tree archive engine, and archival poster builder.",
@@ -11,6 +11,7 @@
     "verify:gate": "node scripts/verify-release-integrity.mjs --full-gate",
     "test": "node --test tests/*.test.js",
     "audit:self-service": "node --test tests/privacy-guard.test.js tests/self-service-audit.test.js",
+    "audit:deep": "node scripts/deep-audit.mjs",
     "bundle": "python3 scripts/bundle-offline.py"
   }
 }

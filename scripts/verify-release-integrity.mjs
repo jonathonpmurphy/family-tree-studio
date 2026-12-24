@@ -375,6 +375,7 @@ function runFullDeterministicGate({ ignoreCache = false } = {}) {
   }
 
   runNpmStep(['run', 'audit:self-service'], 'Zero-tie self-service & privacy audit');
+  runNpmStep(['run', 'audit:deep'], 'Deep auth-media & archive integrity audit');
   runNpmStep(['test'], 'Unit, security & accessibility test suite');
   runNpmStep(['run', 'bundle'], 'Standalone offline HTML bundle');
 

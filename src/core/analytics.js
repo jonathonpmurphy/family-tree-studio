@@ -1177,8 +1177,9 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
   for (const ev of story.timeline) {
     const pl = (ev.place || '').trim();
     if (!pl || pl.toLowerCase() === lastPlace.toLowerCase()) continue;
-    // Skip non-geographic descriptors sometimes stored in Ancestry PLAC boxes (e.g. "WWII Veteran, US Navy...")
-    if (/\b(veteran|discharged|seaman|scout\s+master)\b/i.test(pl)) continue;
+    // Skip non-geographic descriptors or occupations sometimes stored in Ancestry PLAC boxes
+    if (/\b(veteran|discharged|seaman|scout\s+master|out\s+of\s+state)\b/i.test(pl)) continue;
+    if (/^(tailor|contractor|carpenter|farmer|merchant|clerk|laborer|student|retired|housewife|homemaker|unknown|n\/a)$/i.test(pl)) continue;
     const geo = geoHelpers?.geocodePlace ? geoHelpers.geocodePlace(pl) : null;
     if (geoHelpers?.geocodePlace && !geo) continue;
     lastPlace = pl;
@@ -1251,12 +1252,30 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
 
   // Attach varied personal & immediate-family media photos across stops (never duplicating the same image)
   if (!maskLiving && stops.length > 0) {
+    const isRenderableImgUrl = (url) => {
+      const s = typeof url === 'string' ? url.trim() : '';
+      if (!s) return false;
+      if (/^data:image\//i.test(s) || /^blob:/i.test(s)) return true;
+      if (!/^(https?:\/\/|\.?\/|media\/)/i.test(s)) return false;
+      const cleanPath = s.split('?')[0].split('#')[0].toLowerCase();
+      if (/\.(pdf|tif|tiff|heic|mp3|wav|m4a|mp4|mov|txt|html?)$/i.test(cleanPath)) return false;
+      if (/drive\.google\.com\/file\/d\/[^/]+\/view/i.test(s)) return false;
+      return true;
+    };
+    const extractYear = (txt) => {
+      const m = String(txt || '').match(/\b(1[789]\d{2}|20\d{2})\b/);
+      return m ? parseInt(m[1], 10) : null;
+    };
+    const personBirthYr = person.birth?.date?.year || null;
+    const personDeathYr = person.death?.date?.year || null;
+
     const candidates = [];
     const seenUrls = new Set();
     const pushMedia = (url, caption, dateTaken, ownerId, priority = 1) => {
       const clean = typeof url === 'string' ? url.trim() : '';
-      if (!clean || seenUrls.has(clean)) return;
+      if (!clean || seenUrls.has(clean) || !isRenderableImgUrl(clean)) return;
       seenUrls.add(clean);
+      const photoYear = extractYear(`${dateTaken || ''} ${caption || ''}`);
       candidates.push({
         id: `lf_${candidates.length}_${ownerId}`,
         previewUrl: clean,
@@ -1264,6 +1283,7 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
         dateTaken: dateTaken || '',
         people: [ownerId],
         _priority: priority,
+        _year: photoYear,
       });
     };
 
@@ -1293,17 +1313,27 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
     if (candidates.length > 0) {
       const usedIdx = new Set();
       stops.forEach((st) => {
-        const yrMatch = String(st.date || '').match(/\b(1[789]\d{2}|20\d{2})\b/);
-        const stopYear = yrMatch ? yrMatch[1] : '';
+        const stopYearNum = extractYear(st.date);
+        const stopYear = stopYearNum ? String(stopYearNum) : '';
         const cityWord = String(st.title || '').split(',')[0].trim().toLowerCase();
         let bestIdx = -1;
         let bestScore = -Infinity;
         candidates.forEach((c, idx) => {
           if (usedIdx.has(idx)) return;
-          let sc = c._priority * 10;
+          let sc = c._priority * 20;
           const hay = `${c.caption} ${c.dateTaken}`.toLowerCase();
-          if (stopYear && hay.includes(stopYear)) sc += 30;
-          if (cityWord.length >= 4 && hay.includes(cityWord)) sc += 25;
+          if (stopYear && hay.includes(stopYear)) sc += 38;
+          else if (stopYearNum && c._year) {
+            const diff = Math.abs(c._year - stopYearNum);
+            if (diff <= 3) sc += 26;
+            else if (diff <= 8) sc += 14;
+            else if (diff >= 35) sc -= 12;
+          }
+          if (c._priority < 2 && c._year) {
+            if (personBirthYr && c._year < personBirthYr - 2) sc -= 28;
+            if (personDeathYr && c._year > personDeathYr + 2) sc -= 28;
+          }
+          if (cityWord.length >= 4 && hay.includes(cityWord)) sc += 22;
           if (sc > bestScore) { bestScore = sc; bestIdx = idx; }
         });
         if (bestIdx >= 0) {

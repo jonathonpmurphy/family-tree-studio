@@ -4,7 +4,7 @@
  * Never caches /api/ routes or private archive payloads.
  */
 
-const CACHE_NAME = 'fts-shell-v3-32-1';
+const CACHE_NAME = 'fts-shell-v3-32-2';
 const SHELL_ASSETS = [
   './',
   './index.html',

@@ -259,9 +259,21 @@ function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 function safeImageUrl(url) {
   const s = typeof url === 'string' ? url.trim() : '';
   return /^(?:data:image\/|blob:|https?:\/\/|\.?\/|media\/)/i.test(s) ? s : '';
+}
+
+function isPrivateVaultFileUrl(url) {
+  return typeof url === 'string' && /\/api\/vaults\/[^/]+\/file\//.test(url);
+}
+
+function mapImgSrcAttrs(url) {
+  return isPrivateVaultFileUrl(url)
+    ? `src="${TRANSPARENT_PIXEL}" data-auth-src="${esc(url)}"`
+    : `src="${esc(url)}"`;
 }
 
 function getInitials(person, usePreferred = true) {
@@ -799,7 +811,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
                       : '';
             const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
             const av = safePhoto
-              ? `<img src="${esc(safePhoto)}" alt="" />`
+              ? `<img ${mapImgSrcAttrs(safePhoto)} alt="" />`
               : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
             const fagUrl = isBurial
               ? `https://www.findagrave.com/memorial/search?firstname=${encodeURIComponent((p.given || '').split(' ')[0] || '')}&lastname=${encodeURIComponent(p.surname || '')}`
@@ -821,6 +833,7 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
           ${filtered.length > 60 ? `<div class="lmr-more">Showing 60 of ${filtered.length} — type above to narrow.</div>` : ''}
         </div>
       `;
+      opts.hydratePrivateMedia?.(rosterEl);
 
       rosterEl.querySelector('#lmr-close')?.addEventListener('click', () => rosterEl.classList.add('hidden'));
       const inp = rosterEl.querySelector('#lmr-search');
@@ -888,9 +901,10 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
 
       const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
       const avatarHtml = safePhoto
-        ? `<img src="${esc(safePhoto)}" alt="" />`
+        ? `<img ${mapImgSrcAttrs(safePhoto)} alt="" />`
         : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
       el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)}</em>`;
+      opts.hydratePrivateMedia?.(el);
 
       el.addEventListener('click', (e) => { e.stopPropagation(); opts.onSelectPerson?.(p.id); });
       el.addEventListener('dblclick', (e) => { e.stopPropagation(); opts.onFocusPerson?.(p.id); });
@@ -928,9 +942,10 @@ export function mountMigrationMapLibre(containerEl, atlasData, opts = {}) {
         el.setAttribute('aria-label', `${shownName} — ${bucket.label}`);
         const safePhoto = !opts.maskLiving ? safeImageUrl(p.photoDataUrl) : '';
         const avatarHtml = safePhoto
-          ? `<img src="${esc(safePhoto)}" alt="" />`
+          ? `<img ${mapImgSrcAttrs(safePhoto)} alt="" />`
           : `<span>${esc(getInitials(p, opts.usePreferredNames !== false))}</span>`;
         el.innerHTML = `${avatarHtml}<em class="live-map-pin-label">${esc(shownName)} · ${esc(bucket.label.split(',')[0])}</em>`;
+        opts.hydratePrivateMedia?.(el);
         el.addEventListener('click', (e) => { e.stopPropagation(); opts.onSelectPerson?.(p.id); });
         el.addEventListener('dblclick', (e) => { e.stopPropagation(); opts.onFocusPerson?.(p.id); });
         const mk = new gl.Marker({ element: el, anchor: 'center' }).setLngLat([bucket.lng, bucket.lat]).addTo(map);
@@ -1916,7 +1931,8 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       el.type = 'button';
       el.className = 'trip-gl-way-photo';
       el.title = `${cap} — click to enlarge`;
-      el.innerHTML = `<img src="${esc(imgSrc)}" alt="${esc(cap)}" /><em>${esc(cap)}</em>`;
+      el.innerHTML = `<img ${mapImgSrcAttrs(imgSrc)} alt="${esc(cap)}" /><em>${esc(cap)}</em>`;
+      opts.hydratePrivateMedia?.(el);
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         opts.onOpenPhoto?.(wp.photo, wp.stopIdx);
@@ -2008,7 +2024,8 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
         el.title = isCur
           ? `${i + 1}. ${stop.title} — click photo to view full size`
           : `${i + 1}. ${stop.title}`;
-        el.innerHTML = `<img src="${esc(imgUrl)}" alt="${esc(stop.title)}" />${modeChip}${extra}`;
+        el.innerHTML = `<img ${mapImgSrcAttrs(imgUrl)} alt="${esc(stop.title)}" />${modeChip}${extra}`;
+        opts.hydratePrivateMedia?.(el);
       } else {
         el.className = `trip-gl-dot ${isCur ? 'active' : isDone ? 'done' : ''}`;
         el.title = `${i + 1}. ${stop.title}`;
