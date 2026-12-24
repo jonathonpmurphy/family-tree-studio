@@ -327,7 +327,7 @@ test('Configurable Base Name Record Label (birth / legal / recorded) updates lab
   assert.match(recDraft.plainText, /Recorded Name: Eleanor Sample/);
 });
 
-test('Step-children & blended families render cleanly with dashed gold connectors, STEP badges, full descendant branches & accurate kinship labels', async () => {
+test('Step-children & blended families render cleanly with subtle dashed connectors, no STEP card bubbles, full descendant branches & accurate kinship labels', async () => {
   const {
     parseGedcom,
     getStepChildrenForPerson,
@@ -465,7 +465,7 @@ test('Step-children & blended families render cleanly with dashed gold connector
     assert.ok(descOn.nodePositions['@I8@'], `${orientation} Descendants must show Marcus's child Leo (@I8@)`);
     assert.ok(descOn.nodePositions['@I11@'], `${orientation} Descendants must show Clara's step-daughter Tessa (@I11@)`);
     assert.match(descOn.svg, /data-step-connector="1"/);
-    assert.match(descOn.svg, /data-step-badge="1"/);
+    assert.doesNotMatch(descOn.svg, /data-step-badge="1"/, 'Blended step-children cards should stay clean without a STEP bubble');
     assertNoOverlappingNodes(descOn.nodePositions, `Blended Descendants (${orientation})`);
 
     const descOff = renderChart(tree, '@I1@', { view: 'descendants', generations: 4, orientation, showStepChildren: false });
@@ -480,14 +480,14 @@ test('Step-children & blended families render cleanly with dashed gold connector
     assert.ok(hg.nodePositions['@I6@'], `${orientation} Hourglass must show Nora's step-son Marcus`);
     assert.ok(hg.nodePositions['@I8@'], `${orientation} Hourglass must show Marcus's child Leo`);
     assert.match(hg.svg, /data-step-connector="1"/);
+    assert.doesNotMatch(hg.svg, /data-step-badge="1"/);
     assertNoOverlappingNodes(hg.nodePositions, `Blended Hourglass (${orientation})`);
   }
 
-  // 5) Couple's Bowtie focused on Nora (@I2@) & Sam (@I3@) includes both Ethan and Marcus (STEP)!
+  // 5) Couple's Bowtie focused on Nora (@I2@) & Sam (@I3@) includes both Ethan and Marcus cleanly without STEP bubble!
   const bt = renderChart(tree, '@I2@', { view: 'bowtie', generations: 2, showStepChildren: true });
   assert.ok(bt.nodePositions['@I5@'] && bt.nodePositions['@I6@'], 'Bowtie center should include both Ethan and step-son Marcus');
-  assert.match(bt.svg, /CHILDREN &amp; STEP-CHILDREN/);
-  assert.match(bt.svg, /data-step-badge="1"/);
+  assert.doesNotMatch(bt.svg, /data-step-badge="1"/);
   assertNoOverlappingNodes(bt.nodePositions, 'Blended Bowtie');
 
   // 6) Extended Family & Cousins focused on Maya (@I9@) shows Step-Sister Tessa & Step-Cousin Marcus!

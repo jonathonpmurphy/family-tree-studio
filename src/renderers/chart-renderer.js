@@ -690,25 +690,14 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const avCx = x + 11 + avR;
     const avCy = y + h / 2;
     const textLeft = avCx + avR + 10;
-    const stepInfoCompact = !masked ? (opts.stepBadgeById?.get?.(person.id) || null) : null;
-    const compactStepReserve = stepInfoCompact ? 42 : 0;
-    const textW = w - (textLeft - x) - 10 - compactStepReserve;
-    const maxCh = Math.max(10, Math.floor(textW / 7.0));
+    const textW = w - (textLeft - x) - 10;
+    const maxCh = Math.max(12, Math.floor(textW / 7.0));
     const life = opts.showDates ? formatCardLifeLine(person, opts) : '';
     const pl = opts.showPlaces && !masked ? compactPlace(person.birth?.place || '', 24) : '';
     const sub = [life, pl].filter(Boolean).join(' · ');
 
     content += renderAvatarCircle(avCx, avCy, avR, person, initials, accent, tint, isRoot, opts.maskLiving, flagInAvatar);
     content += `<text x="${textLeft}" y="${y + (sub ? 20 : h / 2 + 4)}" class="poster-title" font-size="13" font-weight="700" fill="${theme.textPrimary}">${esc(truncate(name, maxCh))}</text>`;
-    if (stepInfoCompact) {
-      const sw = 34;
-      const sx = x + w - sw - 6;
-      const sy = y + 6;
-      const stTxt = theme.isDark ? '#FDE68A' : '#8A5B14';
-      content += `<g data-step-badge="1"><title>Step-child${stepInfoCompact.via ? ` via ${esc(stepInfoCompact.via)}` : ''}</title>
-        <rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw}" height="14" rx="7" fill="${theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)'}" stroke="${theme.accentGold}" stroke-width="0.85"/>
-        <text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + 9.8).toFixed(1)}" text-anchor="middle" class="poster-mono" font-size="7.5" font-weight="700" fill="${stTxt}">STEP</text></g>`;
-    }
     if (sub) {
       let sx = textLeft;
       if (inlinePlaceFlag) {
@@ -725,16 +714,12 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     const tmInfo = opts.timeMachineSnap?.byId?.get(person.id) || null;
     const petsRenderedExternally = Boolean(opts.petTilesExternalIds && opts.petTilesExternalIds.has(person.id));
     const sibCount = opts.showSiblingPills && !masked && h >= 66 ? countSiblingsFor(opts._families, person) : 0;
-    const stepInfo = !masked ? (opts.stepBadgeById?.get?.(person.id) || null) : null;
     const hasTopRightAge = Boolean(tmInfo && !masked && tmInfo.status === 'alive');
     const hasTopRightSrc = Boolean(opts.showSources && !masked && h >= 68);
     const hasTopRightSib = Boolean(sibCount > 0 && !opts.showSources && !tmInfo);
-    const hasTopRightStep = Boolean(stepInfo && !hasTopRightAge && !hasTopRightSrc);
     const hasBottomRightPets = Boolean(opts.showPets !== false && !petsRenderedExternally && !masked && person.pets?.length > 0 && h >= 58 && !opts.showSources && !tmInfo);
 
-    const topBadgeReserve = hasTopRightAge
-      ? 52
-      : (hasTopRightSrc ? 46 : ((hasTopRightSib ? 44 : 0) + (hasTopRightStep ? 44 : 0)));
+    const topBadgeReserve = hasTopRightAge ? 52 : (hasTopRightSrc ? 46 : (hasTopRightSib ? 44 : 0));
     const botBadgeReserve = hasBottomRightPets ? 86 : 0;
 
     const maxTextW = w - (textLeft - x) - 12;
@@ -795,19 +780,6 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
         : (hasSrc ? '#196B4A' : '#A45E10');
       content += `<rect x="${bx}" y="${by}" width="40" height="15" rx="7.5" fill="${hasSrc ? 'rgba(25,107,74,0.20)' : 'rgba(180,100,16,0.22)'}"/>
       <text x="${bx + 20}" y="${by + 10.5}" text-anchor="middle" class="poster-mono" font-size="8" font-weight="600" fill="${srcTextCol}">${badgeTxt}</text>`;
-    }
-
-    // Blended / Step-child indicator pill
-    if (hasTopRightStep) {
-      const sw = 38;
-      const sx = x + w - sw - 7 - (hasTopRightSib ? 44 : 0);
-      const sy = y + 7;
-      const stTxt = theme.isDark ? '#FDE68A' : '#8A5B14';
-      content += `<g data-step-badge="1">
-        <title>Blended / step-family branch${stepInfo.via ? ` via ${esc(stepInfo.via)}` : ''}</title>
-        <rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sw}" height="15" rx="7.5" fill="${theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)'}" stroke="${theme.accentGold}" stroke-width="0.9"/>
-        <text x="${(sx + sw / 2).toFixed(1)}" y="${(sy + 10.4).toFixed(1)}" text-anchor="middle" class="poster-mono" font-size="7.8" font-weight="700" fill="${stTxt}">STEP</text>
-      </g>`;
     }
 
     // Time Machine Live Age Badge (overrides top-right corner when scrubbing a year!)
@@ -884,9 +856,9 @@ function renderPersonCard(person, x, y, w, h, opts, theme, isRoot = false, isSel
     }
 
     // Subtle FOCUS indicator dot on root card (or DNA confirmed badge)
-    if (isRoot && !opts.showSources && !tmInfo && sibCount === 0 && !hasTopRightStep) {
+    if (isRoot && !opts.showSources && !tmInfo && sibCount === 0) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="${theme.accentGold}"/>`;
-    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo && sibCount === 0 && !hasTopRightStep) {
+    } else if (!masked && person.dna?.confirmedMatches > 0 && !opts.showSources && !tmInfo && sibCount === 0) {
       content += `<circle cx="${x + w - 13}" cy="${y + 13}" r="3.5" fill="#196B4A"/>`;
     }
   }
@@ -1655,18 +1627,6 @@ function buildDescendantLayout(tree, personId, maxDepth, depth = 0, seen = new S
   return { person, spouses, children, depth, isStepChild: false, viaSpouseId: null, viaSpouse: null };
 }
 
-function collectDescendantStepBadges(node, opts, map = new Map()) {
-  if (!node) return map;
-  if (node.isStepChild && node.person?.id) {
-    map.set(node.person.id, {
-      label: 'Step',
-      via: node.viaSpouse ? chartDisplayName(node.viaSpouse, opts) : '',
-    });
-  }
-  for (const ch of node.children || []) collectDescendantStepBadges(ch, opts, map);
-  return map;
-}
-
 function collectNodeHouseholdPets(node, opts) {
   if (!node || opts.showPets === false) return [];
   const seen = new Set();
@@ -1695,7 +1655,6 @@ function renderDescendants(tree, rootId, opts, theme) {
   const includeStepChildren = opts.showStepChildren !== false;
   const rootNode = buildDescendantLayout(tree, rootId, maxDepth, 0, new Set(), { includeStepChildren });
   const rootPerson = tree.individuals.get(rootId);
-  const stepBadgeById = collectDescendantStepBadges(rootNode, opts);
 
   const cardW = 248;
   const cardH = 76;
@@ -1741,7 +1700,7 @@ function renderDescendants(tree, rootId, opts, theme) {
   const topOffset = 128;
   const width = Math.max(820, sidePad * 2 + (maxD + 1) * cardW + maxD * colGap);
   const height = Math.max(500, topOffset + totalH + (opts.colorLens && opts.colorLens !== 'branch' ? 92 : 72));
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1785,7 +1744,7 @@ function renderDescendants(tree, rootId, opts, theme) {
         if (ch.isStepChild) {
           const originY = (ch.viaSpouseId && spouseCenterY.has(ch.viaSpouseId)) ? spouseCenterY.get(ch.viaSpouseId) : cy;
           const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
-          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, childCy, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, childCy, style)}" stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
         } else {
           linesSvg += `<path d="${connectorPath(x + cardW, cy, x + cardW + colGap, childCy, style)}"/>`;
         }
@@ -1805,7 +1764,7 @@ function renderDescendants(tree, rootId, opts, theme) {
     : '';
 
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Up to ${maxDepth + 1} Generations Forward${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -1825,7 +1784,6 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
   const includeStepChildren = opts.showStepChildren !== false;
   const rootNode = buildDescendantLayout(tree, rootId, maxDepth, 0, new Set(), { includeStepChildren });
   const rootPerson = tree.individuals.get(rootId);
-  const stepBadgeById = collectDescendantStepBadges(rootNode, opts);
 
   const cardW = 224;
   const cardH = 76;
@@ -1875,7 +1833,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
 
   const width = Math.max(820, sidePad * 2 + totalW);
   const height = Math.max(500, curRowY - rowGap + (opts.colorLens && opts.colorLens !== 'branch' ? 96 : 76));
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -1916,7 +1874,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
         const childCx = drawNode(ch, curLeft);
         if (ch.isStepChild) {
           const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
-          linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+          linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}" stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
         } else {
           linesSvg += `<path d="${connectorPathVertical(cx, bottomAnchorY, childCx, childTopY, style)}"/>`;
         }
@@ -1936,7 +1894,7 @@ function renderDescendantsVertical(tree, rootId, opts, theme) {
     : '';
 
   const title = opts.customTitle?.trim() || `Descendants of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Up to ${maxDepth + 1} Generations Forward${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
+  const subtitle = `Up to ${maxDepth + 1} Generations Forward · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -1992,8 +1950,7 @@ function renderHourglass(tree, rootId, opts, theme) {
   const ancRoot = buildAnc(rootPerson, 0);
   const includeStepChildren = opts.showStepChildren !== false;
   const descRoot = buildDescendantLayout(tree, rootId, halfGen, 0, new Set(), { includeStepChildren });
-  const stepBadgeById = collectDescendantStepBadges(descRoot, opts);
-  const cardOpts = { ...opts, stepBadgeById };
+  const cardOpts = opts;
 
   function descHeight(node) {
     if (!node) return 0;
@@ -2106,7 +2063,7 @@ function renderHourglass(tree, rootId, opts, theme) {
         if (ch.isStepChild) {
           const originY = (ch.viaSpouseId && spouseCenterY.has(ch.viaSpouseId)) ? spouseCenterY.get(ch.viaSpouseId) : startY;
           const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
-          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, cCy, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+          linesSvg += `<path d="${connectorPath(x + cardW, originY, x + cardW + colGap, cCy, style)}" stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
         } else {
           linesSvg += `<path d="${connectorPath(x + cardW, startY, x + cardW + colGap, cCy, style)}"/>`;
         }
@@ -2125,7 +2082,7 @@ function renderHourglass(tree, rootId, opts, theme) {
   const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 36, theme, isShire, width) : '';
 
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Ancestors & Descendants${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
+  const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'horizontal')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
@@ -2180,8 +2137,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const ancRoot = buildAnc(rootPerson, 0);
   const includeStepChildren = opts.showStepChildren !== false;
   const descRoot = buildDescendantLayout(tree, rootId, halfGen, 0, new Set(), { includeStepChildren });
-  const stepBadgeById = collectDescendantStepBadges(descRoot, opts);
-  const cardOpts = { ...opts, stepBadgeById };
+  const cardOpts = opts;
 
   const descDepthH = new Map();
   function descMeasure(node) {
@@ -2309,7 +2265,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
             ? rootSpouseBottom.get(ch.viaSpouseId)
             : { x: startX, y: bottomAnchorY };
           const viaLbl = ch.viaSpouse ? ` via ${chartDisplayName(ch.viaSpouse, opts)}` : '';
-          linesSvg += `<path d="${connectorPathVertical(spAnchor.x, spAnchor.y, cCx, childTopY, style)}" stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
+          linesSvg += `<path d="${connectorPathVertical(spAnchor.x, spAnchor.y, cCx, childTopY, style)}" stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"><title>Step-child${esc(viaLbl)}</title></path>`;
         } else {
           linesSvg += `<path d="${connectorPathVertical(startX, bottomAnchorY, cCx, childTopY, style)}"/>`;
         }
@@ -2328,7 +2284,7 @@ function renderHourglassVertical(tree, rootId, opts, theme) {
   const legendSvg = hasLens ? renderLensLegendSvg(opts.colorLens, width / 2, height - 34, theme, isShire, width) : '';
 
   const title = opts.customTitle?.trim() || `Family Hourglass of ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Ancestors & Descendants${stepBadgeById.size > 0 ? ' · Dashed gold lines indicate step-children & blended branches' : ''} · ${tree.meta.treeName}`;
+  const subtitle = `Ancestors & Descendants · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame), 'vertical')}${headerBadges}${linesSvg}${cardsSvg}${legendSvg}</svg>`,

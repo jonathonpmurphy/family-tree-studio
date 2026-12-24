@@ -363,13 +363,9 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
   let leftAnchor = rootPerson;
   let rightAnchor = primarySpouse;
   const ownChildren = spGroups.flatMap(g => g.children || []);
-  const stepBadgeById = new Map();
   let stepChildren = [];
   if (opts.showStepChildren !== false && rootPerson && primarySpouse) {
     stepChildren = getStepChildrenForPerson(rootPerson, tree.families, tree.individuals);
-    for (const sc of stepChildren) {
-      stepBadgeById.set(sc.child.id, { label: 'Step', via: chartDisplayName(sc.viaSpouse, opts) });
-    }
   }
   const seenChildIds = new Set(ownChildren.map(c => c.id));
   let centerChildren = [
@@ -384,7 +380,6 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
     leftAnchor = father;
     rightAnchor = mother;
     centerChildren = [rootPerson];
-    stepBadgeById.clear();
     soloFallback = true;
   }
 
@@ -445,7 +440,7 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
   const extPetIds = new Set();
   if (rootPerson && pets.length) extPetIds.add(rootPerson.id);
   if (primarySpouse && pets.length) extPetIds.add(primarySpouse.id);
-  const cardOpts = { ...opts, petTilesExternalIds: extPetIds, stepBadgeById };
+  const cardOpts = { ...opts, petTilesExternalIds: extPetIds };
 
   let linesSvg = `<g fill="none" stroke="${theme.lineColor}" stroke-width="1.5" stroke-linecap="round">`;
   let cardsSvg = '<g>';
@@ -529,8 +524,7 @@ export function renderBowtieChart(tree, rootId, opts, theme, helpers) {
 
   if (centerChildren.length > 0) {
     if (!soloFallback) {
-      const childHeading = stepBadgeById.size > 0 ? 'CHILDREN &amp; STEP-CHILDREN' : 'CHILDREN';
-      cardsSvg += `<text x="${centerMidX}" y="${cyCursor - 4}" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="${theme.textMuted}">${childHeading}</text>`;
+      cardsSvg += `<text x="${centerMidX}" y="${cyCursor - 4}" text-anchor="middle" class="poster-ui" font-size="9.5" font-weight="700" letter-spacing="0.8" fill="${theme.textMuted}">CHILDREN</text>`;
       cyCursor += 8;
     }
     for (const ch of centerChildren) {
@@ -762,18 +756,13 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
   let cardsSvg = '<g>';
   const nodePositions = {};
   const anchors = new Map();
-  let hasStepBranch = false;
 
-  const drawRolePill = (x, y, label, isHighlight = false, isStep = false) => {
+  const drawRolePill = (x, y, label, isHighlight = false) => {
     const pw = Math.max(52, label.length * 6.2 + 16);
-    const pillFill = isHighlight
-      ? theme.accentGold
-      : (isStep ? (theme.isDark ? 'rgba(212,178,99,0.22)' : 'rgba(181,131,58,0.16)') : theme.headerBg);
-    const pillStroke = isStep ? theme.accentGold : theme.cardStroke;
     const pillTextFill = isHighlight
       ? (theme.isDark ? '#14201B' : '#1E2A23')
-      : (isStep ? (theme.isDark ? '#FDE68A' : '#8A5B14') : theme.headerText);
-    cardsSvg += `<rect x="${(x + cardW / 2 - pw / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="${pw.toFixed(1)}" height="14" rx="7" fill="${pillFill}" stroke="${pillStroke}" stroke-width="${isStep ? '0.95' : '0.7'}"/>
+      : theme.headerText;
+    cardsSvg += `<rect x="${(x + cardW / 2 - pw / 2).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="${pw.toFixed(1)}" height="14" rx="7" fill="${isHighlight ? theme.accentGold : theme.headerBg}" stroke="${theme.cardStroke}" stroke-width="0.7"/>
       <text x="${(x + cardW / 2).toFixed(1)}" y="${(y - 6.2).toFixed(1)}" text-anchor="middle" class="poster-ui" font-size="8.2" font-weight="700" fill="${pillTextFill}">${esc(label.toUpperCase())}</text>`;
   };
 
@@ -838,7 +827,7 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
   {
     let x = (width - t2W) / 2;
     for (const u of tier2Units) {
-      drawRolePill(x, y2, u.roleLabel, Boolean(u.isFocus), Boolean(u.isStepLink));
+      drawRolePill(x, y2, u.roleLabel, Boolean(u.isFocus));
       cardsSvg += renderPersonCard(u.person, x, y2, cardW, cardH, cardOpts, theme, Boolean(u.isFocus), u.person.id === opts.selectedId);
       nodePositions[u.person.id] = { x: x + cardW / 2, y: y2 + cardH / 2, w: cardW, h: cardH };
       if (u.isFocus) focusPos = { x: x + cardW / 2, y: y2 + cardH / 2 };
@@ -860,9 +849,8 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
       anchors.set(u.person.id, { cx: x + cardW / 2, topY: y2, bottomY });
 
       const stepAttrs = u.isStepLink
-        ? ` stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"`
+        ? ` stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"`
         : '';
-      if (u.isStepLink) hasStepBranch = true;
       if (u.parentId && anchors.has(u.parentId)) {
         const pa = anchors.get(u.parentId);
         linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y2 - 16, style)}"${stepAttrs}/>`;
@@ -877,15 +865,14 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
   if (y3 != null) {
     let x = (width - t3W) / 2;
     for (const item of tier3Items) {
-      drawRolePill(x, y3, item.roleLabel, false, Boolean(item.isStepLink));
+      drawRolePill(x, y3, item.roleLabel);
       cardsSvg += renderPersonCard(item.person, x, y3, cardW, cardH, cardOpts, theme, false, item.person.id === opts.selectedId);
       nodePositions[item.person.id] = { x: x + cardW / 2, y: y3 + cardH / 2, w: cardW, h: cardH };
       if (anchors.has(item.parentId)) {
         const pa = anchors.get(item.parentId);
         const stepAttrs = item.isStepLink
-          ? ` stroke="${theme.accentGold}" stroke-dasharray="5 3.5" stroke-width="1.65" data-step-connector="1"`
+          ? ` stroke="${theme.lineColor}" stroke-dasharray="4 4" stroke-opacity="0.78" stroke-width="1.45" data-step-connector="1"`
           : '';
-        if (item.isStepLink) hasStepBranch = true;
         linesSvg += `<path d="${connectorPathVertical(pa.cx, pa.bottomY, x + cardW / 2, y3 - 16, style)}"${stepAttrs}/>`;
       }
       x += cardW + colGap;
@@ -901,7 +888,7 @@ export function renderExtendedFamilyChart(tree, rootId, opts, theme, helpers) {
     : '';
 
   const title = opts.customTitle?.trim() || `Extended Family & Cousins — ${chartDisplayName(rootPerson, opts)}`;
-  const subtitle = `Parents, Siblings, Aunts, Uncles, Cousins, Nieces & Nephews${hasStepBranch ? ' · Dashed gold lines indicate step-family branches' : ''} · ${tree.meta.treeName}`;
+  const subtitle = `Parents, Siblings, Aunts, Uncles, Cousins, Nieces & Nephews · ${tree.meta.treeName}`;
 
   return {
     svg: `${svgHeader(width, height, theme, title, subtitle, Boolean(opts.posterFrame))}${linesSvg}${cardsSvg}${legendSvg}</svg>`,
