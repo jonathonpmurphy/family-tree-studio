@@ -1374,6 +1374,13 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   let showConvergence = opts.showConvergence !== false;
   let activeIdx = Math.max(0, Math.min(stops.length - 1, opts.activeIdx || 0));
 
+  const isCompactViewport = () => typeof window !== 'undefined' && (
+    window.innerWidth <= 768
+    || window.innerHeight <= 500
+    || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+  );
+  let freeTouchPan = false;
+
   let animFrameId = 0;
   let animCancelToken = 0;
   let activeLegState = null; // { fromIdx, toIdx, progress }
@@ -1385,15 +1392,16 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       <div class="trip-gl-toolbar">
         <div class="live-map-seg">
           <button type="button" class="live-map-btn ${basemap === 'atlas' ? 'active' : ''}" data-bm="atlas">Atlas</button>
-          <button type="button" class="live-map-btn ${basemap === 'satellite' ? 'active' : ''}" data-bm="satellite">Satellite</button>
-          <button type="button" class="live-map-btn ${basemap === 'terrain' ? 'active' : ''}" data-bm="terrain">Terrain</button>
+          <button type="button" class="live-map-btn ${basemap === 'satellite' ? 'active' : ''}" data-bm="satellite"><span class="trip-bm-full">Satellite</span><span class="trip-bm-short">Sat</span></button>
+          <button type="button" class="live-map-btn ${basemap === 'terrain' ? 'active' : ''}" data-bm="terrain"><span class="trip-bm-full">Terrain</span><span class="trip-bm-short">Topo</span></button>
         </div>
-        <div class="live-map-seg">
+        <div class="live-map-seg hide-sm-trip">
           <button type="button" class="live-map-btn" data-action="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
           <button type="button" class="live-map-btn" data-action="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
         </div>
         <button type="button" class="live-map-btn live-map-pill ${useGlobe ? 'active' : ''}" data-action="globe" title="Toggle 3D Globe">🌐 3D</button>
         <button type="button" class="live-map-btn live-map-pill" data-action="fit" title="Overview entire route">⟲ All</button>
+        <button type="button" class="live-map-btn live-map-pill show-sm-trip" data-action="pan-mode" title="Allow single-finger map panning instead of page scrolling" aria-pressed="false">🖐️ Pan</button>
       </div>
       <div class="trip-gl-badge" id="trip-gl-badge"></div>
     </div>
@@ -1402,6 +1410,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   const mapDiv = containerEl.querySelector('.trip-gl-canvas');
   const badgeEl = containerEl.querySelector('#trip-gl-badge');
   const firstStop = stops[activeIdx] || stops[0];
+  const initialCompact = isCompactViewport();
 
   let map;
   try {
@@ -1411,7 +1420,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       center: [firstStop.lng, firstStop.lat],
       zoom: 5.5,
       minZoom: 0.85,
-      pitch: useGlobe && cameraMode !== 'steady' ? 34 : 0,
+      pitch: useGlobe && cameraMode !== 'steady' ? (initialCompact ? 24 : 34) : 0,
       maxPitch: 55,
       maxTileCacheSize: 96,
       fadeDuration: 150,
@@ -1420,12 +1429,69 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
       dragPan: true,
       touchZoomRotate: true,
       doubleClickZoom: true,
-      attributionControl: true,
+      cooperativeGestures: initialCompact,
+      attributionControl: false,
       canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
     });
+    if (typeof gl.AttributionControl === 'function') {
+      map.addControl(new gl.AttributionControl({ compact: true }), 'bottom-right');
+    }
   } catch {
     containerEl.innerHTML = '';
     return null;
+  }
+
+  const collapseCompactAttribution = () => {
+    try {
+      const attrib = mapDiv.querySelector('.maplibregl-ctrl-attrib');
+      if (!attrib) return;
+      attrib.classList.add('maplibregl-compact');
+      if (isCompactViewport()) {
+        attrib.removeAttribute('open');
+        attrib.classList.remove('maplibregl-compact-show');
+      }
+    } catch {}
+  };
+  collapseCompactAttribution();
+
+  const syncTouchScrollBehavior = () => {
+    const compact = isCompactViewport();
+    const scrollSafe = compact && !freeTouchPan;
+    mapDiv.classList.toggle('is-scroll-safe', scrollSafe);
+    try {
+      if (scrollSafe) {
+        map.cooperativeGestures?.enable?.();
+      } else {
+        map.cooperativeGestures?.disable?.();
+      }
+    } catch {}
+    const panBtn = containerEl.querySelector('[data-action="pan-mode"]');
+    if (panBtn) {
+      panBtn.classList.toggle('active', freeTouchPan);
+      panBtn.setAttribute('aria-pressed', freeTouchPan ? 'true' : 'false');
+      panBtn.textContent = freeTouchPan ? '🔒 Scroll' : '🖐️ Pan';
+    }
+  };
+  syncTouchScrollBehavior();
+
+  let stageResizeObserver = null;
+  if (typeof ResizeObserver === 'function') {
+    stageResizeObserver = new ResizeObserver(() => {
+      try {
+        map.resize();
+        collapseCompactAttribution();
+      } catch {}
+    });
+    stageResizeObserver.observe(mapDiv);
+  }
+  const onViewportResize = () => {
+    syncTouchScrollBehavior();
+    collapseCompactAttribution();
+    try { map.resize(); } catch {}
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onViewportResize);
+    window.addEventListener('orientationchange', onViewportResize);
   }
 
   const cleanupResilience = attachMapResilience(map, mapDiv, {
@@ -1568,7 +1634,10 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     }
   };
 
-  map.on('style.load', applyRouteLayers);
+  map.on('style.load', () => {
+    applyRouteLayers();
+    collapseCompactAttribution();
+  });
 
   // Stop markers (auto-upgrade to framed photo pins when stop has visible photos!)
   const stopMarkers = [];
@@ -1767,11 +1836,14 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     if (includeConv && validConvHomes.length > 0) {
       for (const h of validConvHomes) b.extend([h.lng, h.lat]);
     }
+    const compact = isCompactViewport();
     map.fitBounds(b, {
-      padding: { top: 62, bottom: 52, left: 52, right: 52 },
+      padding: compact
+        ? { top: 44, bottom: 44, left: 20, right: 20 }
+        : { top: 62, bottom: 52, left: 52, right: 52 },
       maxZoom: 8.8,
       duration: animate ? 800 : 0,
-      pitch: useGlobe ? 18 : 0,
+      pitch: useGlobe ? (compact ? 14 : 18) : 0,
     });
   };
 
@@ -1785,13 +1857,14 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     if (cameraMode === 'steady') {
       return;
     }
+    const compact = isCompactViewport();
     if (cameraMode === 'follow') {
       const miles = cur.milesFromPrev || (stops[activeIdx + 1]?.milesFromPrev) || 120;
       const z = Math.max(map.getZoom(), Math.min(8.6, cruiseZoomForMiles(miles) + 0.4));
       map.easeTo({
         center: [cur.lng, cur.lat],
         zoom: z,
-        pitch: useGlobe ? 34 : 18,
+        pitch: useGlobe ? (compact ? 24 : 34) : (compact ? 10 : 18),
         bearing: 0,
         duration: animate ? 680 : 0,
       });
@@ -1810,7 +1883,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     map.flyTo({
       center: [cur.lng, cur.lat],
       zoom: targetZoom,
-      pitch: useGlobe ? 42 : 24,
+      pitch: useGlobe ? (compact ? 28 : 42) : (compact ? 14 : 24),
       bearing,
       speed: 0.95,
       curve: 1.35,
@@ -1863,10 +1936,11 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     let pausedWayId = null;
     let totalPausedMs = 0;
 
+    const compact = isCompactViewport();
     const startZoom = map.getZoom();
     const targetCruiseZoom = cruiseZoomForMiles(toStop.milesFromPrev || 120);
     const startPitch = map.getPitch();
-    const targetPitch = useGlobe && cameraMode === 'follow' ? 34 : 0;
+    const targetPitch = useGlobe && cameraMode === 'follow' ? (compact ? 24 : 34) : 0;
     const startTime = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const dur = Math.max(450, durationMs);
 
@@ -1967,11 +2041,14 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     const b = new gl.LngLatBounds();
     b.extend([stops[0].lng, stops[0].lat]);
     for (const c of convArcs) b.extend([c.home.lng, c.home.lat]);
+    const compact = isCompactViewport();
     map.fitBounds(b, {
-      padding: { top: 66, bottom: 58, left: 58, right: 58 },
+      padding: compact
+        ? { top: 46, bottom: 46, left: 22, right: 22 }
+        : { top: 66, bottom: 58, left: 58, right: 58 },
       maxZoom: 6.5,
       duration: 520,
-      pitch: useGlobe ? 22 : 0,
+      pitch: useGlobe ? (compact ? 16 : 22) : 0,
     });
 
     // Spawn a traveler plane/car pill for each converging home
@@ -2032,7 +2109,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
           map.easeTo({
             center: [stops[0].lng, stops[0].lat],
             zoom: z,
-            pitch: useGlobe ? 34 : 18,
+            pitch: useGlobe ? (compact ? 24 : 34) : (compact ? 10 : 18),
             duration: 760,
           });
         }
@@ -2045,6 +2122,7 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
   };
 
   map.once('load', () => {
+    collapseCompactAttribution();
     renderMarkersAndBadge();
     if (stops.length > 1 && activeIdx === 0) {
       fitAllStops(false, showConvergence);
@@ -2071,13 +2149,17 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     useGlobe = !useGlobe;
     syncBtns();
     applyGlobeProjection(map, useGlobe, isDark, basemap);
-    map.easeTo({ pitch: useGlobe && cameraMode !== 'steady' ? 34 : 0, duration: 480 });
+    map.easeTo({ pitch: useGlobe && cameraMode !== 'steady' ? (isCompactViewport() ? 24 : 34) : 0, duration: 480 });
   });
   containerEl.querySelector('[data-action="zoom-in"]')?.addEventListener('click', () => map.zoomIn({ duration: 260 }));
   containerEl.querySelector('[data-action="zoom-out"]')?.addEventListener('click', () => map.zoomOut({ duration: 260 }));
   containerEl.querySelector('[data-action="fit"]')?.addEventListener('click', () => {
     cancelRunningAnimation();
     fitAllStops(true, showConvergence);
+  });
+  containerEl.querySelector('[data-action="pan-mode"]')?.addEventListener('click', () => {
+    freeTouchPan = !freeTouchPan;
+    syncTouchScrollBehavior();
   });
 
   return {
@@ -2127,6 +2209,11 @@ export function mountTripFlyoverMapLibre(containerEl, trip, opts = {}) {
     destroy() {
       try {
         cancelRunningAnimation();
+        stageResizeObserver?.disconnect?.();
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('resize', onViewportResize);
+          window.removeEventListener('orientationchange', onViewportResize);
+        }
         cleanupResilience?.();
         vehicleMarker.remove();
         for (const s of stopMarkers) s.mk.remove();

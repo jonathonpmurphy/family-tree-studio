@@ -57,6 +57,29 @@ function easeInOut(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+/**
+ * Scrolls a horizontal strip (scrubber or photo strip) to center `childEl`
+ * without ever scrolling vertical ancestor containers like `.modal-body`.
+ */
+export function scrollChildHorizontally(stripEl, childEl, behavior = 'smooth') {
+  if (!stripEl || !childEl) return;
+  try {
+    const stripRect = stripEl.getBoundingClientRect();
+    const childRect = childEl.getBoundingClientRect();
+    const targetLeft = (stripEl.scrollLeft || 0)
+      + (childRect.left - stripRect.left)
+      - (stripRect.width / 2)
+      + (childRect.width / 2);
+    const maxLeft = Math.max(0, (stripEl.scrollWidth || 0) - (stripEl.clientWidth || 0));
+    const clamped = Math.max(0, Math.min(maxLeft, targetLeft));
+    if (typeof stripEl.scrollTo === 'function') {
+      stripEl.scrollTo({ left: clamped, behavior });
+    } else {
+      stripEl.scrollLeft = clamped;
+    }
+  } catch {}
+}
+
 async function resizeImageFileToDataUrl(file, maxEdge = 720, quality = 0.84) {
   const rawUrl = await new Promise(res => {
     const fr = new FileReader();
@@ -128,6 +151,9 @@ export function buildKeystoneCardHtml(trip, { isDemo = false, isSpotlight = fals
 export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
   const stops = trip.stops || [];
   const isME = trip.mapTheme === 'middle-earth';
+  const isMobile = Boolean(
+    opts.isMobile ?? (typeof window !== 'undefined' && window.innerWidth <= 768)
+  );
   const isDark = Boolean(
     opts.isDark ?? (typeof document !== 'undefined' && ['emerald', 'midnight'].includes(document.documentElement?.dataset?.theme))
   );
@@ -183,24 +209,26 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
     const dest = coordOf(stops[0]);
     const convTextFill = isDark ? '#F3E7C9' : '#5A4216';
     const convTextHalo = isDark ? 'rgba(13,25,21,0.88)' : 'rgba(247,240,223,0.88)';
+    const convFontSize = isMobile ? '12' : '9.5';
     trip.convergenceHomes.forEach((h, idx) => {
       const s = coordOf(h);
       const mx = (s.x + dest.x) / 2, my = Math.min(s.y, dest.y) - 28;
-      const labelDy = idx % 2 === 0 ? 16 : -10;
+      const labelDy = idx % 2 === 0 ? (isMobile ? 20 : 16) : (isMobile ? -12 : -10);
       const anchor = s.x < 90 ? 'start' : s.x > W - 90 ? 'end' : 'middle';
       const activeConv = animState?.kind === 'conv';
-      convSvg += `<path d="M ${s.x.toFixed(1)} ${s.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${dest.x.toFixed(1)} ${dest.y.toFixed(1)}" fill="none" stroke="${activeConv ? '#F4CA64' : (isDark ? '#D4A847' : '#9B7A38')}" stroke-width="${activeConv ? '2.4' : '1.6'}" stroke-dasharray="${activeConv ? 'none' : '4 3'}" opacity="0.9"/>
-      <circle cx="${s.x.toFixed(1)}" cy="${s.y.toFixed(1)}" r="4.2" fill="${isDark ? '#F4CA64' : '#9B7A38'}"/>
-      <text x="${s.x.toFixed(1)}" y="${(s.y + labelDy).toFixed(1)}" text-anchor="${anchor}" font-size="9.5" font-weight="600" fill="${convTextFill}" stroke="${convTextHalo}" stroke-width="2.4" paint-order="stroke" font-family="Plus Jakarta Sans, sans-serif">${esc(h.name)}</text>`;
+      convSvg += `<path d="M ${s.x.toFixed(1)} ${s.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${dest.x.toFixed(1)} ${dest.y.toFixed(1)}" fill="none" stroke="${activeConv ? '#F4CA64' : (isDark ? '#D4A847' : '#9B7A38')}" stroke-width="${activeConv ? '2.6' : '1.8'}" stroke-dasharray="${activeConv ? 'none' : '4 3'}" opacity="0.9"/>
+      <circle cx="${s.x.toFixed(1)}" cy="${s.y.toFixed(1)}" r="${isMobile ? '5.4' : '4.2'}" fill="${isDark ? '#F4CA64' : '#9B7A38'}"/>
+      <text x="${s.x.toFixed(1)}" y="${(s.y + labelDy).toFixed(1)}" text-anchor="${anchor}" font-size="${convFontSize}" font-weight="600" fill="${convTextFill}" stroke="${convTextHalo}" stroke-width="${isMobile ? '3' : '2.4'}" paint-order="stroke" font-family="Plus Jakarta Sans, sans-serif">${esc(h.name)}</text>`;
 
       if (activeConv) {
         const stagger = trip.convergenceHomes.length > 1 ? (idx / (trip.convergenceHomes.length - 1)) * 0.12 : 0;
         const localT = easeInOut(Math.max(0, Math.min(1, ((animState.progress ?? 0) - stagger) / (1 - stagger))));
         const vPt = quadBezierPoint(s.x, s.y, mx, my, dest.x, dest.y, localT);
         const vEmoji = h.emoji || (isME ? '🐴' : '✈️');
+        const vr = isMobile ? 14 : 11;
         convVehiclesSvg += `<g transform="translate(${vPt.x.toFixed(1)}, ${vPt.y.toFixed(1)})">
-          <circle r="11" fill="#1E4237" stroke="#F4CA64" stroke-width="2"/>
-          <text y="3.8" text-anchor="middle" font-size="11">${vEmoji}</text>
+          <circle r="${vr}" fill="#1E4237" stroke="#F4CA64" stroke-width="2.2"/>
+          <text y="${isMobile ? '5' : '3.8'}" text-anchor="middle" font-size="${isMobile ? '14' : '11'}">${vEmoji}</text>
         </g>`;
       }
     });
@@ -232,9 +260,9 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
       activePath += `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${q1x.toFixed(1)} ${q1y.toFixed(1)} ${vPt.x.toFixed(1)} ${vPt.y.toFixed(1)} `;
       const vEmoji = showTransport ? (stops[i + 1]?.mode?.emoji || '🚗') : '📍';
       movingVehicleSvg = `<g class="trip-svg-vehicle" transform="translate(${vPt.x.toFixed(1)}, ${vPt.y.toFixed(1)})">
-        <circle r="15" fill="rgba(244,202,100,0.28)"/>
-        <circle r="11.5" fill="#1E4237" stroke="#F4CA64" stroke-width="2.4"/>
-        <text y="4" text-anchor="middle" font-size="11.5">${vEmoji}</text>
+        <circle r="${isMobile ? '19' : '15'}" fill="rgba(244,202,100,0.28)"/>
+        <circle r="${isMobile ? '14.5' : '11.5'}" fill="#1E4237" stroke="#F4CA64" stroke-width="2.6"/>
+        <text y="${isMobile ? '5.2' : '4'}" text-anchor="middle" font-size="${isMobile ? '14.5' : '11.5'}">${vEmoji}</text>
       </g>`;
     }
   }
@@ -260,23 +288,29 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
       ? quadBezierPoint(curve.a.x, curve.a.y, curve.mx, curve.my, curve.b.x, curve.b.y, wp.routeProgress)
       : coordOf(wp);
     const isWayPause = Boolean(wp.isPassing && pausedWayPhoto);
-    const pw = isWayPause ? 156 : (wp.isPassing ? 84 : 52);
-    const ph = isWayPause ? 104 : (wp.isPassing ? 56 : 36);
+    const pw = isWayPause
+      ? (isMobile ? 204 : 156)
+      : (wp.isPassing ? (isMobile ? 112 : 84) : (isMobile ? 70 : 52));
+    const ph = isWayPause
+      ? (isMobile ? 136 : 104)
+      : (wp.isPassing ? (isMobile ? 74 : 56) : (isMobile ? 46 : 36));
     const hw = pw / 2, hh = ph / 2;
     const wx = Math.max(hw + 10, Math.min(W - hw - 10, pt.x));
-    const wy = Math.max(hh + 10, Math.min(H - hh - 26, pt.y - (isWayPause ? 26 : 16)));
+    const wy = Math.max(hh + 10, Math.min(H - hh - (isMobile ? 34 : 26), pt.y - (isWayPause ? 26 : 16)));
     const cid = `tripWayClip_${wIdx}`;
-    clipDefs += `<clipPath id="${cid}"><rect x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" rx="${isWayPause ? 10 : 7}"/></clipPath>`;
+    clipDefs += `<clipPath id="${cid}"><rect x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" rx="${isWayPause ? 11 : 7}"/></clipPath>`;
     const wayCapRaw = isWayPause ? (wp.photo?.caption || wp.photo?.title || 'Along the route') : '';
     const wayCap = wayCapRaw.length > 34 ? `${wayCapRaw.slice(0, 33)}…` : wayCapRaw;
-    const wayCapW = wayCap ? Math.max(108, Math.min(248, wayCap.length * 6.2 + 22)) : 0;
+    const wayCapFont = isMobile ? 12.2 : 9.8;
+    const wayCapH = isMobile ? 24 : 19;
+    const wayCapW = wayCap ? Math.max(isMobile ? 136 : 108, Math.min(310, wayCap.length * (isMobile ? 7.6 : 6.2) + 26)) : 0;
     const cardSvg = `<g class="trip-svg-photo ${isWayPause ? 'is-photo-spotlight' : ''}" data-photo-stop="${wp.stopIdx}" style="cursor:pointer" transform="translate(${wx.toFixed(1)}, ${wy.toFixed(1)})">
-      ${isWayPause ? `<rect x="${(-hw - 7).toFixed(1)}" y="${(-hh - 7).toFixed(1)}" width="${pw + 14}" height="${ph + 14}" rx="14" fill="rgba(244,202,100,0.36)"/>` : ''}
-      <rect x="${(-hw - 2.4).toFixed(1)}" y="${(-hh - 2.4).toFixed(1)}" width="${pw + 4.8}" height="${ph + 4.8}" rx="${isWayPause ? 11.5 : 8.5}" fill="#FFFDF8" stroke="${wp.isPassing ? '#F4CA64' : '#1E4237'}" stroke-width="${isWayPause ? '3.2' : (wp.isPassing ? '2.6' : '1.6')}"/>
+      ${isWayPause ? `<rect x="${(-hw - 7).toFixed(1)}" y="${(-hh - 7).toFixed(1)}" width="${pw + 14}" height="${ph + 14}" rx="15" fill="rgba(244,202,100,0.36)"/>` : ''}
+      <rect x="${(-hw - 2.6).toFixed(1)}" y="${(-hh - 2.6).toFixed(1)}" width="${pw + 5.2}" height="${ph + 5.2}" rx="${isWayPause ? 12.5 : 8.5}" fill="#FFFDF8" stroke="${wp.isPassing ? '#F4CA64' : '#1E4237'}" stroke-width="${isWayPause ? '3.4' : (wp.isPassing ? '2.8' : '1.8')}"/>
       <image href="${esc(imgHref)}" x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
-      ${wayCap ? `<g transform="translate(0, ${(hh + 14).toFixed(1)})">
-        <rect x="${(-wayCapW / 2).toFixed(1)}" y="-10" width="${wayCapW.toFixed(1)}" height="19" rx="9.5" fill="#1E4237" stroke="#F4CA64" stroke-width="1"/>
-        <text x="0" y="3" text-anchor="middle" font-size="9.8" font-weight="600" fill="#FAF6EE" font-family="Plus Jakarta Sans, sans-serif">📷 ${esc(wayCap)}</text>
+      ${wayCap ? `<g transform="translate(0, ${(hh + (isMobile ? 18 : 14)).toFixed(1)})">
+        <rect x="${(-wayCapW / 2).toFixed(1)}" y="${(-wayCapH / 2).toFixed(1)}" width="${wayCapW.toFixed(1)}" height="${wayCapH}" rx="${(wayCapH / 2).toFixed(1)}" fill="#1E4237" stroke="#F4CA64" stroke-width="1.2"/>
+        <text x="0" y="${isMobile ? '4.2' : '3.2'}" text-anchor="middle" font-size="${wayCapFont}" font-weight="600" fill="#FAF6EE" font-family="Plus Jakarta Sans, sans-serif">📷 ${esc(wayCap)}</text>
       </g>` : ''}
     </g>`;
     if (isWayPause) wayPhotosSpotlightSvg += cardSvg;
@@ -302,8 +336,12 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
 
     let nodeSvg = '';
     if (imgHref) {
-      const pw = isSpot ? 172 : (isCur ? 104 : 62);
-      const ph = isSpot ? 114 : (isCur ? 68 : 42);
+      const pw = isSpot
+        ? (isMobile ? 224 : 172)
+        : (isCur ? (isMobile ? 136 : 104) : (isMobile ? 84 : 62));
+      const ph = isSpot
+        ? (isMobile ? 148 : 114)
+        : (isCur ? (isMobile ? 90 : 68) : (isMobile ? 56 : 42));
       const hw = pw / 2, hh = ph / 2;
       const px = Math.max(hw + 10, Math.min(W - hw - 10, cx));
       const py = Math.max(hh + 10, Math.min(H - hh - 10, cy));
@@ -311,24 +349,27 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
         activeStopHasPhoto = true;
         activeStopCardPos = { x: px, y: py, hh };
       }
+      const badgeR = isSpot ? (isMobile ? 12 : 9.5) : (isCur ? (isMobile ? 11 : 8.5) : (isMobile ? 9.5 : 7));
+      const badgeOffset = isMobile ? 13 : 10;
+      const badgeFont = isSpot ? (isMobile ? '12.5' : '9.8') : (isCur ? (isMobile ? '11.5' : '9') : (isMobile ? '10' : '7.8'));
       const cid = `tripStopClip_${idx}`;
-      clipDefs += `<clipPath id="${cid}"><rect x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" rx="${isSpot ? 11 : (isCur ? 9 : 7)}"/></clipPath>`;
+      clipDefs += `<clipPath id="${cid}"><rect x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" rx="${isSpot ? 12 : (isCur ? 10 : 7.5)}"/></clipPath>`;
       nodeSvg = `<g class="trip-stop-dot trip-stop-photo-dot ${isSpot ? 'is-photo-spotlight' : ''}" data-stop-idx="${idx}" style="cursor:pointer" transform="translate(${px.toFixed(1)}, ${py.toFixed(1)})">
         ${isCur ? `<rect x="${(-hw - (isSpot ? 8 : 6)).toFixed(1)}" y="${(-hh - (isSpot ? 8 : 6)).toFixed(1)}" width="${pw + (isSpot ? 16 : 12)}" height="${ph + (isSpot ? 16 : 12)}" rx="${isSpot ? 16 : 13}" fill="rgba(244,202,100,${isSpot ? '0.42' : '0.34'})"/>` : ''}
-        <rect x="${(-hw - 2.6).toFixed(1)}" y="${(-hh - 2.6).toFixed(1)}" width="${pw + 5.2}" height="${ph + 5.2}" rx="${isSpot ? 13 : (isCur ? 11 : 8.5)}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="${isSpot ? '3.4' : (isCur ? '2.8' : '1.9')}"/>
+        <rect x="${(-hw - 2.6).toFixed(1)}" y="${(-hh - 2.6).toFixed(1)}" width="${pw + 5.2}" height="${ph + 5.2}" rx="${isSpot ? 13.5 : (isCur ? 11.5 : 9)}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="${isSpot ? '3.6' : (isCur ? '3' : '2')}"/>
         <image href="${esc(imgHref)}" x="${(-hw).toFixed(1)}" y="${(-hh).toFixed(1)}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${cid})"/>
-        <circle cx="${(-hw + 10).toFixed(1)}" cy="${(-hh + 10).toFixed(1)}" r="${isSpot ? 9.5 : (isCur ? 8.5 : 7)}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="1.4"/>
-        <text x="${(-hw + 10).toFixed(1)}" y="${(-hh + 13.4).toFixed(1)}" text-anchor="middle" font-size="${isSpot ? '9.8' : (isCur ? '9' : '7.8')}" font-weight="700" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${idx + 1}</text>
+        <circle cx="${(-hw + badgeOffset).toFixed(1)}" cy="${(-hh + badgeOffset).toFixed(1)}" r="${badgeR}" fill="#1E4237" stroke="${isCur ? '#F4CA64' : '#FFFDF8'}" stroke-width="1.6"/>
+        <text x="${(-hw + badgeOffset).toFixed(1)}" y="${(-hh + badgeOffset + (isMobile ? 4.4 : 3.4)).toFixed(1)}" text-anchor="middle" font-size="${badgeFont}" font-weight="700" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${idx + 1}</text>
       </g>`;
     } else if (isCur) {
       nodeSvg = `<g class="trip-stop-dot" data-stop-idx="${idx}" style="cursor:pointer">
-        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="15" fill="rgba(30,66,55,0.18)"/>
-        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="10.5" fill="#1E4237" stroke="#F9F6EE" stroke-width="2.2"/>
-        <text x="${cx.toFixed(1)}" y="${(cy + 4).toFixed(1)}" text-anchor="middle" font-size="11">${showTransport ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '🏠')}</text>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isMobile ? '19' : '15'}" fill="rgba(30,66,55,0.18)"/>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isMobile ? '13.5' : '10.5'}" fill="#1E4237" stroke="#F9F6EE" stroke-width="2.4"/>
+        <text x="${cx.toFixed(1)}" y="${(cy + (isMobile ? 5 : 4)).toFixed(1)}" text-anchor="middle" font-size="${isMobile ? '14' : '11'}">${showTransport ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '🏠')}</text>
       </g>`;
     } else {
       nodeSvg = `<g class="trip-stop-dot" data-stop-idx="${idx}" style="cursor:pointer">
-        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isDone ? 5.5 : 4.5}" fill="${isDone ? (isDark ? '#D4A847' : '#1E4237') : '#C9BC9E'}" stroke="#FFFDF8" stroke-width="1.6"/>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isDone ? (isMobile ? 7.2 : 5.5) : (isMobile ? 6 : 4.5)}" fill="${isDone ? (isDark ? '#D4A847' : '#1E4237') : '#C9BC9E'}" stroke="#FFFDF8" stroke-width="1.8"/>
       </g>`;
     }
 
@@ -346,14 +387,16 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
       ? `${stops[animState.toIdx]?.mode?.emoji || '🚗'} → ${(stops[animState.toIdx]?.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim()}`
       : (cur ? (cur.title || '').replace(/\s*\([^)]*\)\s*/g, '').trim() : '');
   const pillText = labelRaw.length > 36 ? `${labelRaw.slice(0, 35)}…` : labelRaw;
-  const pillW = Math.max(120, Math.min(276, pillText.length * 6.5 + 26));
+  const pillFont = isMobile ? 13 : 10.5;
+  const pillH = isMobile ? 28 : 22;
+  const pillW = Math.max(isMobile ? 152 : 120, Math.min(isMobile ? 350 : 276, pillText.length * (isMobile ? 8.1 : 6.5) + (isMobile ? 32 : 26)));
   const halfPill = pillW / 2;
   const badgeX = Math.max(halfPill + 10, Math.min(W - halfPill - 10, curPt.x));
-  const clearance = activeStopHasPhoto ? (activeStopCardPos.hh + 18) : 28;
-  const placeBadgeBelow = (showConvergence && trip.convergenceHomes?.length && activeIdx === 0 && animState?.kind !== 'leg') || (curPt.y - clearance < 24);
+  const clearance = activeStopHasPhoto ? (activeStopCardPos.hh + (isMobile ? 22 : 18)) : (isMobile ? 32 : 28);
+  const placeBadgeBelow = (showConvergence && trip.convergenceHomes?.length && activeIdx === 0 && animState?.kind !== 'leg') || (curPt.y - clearance < (isMobile ? 30 : 24));
   const badgeY = placeBadgeBelow
-    ? Math.min(H - 14, curPt.y + clearance + 6)
-    : Math.max(24, curPt.y - clearance);
+    ? Math.min(H - (isMobile ? 18 : 14), curPt.y + clearance + 6)
+    : Math.max(isMobile ? 28 : 24, curPt.y - clearance);
   const bgA = isDark ? (isME ? '#172620' : '#0F1B24') : (isME ? '#F7F0DF' : '#DCE9F2');
   const bgB = isDark ? (isME ? '#101C17' : '#0B141C') : (isME ? '#EAE0C9' : '#CBE0EE');
 
@@ -368,16 +411,16 @@ export function buildMapSvg(trip, activeIdx, showConvergence, opts = {}) {
     <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="url(#tripParchment)" stroke="rgba(155,122,56,0.34)" stroke-width="1.2"/>
     ${terrain}
     ${convSvg}
-    <path d="${fullPath}" fill="none" stroke="${isDark ? '#8FA59A' : '#8C7F66'}" stroke-width="2.2" stroke-dasharray="5 5" opacity="0.72"/>
-    ${activePath ? `<path d="${activePath}" fill="none" stroke="${isDark ? '#F4CA64' : '#1E4237'}" stroke-width="3.2" stroke-linecap="round"/>` : ''}
+    <path d="${fullPath}" fill="none" stroke="${isDark ? '#8FA59A' : '#8C7F66'}" stroke-width="${isMobile ? '2.8' : '2.2'}" stroke-dasharray="5 5" opacity="0.72"/>
+    ${activePath ? `<path d="${activePath}" fill="none" stroke="${isDark ? '#F4CA64' : '#1E4237'}" stroke-width="${isMobile ? '3.8' : '3.2'}" stroke-linecap="round"/>` : ''}
     ${wayPhotosSvg}
     ${dots}
     ${convVehiclesSvg}
     ${movingVehicleSvg}
     ${wayPhotosSpotlightSvg}
     ${pillText ? `<g transform="translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)})">
-      <rect x="${(-halfPill).toFixed(1)}" y="-14" width="${pillW.toFixed(1)}" height="22" rx="11" fill="#1E4237" stroke="${isDark ? 'rgba(244,202,100,0.45)' : 'none'}" stroke-width="1" fill-opacity="0.96"/>
-      <text x="0" y="1" text-anchor="middle" font-size="10.5" font-weight="600" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${esc(pillText)}</text>
+      <rect x="${(-halfPill).toFixed(1)}" y="${(-pillH / 2 - 2).toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="${(pillH / 2).toFixed(1)}" fill="#1E4237" stroke="${isDark ? 'rgba(244,202,100,0.45)' : 'none'}" stroke-width="1" fill-opacity="0.96"/>
+      <text x="0" y="${isMobile ? '2.5' : '1'}" text-anchor="middle" font-size="${pillFont}" font-weight="600" fill="#F8F4EA" font-family="Plus Jakarta Sans, sans-serif">${esc(pillText)}</text>
     </g>` : ''}
   </svg>`;
 }
@@ -495,8 +538,17 @@ export function renderTripReplayModal({
   let playConvergenceIntro = true;
   let showCreator = trips.length === 0;
   let creatorMode = 'itinerary';
+  let mobileOptsOpen = false;
+  let lastSvgMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
   let lightboxState = null; // { flatIdx }
   const expandedStopIdxs = new Set();
+
+  function formatMobileOptionsSummary() {
+    const dMap = { all: 'All', stops: 'Stops', active: 'Active', off: 'Off' };
+    const pStr = photosPerStop === 'all' ? 'All' : String(photosPerStop);
+    const tStr = photoPauseMs === 0 ? '0s' : `${photoPauseMs / 1000}s`;
+    return `${dMap[photoDensity] || 'All'} · ${pStr} · ${tStr}`;
+  }
 
   function applyTripPlaybackDefaults(trip) {
     expandedStopIdxs.clear();
@@ -576,6 +628,18 @@ export function renderTripReplayModal({
       renderLightboxOverlay();
     }
   };
+
+  const onModalViewportResize = () => {
+    const nowMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
+    if (!activeTripMap && nowMobile !== lastSvgMobile) {
+      lastSvgMobile = nowMobile;
+      renderSvgFrame(null);
+    } else {
+      lastSvgMobile = nowMobile;
+      activeTripMap?.resize?.();
+    }
+  };
+
   openModal(
     'Animated Trip & Journey Replay',
     'Watch vehicles glide between stops, replay multi-home family convergence flights, and explore photos at stops and along the route.',
@@ -584,12 +648,14 @@ export function renderTripReplayModal({
 
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', onLightboxKeyDown, true);
+    window.addEventListener('resize', onModalViewportResize);
   }
 
   if (onCleanupRegister) {
     onCleanupRegister(() => {
       if (typeof window !== 'undefined') {
         window.removeEventListener('keydown', onLightboxKeyDown, true);
+        window.removeEventListener('resize', onModalViewportResize);
       }
       lightboxState = null;
       document.getElementById('trip-lb-backdrop')?.remove();
@@ -659,12 +725,12 @@ export function renderTripReplayModal({
       <div class="trip-lightbox-backdrop" id="trip-lb-backdrop" role="dialog" aria-modal="true" aria-label="Trip photo viewer">
         <div class="trip-lightbox-card">
           <div class="trip-lightbox-head">
-            <div>
+            <div class="trip-lightbox-title-wrap">
               <div class="trip-eyebrow">${esc(eyebrowText)}</div>
               <strong>${esc(cap)}</strong>
             </div>
-            <div style="display:flex;align-items:center;gap:6px">
-              <span style="font-size:11.5px;color:var(--ink-muted)">${idx + 1} / ${allPhotos.length}</span>
+            <div class="trip-lightbox-head-right">
+              <span class="trip-lb-counter">${idx + 1} / ${allPhotos.length}</span>
               <button type="button" class="icon-close" id="trip-lb-close" aria-label="Close photo">✕</button>
             </div>
           </div>
@@ -695,6 +761,28 @@ export function renderTripReplayModal({
       lightboxState = { flatIdx: idx + 1 };
       renderLightboxOverlay();
     });
+
+    if (allPhotos.length > 1) {
+      const stageEl = slot.querySelector('.trip-lightbox-stage');
+      let touchStartX = 0;
+      let touchStartY = 0;
+      stageEl?.addEventListener('touchstart', (e) => {
+        const t = e.changedTouches?.[0];
+        if (!t) return;
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+      }, { passive: true });
+      stageEl?.addEventListener('touchend', (e) => {
+        const t = e.changedTouches?.[0];
+        if (!t) return;
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          lightboxState = { flatIdx: dx < 0 ? idx + 1 : idx - 1 };
+          renderLightboxOverlay();
+        }
+      }, { passive: true });
+    }
   }
 
   function openPhotoInLightbox(photoObj, stopIdx = activeStop) {
@@ -769,7 +857,10 @@ export function renderTripReplayModal({
     if (playBtn) playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
     if (speedBtn) speedBtn.textContent = `${speedMult}×`;
 
-    // Update scrubber pills (including 🛫 Converge pill!)
+    const optsSummaryEl = container.querySelector('.trip-mobile-opts-summary');
+    if (optsSummaryEl) optsSummaryEl.textContent = formatMobileOptionsSummary();
+
+    // Update scrubber pills (including 🛫 Converge pill!) without vertical scroll hijack
     const convPill = container.querySelector('#trip-converge-pill');
     if (convPill) convPill.classList.toggle('active', convergingNow);
 
@@ -781,9 +872,7 @@ export function renderTripReplayModal({
       btn.classList.toggle('done', !convergingNow && idx < activeStop);
       if (isAct) activeScrubberPill = btn;
     });
-    try {
-      activeScrubberPill?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-    } catch {}
+    scrollChildHorizontally(container.querySelector('.trip-scrubber-row'), activeScrubberPill);
 
     // Update option pills active state
     container.querySelectorAll('[data-pdensity]').forEach(b => {
@@ -978,9 +1067,7 @@ export function renderTripReplayModal({
           ? container.querySelector(`#trip-story-slot .trip-photo-strip [data-stop-photo-idx="${origIdx}"]`)
           : container.querySelector('#trip-story-slot .trip-photo-strip .trip-thumb');
         thumbEl?.classList.add('is-spotlight');
-        try {
-          thumbEl?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' });
-        } catch {}
+        scrollChildHorizontally(container.querySelector('#trip-story-slot .trip-photo-strip'), thumbEl);
 
         const stepLabel = showcase.length > 1
           ? `Photo ${k + 1} of ${showcase.length}${ph?.caption ? ` · ${ph.caption}` : ''}`
@@ -1011,6 +1098,23 @@ export function renderTripReplayModal({
     stopPlayback();
     const myToken = ++playbackSeqToken;
     playing = true;
+
+    if (typeof window !== 'undefined' && (window.innerWidth <= 768 || window.innerHeight <= 500)) {
+      if (mobileOptsOpen) {
+        mobileOptsOpen = false;
+        container.querySelector('.trip-options-bar')?.classList.remove('is-mobile-open');
+        const toggleBtn = container.querySelector('#trip-toggle-mobile-opts');
+        if (toggleBtn) {
+          toggleBtn.classList.remove('is-open');
+          toggleBtn.setAttribute('aria-expanded', 'false');
+        }
+        activeTripMap?.resize?.();
+      }
+      const modalBody = container.closest('.modal-body');
+      if (modalBody && modalBody.scrollTop > 4) {
+        try { modalBody.scrollTo({ top: 0, behavior: 'smooth' }); } catch { modalBody.scrollTop = 0; }
+      }
+    }
 
     if (!forceConvergenceOnly && activeStop >= trip.stops.length - 1) {
       activeStop = 0;
@@ -1272,7 +1376,7 @@ export function renderTripReplayModal({
     const hasKeystonePhoto = Boolean(trip?.keystonePhoto && safeImg(trip.keystonePhoto.previewUrl || trip.keystonePhoto.photoUrl || trip.keystonePhoto.path || ''));
 
     const optionsBarHtml = trip ? `
-      <div class="trip-options-bar" role="toolbar" aria-label="Journey animation and photo options">
+      <div class="trip-options-bar ${mobileOptsOpen ? 'is-mobile-open' : ''}" id="trip-options-bar" role="toolbar" aria-label="Journey animation and photo options">
         <div class="trip-opt-group" role="group" aria-label="Map photo density">
           <span class="trip-opt-label">📷 Density${totalTripPhotos ? ` (${totalTripPhotos})` : ''}</span>
           <div class="trip-opt-seg">
@@ -1328,66 +1432,77 @@ export function renderTripReplayModal({
 
     const viewerHtml = trip ? `
       ${optionsBarHtml}
-      <div id="trip-keystone-slot">${buildKeystoneCardHtml(trip, { isDemo: isDemoTree })}</div>
-      <div id="trip-map-wrap" class="trip-map-wrap">
-        ${buildMapSvg(trip, activeStop, showConvergence, { photoDensity, photosPerStop })}
-      </div>
-
-      <div class="trip-scrubber-row">
-        ${hasConvHomes ? `<button id="trip-converge-pill" class="trip-pill trip-pill-converge ${convergingNow ? 'active' : ''}" type="button" title="Replay everyone traveling from their homes and converging at Stop 1">🛫 Converge</button>` : ''}
-        ${trip.stops.map((st, idx) => {
-          const hasPh = (st.photos || []).some(p => Boolean(safeImg(p?.previewUrl || p?.photoUrl || p?.path || '')));
-          return `<button class="trip-pill ${!convergingNow && idx === activeStop ? 'active' : !convergingNow && idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${isLife ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '•')} ${idx + 1}${hasPh ? ' 📷' : ''}</button>`;
-        }).join('')}
-      </div>
-
-      <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop, {
-        photosPerStop,
-        expanded: expandedStopIdxs.has(activeStop),
-        isDemo: isDemoTree,
-      })}</div>
-      ${taggedHtml}
-
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:4px">
-        ${!isDemoTree ? `<details class="trip-add-details" style="flex:1;min-width:240px">
-          <summary>+ Add a custom memory or travel stop to this trip</summary>
-          <div class="trip-add-form">
-            <div class="kinship-grid">
-              <input id="ts-title" class="studio-input" type="text" placeholder="Place name (e.g. Denver, CO or Rome, Italy)" />
-              <input id="ts-date" class="studio-input" type="text" placeholder="Date (e.g. 2025-07-04)" />
-            </div>
-            <div class="kinship-grid">
-              <select id="ts-mode" class="studio-input">
-                <option value="auto|Auto-Detect|🧭">🧭 Auto-Detect from Distance</option>
-                <option value="walk|On Foot|🚶">🚶 On Foot / Hike</option>
-                <option value="drive|Road Trip|🚗">🚗 Road Trip</option>
-                <option value="flight|Flight|✈️">✈️ Flight</option>
-                <option value="train|By Train|🚂">🚂 By Train</option>
-                <option value="boat|By Boat|⛵">⛵ By Boat / Ferry</option>
-                <option value="stay|Stay|🏨">🏨 Stay / Lodging</option>
-                <option value="pony|By Pony|🐴">🐴 By Pony</option>
-              </select>
-              <input id="ts-highlight" class="studio-input" type="text" placeholder="Short highlight / memory…" />
-            </div>
-            <button id="ts-add-btn" class="btn-pill btn-pill-primary" type="button">Add Stop to Replay</button>
+      <div class="trip-replay-layout">
+        <div class="trip-stage-col">
+          <div id="trip-map-wrap" class="trip-map-wrap">
+            ${buildMapSvg(trip, activeStop, showConvergence, { photoDensity, photosPerStop })}
           </div>
-        </details>` : '<div></div>'}
-        ${(registry && !isDemoTree) ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip, keystone photo, and stop photos into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
+
+          <div class="trip-playback-dock" role="region" aria-label="Journey playback controls">
+            <div class="trip-playback-controls">
+              <button id="trip-prev" class="btn-pill btn-pill-secondary trip-dock-btn" type="button" ${activeStop === 0 ? 'disabled' : ''} title="Previous stop" aria-label="Previous stop">←</button>
+              <button id="trip-play" class="btn-pill btn-pill-primary trip-dock-play" type="button">${playing ? '⏸ Pause' : '▶ Play'}</button>
+              <button id="trip-next" class="btn-pill btn-pill-secondary trip-dock-btn" type="button" ${activeStop >= trip.stops.length - 1 ? 'disabled' : ''} title="Drive/fly vehicle to next stop" aria-label="Next stop">→</button>
+              <button id="trip-speed" class="btn-pill btn-pill-secondary trip-dock-btn" type="button" title="Cycle playback speed (0.75× / 1× / 2×)">${speedMult}×</button>
+            </div>
+            <div class="trip-scrubber-row" aria-label="Trip stops">
+              ${hasConvHomes ? `<button id="trip-converge-pill" class="trip-pill trip-pill-converge ${convergingNow ? 'active' : ''}" type="button" title="Replay everyone traveling from their homes and converging at Stop 1">🛫 Converge</button>` : ''}
+              ${trip.stops.map((st, idx) => {
+                const hasPh = (st.photos || []).some(p => Boolean(safeImg(p?.previewUrl || p?.photoUrl || p?.path || '')));
+                return `<button class="trip-pill ${!convergingNow && idx === activeStop ? 'active' : !convergingNow && idx < activeStop ? 'done' : ''}" data-stop-idx="${idx}" type="button" title="${esc(st.title)}">${isLife ? (st.mode?.emoji || '📍') : (st.mode?.emoji || '•')} ${idx + 1}${hasPh ? ' 📷' : ''}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="trip-detail-col">
+          <div id="trip-keystone-slot">${buildKeystoneCardHtml(trip, { isDemo: isDemoTree })}</div>
+          <div id="trip-story-slot">${buildStoryCardHtml(stop, trip, activeStop, {
+            photosPerStop,
+            expanded: expandedStopIdxs.has(activeStop),
+            isDemo: isDemoTree,
+          })}</div>
+          ${taggedHtml}
+
+          <div class="trip-footer-bar">
+            ${!isDemoTree ? `<details class="trip-add-details" style="flex:1;min-width:220px">
+              <summary>+ Add a custom memory or travel stop to this trip</summary>
+              <div class="trip-add-form">
+                <div class="kinship-grid">
+                  <input id="ts-title" class="studio-input" type="text" placeholder="Place name (e.g. Denver, CO or Rome, Italy)" />
+                  <input id="ts-date" class="studio-input" type="text" placeholder="Date (e.g. 2025-07-04)" />
+                </div>
+                <div class="kinship-grid">
+                  <select id="ts-mode" class="studio-input">
+                    <option value="auto|Auto-Detect|🧭">🧭 Auto-Detect from Distance</option>
+                    <option value="walk|On Foot|🚶">🚶 On Foot / Hike</option>
+                    <option value="drive|Road Trip|🚗">🚗 Road Trip</option>
+                    <option value="flight|Flight|✈️">✈️ Flight</option>
+                    <option value="train|By Train|🚂">🚂 By Train</option>
+                    <option value="boat|By Boat|⛵">⛵ By Boat / Ferry</option>
+                    <option value="stay|Stay|🏨">🏨 Stay / Lodging</option>
+                    <option value="pony|By Pony|🐴">🐴 By Pony</option>
+                  </select>
+                  <input id="ts-highlight" class="studio-input" type="text" placeholder="Short highlight / memory…" />
+                </div>
+                <button id="ts-add-btn" class="btn-pill btn-pill-primary" type="button">Add Stop to Replay</button>
+              </div>
+            </details>` : '<div></div>'}
+            ${(registry && !isDemoTree) ? `<button id="trip-save-draft" class="btn-pill btn-pill-secondary" type="button" title="Save this trip, keystone photo, and stop photos into your Vault Draft Basket (trips/*.json)">💾 Save Trip to Vault</button>` : ''}
+          </div>
+        </div>
       </div>
       <div id="trip-lightbox-slot"></div>
     ` : '<p style="color:var(--ink-secondary)">Use the auto-generator above to turn travel emails, Google Maps routes, GPS photos, calendars, or a 1-line itinerary into an animated trip!</p>';
 
     container.innerHTML = `
       <div class="trip-topbar">
-        ${tripSelectHtml}
+        <div class="trip-topbar-main">
+          ${tripSelectHtml}
+        </div>
         <div class="trip-controls">
-          <button id="trip-toggle-creator" class="btn-pill ${showCreator ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button">✨ New / Import Trip</button>
-          ${trip ? `
-            <button id="trip-prev" class="btn-pill btn-pill-secondary" type="button" ${activeStop === 0 ? 'disabled' : ''} title="Previous stop">←</button>
-            <button id="trip-play" class="btn-pill btn-pill-primary" type="button">${playing ? '⏸ Pause' : '▶ Play'}</button>
-            <button id="trip-next" class="btn-pill btn-pill-secondary" type="button" ${activeStop >= trip.stops.length - 1 ? 'disabled' : ''} title="Drive/fly vehicle to next stop">→</button>
-            <button id="trip-speed" class="btn-pill btn-pill-secondary" type="button" title="Cycle playback speed (0.75× / 1× / 2×)">${speedMult}×</button>
-          ` : ''}
+          ${trip ? `<button id="trip-toggle-mobile-opts" class="btn-pill btn-pill-secondary trip-mobile-opts-btn ${mobileOptsOpen ? 'is-open' : ''}" type="button" aria-expanded="${mobileOptsOpen ? 'true' : 'false'}" aria-controls="trip-options-bar" title="Toggle journey photo and motion options">🎛️ <span class="trip-mobile-opts-summary">${esc(formatMobileOptionsSummary())}</span></button>` : ''}
+          <button id="trip-toggle-creator" class="btn-pill ${showCreator ? 'btn-pill-primary' : 'btn-pill-secondary'}" type="button">✨ <span class="trip-creator-btn-full">New / Import Trip</span><span class="trip-creator-btn-short">New</span></button>
         </div>
       </div>
       ${creatorHtml}
@@ -1711,6 +1826,15 @@ export function renderTripReplayModal({
     });
 
     // Topbar controls
+    container.querySelector('#trip-toggle-mobile-opts')?.addEventListener('click', (e) => {
+      mobileOptsOpen = !mobileOptsOpen;
+      const bar = container.querySelector('#trip-options-bar');
+      bar?.classList.toggle('is-mobile-open', mobileOptsOpen);
+      const btn = e.currentTarget;
+      btn?.classList.toggle('is-open', mobileOptsOpen);
+      btn?.setAttribute('aria-expanded', mobileOptsOpen ? 'true' : 'false');
+      requestAnimationFrame(() => activeTripMap?.resize?.());
+    });
     container.querySelector('#trip-toggle-creator')?.addEventListener('click', () => {
       showCreator = !showCreator;
       draw();
@@ -1722,6 +1846,36 @@ export function renderTripReplayModal({
     container.querySelectorAll('[data-cmode]').forEach(btn => {
       btn.addEventListener('click', () => { creatorMode = btn.dataset.cmode; draw(); });
     });
+
+    // Touch swipe left/right on the story card to step stops on mobile (without interfering with horizontal photo strips)
+    if (storySlot && trip && trip.stops?.length > 1) {
+      let cardSwipeX = 0;
+      let cardSwipeY = 0;
+      let cardSwipeIgnore = false;
+      storySlot.addEventListener('touchstart', (e) => {
+        const t = e.changedTouches?.[0];
+        if (!t) return;
+        cardSwipeIgnore = Boolean(e.target?.closest?.('.trip-photo-strip, button, input, select, label, a'));
+        cardSwipeX = t.clientX;
+        cardSwipeY = t.clientY;
+      }, { passive: true });
+      storySlot.addEventListener('touchend', (e) => {
+        if (cardSwipeIgnore) return;
+        const t = e.changedTouches?.[0];
+        if (!t) return;
+        const dx = t.clientX - cardSwipeX;
+        const dy = t.clientY - cardSwipeY;
+        if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < 0 && activeStop < trip.stops.length - 1) {
+            stepSingleLegForward();
+          } else if (dx > 0 && activeStop > 0) {
+            stopPlayback();
+            activeStop = Math.max(0, activeStop - 1);
+            syncControlsAndStory(true);
+          }
+        }
+      }, { passive: true });
+    }
 
     // Generator 1: Itinerary Prompt
     container.querySelector('#tc-sample-us')?.addEventListener('click', () => {

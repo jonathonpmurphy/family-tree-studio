@@ -16,7 +16,7 @@ import {
   normalizePhotosPerStop,
   normalizePhotoPauseMs,
 } from '../src/renderers/live-map-engine.js';
-import { buildMapSvg, buildStoryCardHtml, buildKeystoneCardHtml } from '../src/features/trip-replay.js';
+import { buildMapSvg, buildStoryCardHtml, buildKeystoneCardHtml, scrollChildHorizontally } from '../src/features/trip-replay.js';
 import { loadVaultFromBaseUrl, loadVaultFromBundle } from '../src/providers/vault-loader.js';
 import { parseStudioShareUrl } from '../src/core/share-link.js';
 import {
@@ -869,6 +869,104 @@ test('Trip Replay v3.30.0: configurable photosPerStop, photoPauseMs, and optiona
   });
   assert.ok(remoteLoaded.tree.trips[0].keystonePhoto.previewUrl.startsWith('data:image/jpeg;base64,'));
 });
+
+test('Mobile Journey Theater: horizontal-only scrolling, enlarged mobile SVG postcards, compact MapLibre attribution & cooperative gestures', () => {
+  // 1) scrollChildHorizontally adjusts only scrollLeft (clamped safely) and never invokes scrollIntoView
+  let scrollCalls = [];
+  let verticalTouched = false;
+  const fakeStrip = {
+    scrollLeft: 40,
+    scrollWidth: 640,
+    clientWidth: 200,
+    getBoundingClientRect: () => ({ left: 10, width: 200 }),
+    scrollTo: (opts) => {
+      if (opts && 'top' in opts) verticalTouched = true;
+      scrollCalls.push(opts);
+    },
+  };
+  const fakeChild = {
+    getBoundingClientRect: () => ({ left: 260, width: 60 }),
+    scrollIntoView: () => { throw new Error('scrollIntoView must never be called'); },
+  };
+  scrollChildHorizontally(fakeStrip, fakeChild);
+  assert.equal(scrollCalls.length, 1);
+  assert.equal(verticalTouched, false);
+  // targetLeft = 40 + (260 - 10) - 100 + 30 = 220 (within [0, 440])
+  assert.equal(scrollCalls[0].left, 220);
+
+  // Clamping at left/right boundaries
+  scrollCalls = [];
+  scrollChildHorizontally(fakeStrip, { getBoundingClientRect: () => ({ left: 900, width: 60 }) });
+  assert.equal(scrollCalls[0].left, 440);
+  scrollCalls = [];
+  scrollChildHorizontally(fakeStrip, { getBoundingClientRect: () => ({ left: -400, width: 40 }) });
+  assert.equal(scrollCalls[0].left, 0);
+
+  // 2) buildMapSvg enlarges stop & route postcards and pill badges on mobile while preserving desktop defaults
+  const sampleMobileTrip = {
+    id: 'mobile-svg-trip',
+    title: 'Coastal Road Trip',
+    mapTheme: 'middle-earth',
+    stops: [
+      {
+        id: 's1',
+        title: 'Harbor Start',
+        x: 24,
+        y: 52,
+        mode: { emoji: '🚗', label: 'Drive' },
+        photos: [{ path: 'media/trips/harbor.jpg', caption: 'Harbor Dawn' }],
+      },
+      {
+        id: 's2',
+        title: 'Lighthouse Point',
+        x: 74,
+        y: 44,
+        mode: { emoji: '🚗', label: 'Drive' },
+        photos: [
+          { path: 'media/trips/lighthouse.jpg', caption: 'Lighthouse View' },
+          { path: 'media/trips/cliff.jpg', caption: 'Cliff Overlook', alongWay: true, routeProgress: 0.5 },
+        ],
+      },
+    ],
+  };
+
+  const desktopSvg = buildMapSvg(sampleMobileTrip, 0, false, { photoDensity: 'all', isMobile: false });
+  assert.match(desktopSvg, /width="104" height="68"/);
+  assert.match(desktopSvg, /width="62" height="42"/);
+
+  const mobileSvg = buildMapSvg(sampleMobileTrip, 0, false, { photoDensity: 'all', isMobile: true });
+  assert.match(mobileSvg, /width="136" height="90"/);
+  assert.match(mobileSvg, /width="84" height="56"/);
+  assert.match(mobileSvg, /font-size="13"/);
+
+  const mobileSpotSvg = buildMapSvg(sampleMobileTrip, 0, false, { photoDensity: 'all', photoSpotlight: true, isMobile: true });
+  assert.match(mobileSpotSvg, /width="224" height="148"/);
+
+  const mobileWayPauseSvg = buildMapSvg(sampleMobileTrip, 0, false, {
+    photoDensity: 'all',
+    isMobile: true,
+    animState: { kind: 'leg', fromIdx: 0, toIdx: 1, progress: 0.5, pausedAtPhoto: true },
+  });
+  assert.match(mobileWayPauseSvg, /width="204" height="136"/);
+
+  // 3) Regression guards on source files: zero scrollIntoView hijack, compact MapLibre attribution + cooperativeGestures, and mobile theater CSS
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tripSrc = fs.readFileSync(path.join(repoRoot, 'src/features/trip-replay.js'), 'utf8');
+  assert.equal(/\.scrollIntoView\s*\(/.test(tripSrc), false, 'trip-replay.js must not call scrollIntoView() on horizontal strips');
+  assert.ok(tripSrc.includes('trip-playback-dock') && tripSrc.includes('trip-toggle-mobile-opts'), 'trip-replay.js should render docked playback bar and mobile options toggle');
+
+  const mapSrc = fs.readFileSync(path.join(repoRoot, 'src/renderers/live-map-engine.js'), 'utf8');
+  const flyoverSlice = mapSrc.slice(mapSrc.indexOf('export function mountTripFlyoverMapLibre'));
+  assert.ok(flyoverSlice.includes('attributionControl: false'), 'Trip MapLibre map should disable expanded default attribution');
+  assert.ok(flyoverSlice.includes('AttributionControl({ compact: true })'), 'Trip MapLibre map should mount compact AttributionControl');
+  assert.ok(flyoverSlice.includes('cooperativeGestures:'), 'Trip MapLibre map should configure cooperativeGestures for scroll-safe mobile touch');
+
+  const cssSrc = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+  assert.ok(cssSrc.includes('.modal-card:has(#trip-replay-root)'), 'styles.css should style full-bleed mobile Journey Theater modal');
+  assert.ok(cssSrc.includes('.trip-playback-dock'), 'styles.css should define docked playback bar layout');
+  assert.ok(cssSrc.includes('max-height: 500px) and (min-width: 560px)'), 'styles.css should include mobile landscape 2-column split theater rules');
+});
+
 
 
 
