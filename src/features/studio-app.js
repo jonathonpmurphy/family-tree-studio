@@ -3360,7 +3360,13 @@ async function unlockPrivateVaultById(vaultId, { memberRecord = null, linkSpec =
   if (memberRecord?.title && entry.label === vaultId) entry.label = memberRecord.title;
   activateVaultEntry(entry, true);
 
-  const targetRoot = linkSpec?.rootId || memberRecord?.personId || null;
+  const manifestView = String(entry.manifest?.defaultView || '').trim().toLowerCase();
+  const preferManifestRoot = Boolean(
+    manifestView === 'descendants'
+    && entry.manifest?.defaultRootId
+    && state.tree?.individuals.has(entry.manifest.defaultRootId)
+  );
+  const targetRoot = linkSpec?.rootId || (preferManifestRoot ? entry.manifest.defaultRootId : (memberRecord?.personId || null));
   if (targetRoot && state.tree?.individuals.has(targetRoot)) {
     centerTreeOn(targetRoot, false);
   }

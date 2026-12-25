@@ -15,6 +15,7 @@ export class CloudBridgeClient {
     this.idToken = null;
     this.profile = null;
     this._tokenRefresher = null;
+    this._refreshPromise = null;
   }
 
   _loadConfig() {
@@ -63,10 +64,17 @@ export class CloudBridgeClient {
           ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
         },
       });
-      let res = await doFetch(this.idToken);
+      const sentToken = this.idToken;
+      let res = await doFetch(sentToken);
       if (res.status === 401 && this._tokenRefresher) {
-        const fresh = await this._tokenRefresher().catch(() => null);
-        if (fresh && fresh !== this.idToken) {
+        if (!this._refreshPromise) {
+          this._refreshPromise = Promise.resolve()
+            .then(() => this._tokenRefresher())
+            .catch(() => null)
+            .finally(() => { this._refreshPromise = null; });
+        }
+        const fresh = await this._refreshPromise;
+        if (fresh && fresh !== sentToken) {
           this.idToken = fresh;
           res = await doFetch(fresh);
         }

@@ -139,3 +139,44 @@ test('geo-atlas resolves multilingual European aliases and newly added ancestral
   assert.ok(geocodePlace('Hungary'), 'Hungary should geocode');
   assert.ok(geocodePlace('Russia'), 'Russia should geocode');
 });
+
+test('CloudBridgeClient.getAuthFetcher retries concurrent 401s even when token refresher updates session synchronously', async () => {
+  const { CloudBridgeClient } = await import('../src/providers/cloud-bridge-client.js');
+  const client = new CloudBridgeClient();
+  client.setBridgeUrl('https://studio.test');
+  client.setSession('expired-tok-1');
+
+  let refreshCalls = 0;
+  client.setTokenRefresher(async () => {
+    refreshCalls++;
+    await new Promise(r => setTimeout(r, 10));
+    const fresh = 'fresh-tok-2';
+    // Mimics notifyFirebaseListeners() updating bridgeClient.setSession() BEFORE returning!
+    client.setSession(fresh);
+    return fresh;
+  });
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, opts = {}) => {
+    const auth = opts?.headers?.Authorization || '';
+    if (auth === 'Bearer fresh-tok-2') {
+      return { ok: true, status: 200, text: async () => 'ok' };
+    }
+    return { ok: false, status: 401, text: async () => 'expired' };
+  };
+
+  try {
+    const fetcher = client.getAuthFetcher();
+    const [r1, r2, r3] = await Promise.all([
+      fetcher('https://studio.test/api/vaults/a/file/tree.manifest.json'),
+      fetcher('https://studio.test/api/vaults/a/file/tree.ged'),
+      fetcher('https://studio.test/api/vaults/a/file/media/gallery/p1.jpg'),
+    ]);
+    assert.equal(r1.status, 200, 'First request must retry and succeed with fresh token');
+    assert.equal(r2.status, 200, 'Second concurrent request must also retry and succeed');
+    assert.equal(r3.status, 200, 'Third concurrent request must also retry and succeed');
+    assert.equal(refreshCalls, 1, 'Concurrent 401s must coalesce into a single Firebase token refresh');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

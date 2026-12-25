@@ -52,7 +52,15 @@ function guessImageMime(pathStr, headerMime = '') {
 async function fetchText(fetcher, url) {
   const res = await fetcher(url);
   if (!res || !res.ok) {
-    throw new Error(`Failed to fetch ${url} (${res?.status ?? 'network error'})`);
+    let detail = '';
+    try {
+      const ct = res?.headers?.get?.('content-type') || '';
+      if (ct.includes('application/json') && typeof res.json === 'function') {
+        const j = await res.json();
+        if (j?.error) detail = String(j.error);
+      }
+    } catch {}
+    throw new Error(detail || `Failed to fetch ${url} (${res?.status ?? 'network error'})`);
   }
   return res.text();
 }

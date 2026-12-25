@@ -274,7 +274,7 @@ export function createBridgeHandler({
     }
 
     if (method === 'GET' && pathname === '/api/health') {
-      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.32.2' }, corsOrigin);
+      sendJson(res, 200, { ok: true, service: 'family-tree-studio-bridge', version: '3.32.3' }, corsOrigin);
       return;
     }
 
@@ -1195,7 +1195,17 @@ setTimeout(function(){ window.close(); }, 600);
             }, corsOrigin);
             return;
           }
-          file = await vaultGh.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
+          try {
+            file = await vaultGh.getRawFile(vault.repo, rel, vault.defaultBranch || 'main');
+          } catch (ghErr) {
+            if (rel === 'tree.manifest.json' && (ghErr?.status === 404 || ghErr?.status === 403)) {
+              sendJson(res, ghErr.status, {
+                error: `GitHub could not access ${vault.repo} (${ghErr.status}). Verify that the configured GitHub token grants repository access to ${vault.repo}.`,
+              }, corsOrigin);
+              return;
+            }
+            throw ghErr;
+          }
         }
         res.writeHead(200, {
           ...SECURITY_HEADERS,
