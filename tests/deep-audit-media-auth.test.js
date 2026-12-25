@@ -180,3 +180,57 @@ test('CloudBridgeClient.getAuthFetcher retries concurrent 401s even when token r
     globalThis.fetch = origFetch;
   }
 });
+
+test('buildTripFromPerson deprioritizes unknown/unidentified photos when a named family photo is available', () => {
+  const ged = `0 HEAD
+1 GEDC
+2 VERS 5.5.1
+0 @I1@ INDI
+1 NAME Henry /Alden/
+1 SEX M
+1 BIRT
+2 DATE 10 JUN 1960
+2 PLAC Boston, Massachusetts, USA
+1 RESI
+2 DATE 2002
+2 PLAC Orlando, Florida, USA
+0 TRLR`;
+  const tree = parseGedcom(ged, 'Unknown Photo Test');
+  const henry = tree.individuals.get('@I1@');
+  henry.media = [
+    {
+      id: 'bos_1',
+      title: 'Henry in Boston 1962',
+      previewUrl: 'media/gallery/boston_1962.jpg',
+      isDocument: false,
+    },
+    {
+      id: 'unk_1',
+      title: 'unknown in marching band Fall 2002',
+      previewUrl: 'media/gallery/unknown_2002.jpg',
+      isDocument: false,
+    },
+    {
+      id: 'fam_1',
+      title: 'Henry & family in Orlando 2003',
+      previewUrl: 'media/gallery/orlando_2003.jpg',
+      isDocument: false,
+    },
+  ];
+  const trip = buildTripFromPerson(tree, '@I1@', false, { geocodePlace, haversineMiles, computeGeoBounds, projectLatLng });
+  const orlandoStop = trip.stops.find(s => /Orlando/i.test(s.title));
+  assert.ok(orlandoStop, 'Orlando stop should exist');
+  assert.equal(orlandoStop.photos[0].previewUrl, 'media/gallery/orlando_2003.jpg', 'Identified family photo must beat unidentified photo even with exact year match');
+  assert.ok(!trip.stops.some(s => (s.photos || []).some(p => p.previewUrl.includes('unknown_2002'))), 'Unidentified photos must be excluded from Life Story Journeys');
+});
+
+test('formatFirebaseSignInError maps popup-blocked and popup-closed codes to plain guidance', async () => {
+  const { formatFirebaseSignInError } = await import('../src/integrations/google-workspace.js');
+  const blocked = formatFirebaseSignInError({ code: 'auth/popup-blocked', message: 'Firebase: Error (auth/popup-blocked).' });
+  assert.match(blocked, /blocked the Google sign-in window/i);
+  assert.doesNotMatch(blocked, /Firebase: Error/i);
+
+  const closed = formatFirebaseSignInError({ code: 'auth/popup-closed-by-user', message: 'Firebase: Error (auth/popup-closed-by-user).' });
+  assert.match(closed, /closed before finishing/i);
+});
+

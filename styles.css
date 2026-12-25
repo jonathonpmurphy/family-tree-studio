@@ -2820,6 +2820,7 @@ select.studio-input {
 .trip-map-svg {
   width: 100%;
   height: auto;
+  max-height: clamp(250px, 44vh, 420px);
   display: block;
 }
 

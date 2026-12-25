@@ -1269,11 +1269,15 @@ export function buildTripFromPerson(tree, personId, maskLiving = false, geoHelpe
     const personBirthYr = person.birth?.date?.year || null;
     const personDeathYr = person.death?.date?.year || null;
 
+    const isUnidentifiedCaption = (caption) =>
+      /^(?:unknown|unidentified|mystery|unsorted)\b|\bunknown\s+(?:person|people|woman|women|man|men|couple|girl|boy|group|photo|in\s+)/i.test(String(caption || '').trim());
+
     const candidates = [];
     const seenUrls = new Set();
     const pushMedia = (url, caption, dateTaken, ownerId, priority = 1) => {
       const clean = typeof url === 'string' ? url.trim() : '';
       if (!clean || seenUrls.has(clean) || !isRenderableImgUrl(clean)) return;
+      if (isUnidentifiedCaption(caption)) return;
       seenUrls.add(clean);
       const photoYear = extractYear(`${dateTaken || ''} ${caption || ''}`);
       candidates.push({

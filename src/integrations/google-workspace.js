@@ -294,12 +294,15 @@ let firebaseState = {
   currentUser: null,
   idToken: null,
   initialized: false,
+  initializing: false,
   listeners: new Set(),
 };
 
 export function getFirebaseAuthState() {
   return {
     configured: Boolean(firebaseState.config?.apiKey),
+    ready: Boolean(firebaseState.auth && firebaseState.modAuth),
+    initializing: Boolean(firebaseState.initializing),
     projectId: firebaseState.projectId || firebaseState.config?.projectId || '',
     user: firebaseState.currentUser,
     idToken: firebaseState.idToken,
@@ -327,6 +330,7 @@ export async function initFirebaseFromServer(apiBase = '') {
   const base = (apiBase || window.location.origin || '').replace(/\/+$/, '');
   if (!base) return getFirebaseAuthState();
 
+  firebaseState.initializing = true;
   try {
     const res = await fetch(`${base}/api/config`);
     if (!res.ok) return getFirebaseAuthState();
@@ -384,6 +388,8 @@ export async function initFirebaseFromServer(apiBase = '') {
     });
   } catch (err) {
     console.warn('Firebase Web SDK unavailable in current environment:', err?.message || err);
+  } finally {
+    firebaseState.initializing = false;
   }
   return getFirebaseAuthState();
 }
@@ -401,6 +407,20 @@ export async function refreshFirebaseIdToken(forceRefresh = true) {
   }
 }
 
+export function formatFirebaseSignInError(err) {
+  const code = err?.code || '';
+  if (code === 'auth/popup-blocked') {
+    return 'Your browser blocked the Google sign-in window. Tap "Sign in with Google" again, or open this link in Safari or Chrome and allow pop-ups for this site.';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'The Google sign-in window was closed before finishing. Tap "Sign in with Google" whenever you are ready to try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network connection interrupted during Google Sign-In. Check your signal and tap "Sign in with Google" to try again.';
+  }
+  return err?.message || 'Google Sign-In did not complete. Please try again.';
+}
+
 export async function signInWithFirebaseGoogle() {
   if (typeof window !== 'undefined') {
     const standaloneUrl = new URL(window.location.href);
@@ -411,7 +431,7 @@ export async function signInWithFirebaseGoogle() {
     }
   }
   if (!firebaseState.auth || !firebaseState.modAuth) {
-    throw new Error('Google Sign-In requires a configured Cloud Run / Firebase backend. In static browser mode, use GitHub Repo (browser-direct) or This Browser.');
+    throw new Error('Google Sign-In is still getting ready or requires a hosted server. Wait a moment and try again, or use GitHub Repo (browser-direct) or This Browser.');
   }
   const provider = new firebaseState.modAuth.GoogleAuthProvider();
   try {
@@ -434,7 +454,7 @@ export async function signInWithFirebaseGoogle() {
       'auth/cancelled-popup-request',
       'auth/unauthorized-domain',
     ];
-    const wrapped = new Error(err?.message || 'Google Sign-In failed');
+    const wrapped = new Error(formatFirebaseSignInError(err));
     wrapped.code = code;
     if (popupFallbackCodes.includes(code) && typeof window !== 'undefined') {
       const u = new URL(window.location.href);

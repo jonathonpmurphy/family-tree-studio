@@ -2061,7 +2061,7 @@ function buildRenderOptions(forExport = false) {
 
 function renderActivePhotoWall() {
   if (!els.photoWallLayer || !state.tree) return;
-  const selfId = state.selfPersonByVault?.[state.activeVaultId] || state.rootId;
+  const selfId = getSelfPersonIdForActiveVault() || state.rootId;
   renderPhotoWallInto(els.photoWallLayer, state.tree, {
     anchorId: selfId || state.rootId,
     maskLiving: state.maskLiving,
@@ -3286,6 +3286,11 @@ function renderVaultGateActions({ busy = false, notAllowlistedEmail = '' } = {})
     els.vaultGateActions.querySelector('#vault-gate-retry-btn')?.addEventListener('click', () => {
       unlockPendingPrivateVaults();
     });
+    return;
+  }
+
+  if (fb.initializing && !fb.ready) {
+    els.vaultGateActions.innerHTML = `<button class="btn-pill btn-pill-primary" type="button" disabled style="min-width:220px">Preparing Google Sign-In…</button>`;
     return;
   }
 
@@ -5455,7 +5460,14 @@ async function boot() {
         bridgeClient.setBridgeUrl(apiOrigin);
       }
       syncAccountBadge();
-    }).catch(() => {});
+      if (pendingPrivateGate && !unlockingPrivateVaults) {
+        renderVaultGateActions({ busy: false });
+      }
+    }).catch(() => {
+      if (pendingPrivateGate && !unlockingPrivateVaults) {
+        renderVaultGateActions({ busy: false });
+      }
+    });
   }
 
   if (linkSpec.view) {
